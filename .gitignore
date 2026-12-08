@@ -1,0 +1,56 @@
+# --- Models & large binaries ---
+*.gguf
+*.gguf.part
+models/*
+!models/.gitkeep
+!models/README.md
+resources/bin/*
+!resources/bin/.gitkeep
+!resources/bin/README.md
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# --- Node / frontend ---
+node_modules/
+dist-electron/
+.vite/
+*.tsbuildinfo
+
+# --- Build outputs ---
+dist/
+build/
+!frontend/build/
+release/
+*.spec.bak
+
+# --- Runtime / dev data ---
+.devdata/
+.cowork_history/
+*.db
+*.db-journal
+*.db-wal
+*.log
+
+# --- Secrets & local config ---
+.env
+.env.*
+config.local.json
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json

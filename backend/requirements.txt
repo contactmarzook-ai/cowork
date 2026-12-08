@@ -1,0 +1,21 @@
+# Runtime — Python 3.11 (Windows x64 is the shipping target)
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30
+sse-starlette>=2.1
+pydantic>=2.7,<3
+httpx>=0.27
+openai>=1.40
+langgraph>=0.2.40
+langgraph-checkpoint-sqlite>=2.0
+langchain-core>=0.3
+langchain-openai>=0.2
+openpyxl>=3.1
+pandas>=2.2
+PyMuPDF>=1.24
+pdfplumber>=0.11
+reportlab>=4.2
+rapidocr-onnxruntime>=1.3.24
+Pillow>=10.4
+send2trash>=1.8.3
+psutil>=6.0
+pywin32>=306; sys_platform == "win32"
