@@ -255,7 +255,7 @@ It needs `backend/.venv`, Playwright with Chromium, and FFmpeg on `PATH`. The sc
 - Settings, history index and chats: `%APPDATA%\StarDesk\` (moved automatically from `%APPDATA%\CoworkDesktop\` on the first start after the rename). Models: `%APPDATA%\StarDesk\models\`. Logs: `%APPDATA%\StarDesk\logs\`.
 - Backups for Undo live in `%APPDATA%\StarDesk\history\<workspace id>\`, outside your folders (before v1.5 they were in a hidden `.cowork_history` folder inside each workspace; those older backups can still be undone). They are kept 30 days or up to 2 GB per workspace.
 - The semantic search index lives in `cowork.db` and the embedding model in `%APPDATA%\StarDesk\embeddings\`; nothing is uploaded. Removing a folder (or its index) deletes its index entries.
-- Meeting recordings (`me.wav`, `others.wav`, `transcript.md`) are kept in `%APPDATA%\\StarDesk\\recordings\\` until you delete them in Settings → Meeting recorder (or the audio automatically after transcription, if you choose).
+- Meeting recordings (`me.wav`, `others.wav`, `transcript.md`) are kept in `%APPDATA%\StarDesk\recordings\` until you delete them in Settings → Meeting recorder (or the audio automatically after transcription, if you choose).
 - Meeting transcripts are cached in `%APPDATA%\StarDesk\transcripts\` and speech models live in `%APPDATA%\StarDesk\models\whisper\`; audio never leaves the PC.
 - In online mode the privacy guard keeps a per-chat placeholder map (`[PAN_1]` → value) in `cowork.db` so answers can show real values; it is deleted with the chat.
 - Pasted screenshots are saved in `%APPDATA%\StarDesk\clipboard_uploads\` and deleted after 7 days.
