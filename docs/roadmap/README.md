@@ -14,5 +14,7 @@ each in its own work session. The next session is scheduled only after the previ
 | Live Meeting Recorder & Auto-MoM (after the icon) | [meeting-recorder.md](meeting-recorder.md) | queued |
 | Deterministic Flows, Step-Flow Editor, HITL Checkpoints & Low-RAM (after the meeting recorder; stop with test results) | [flows.md](flows.md) | queued |
 | Startup splash screen & slow-start handling (after Flows) | [splash.md](splash.md) | queued |
+| Minimalist app theme: whole-app restyle, functions unchanged (after the splash screen) | [theme.md](theme.md) | queued |
+| Screenshots of every page, light and dark (last; after the theme and the final report) | [screenshots.md](screenshots.md) | queued |
 
 When a version ships, its row becomes `done (<commit>)`.
