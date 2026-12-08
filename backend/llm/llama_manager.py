@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 import psutil
 
-from core.paths import IS_WINDOWS, REPO_ROOT, data_dir, logs_dir, resources_dir
+from core.paths import IS_FROZEN, IS_WINDOWS, REPO_ROOT, data_dir, logs_dir, resources_dir
 from core.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -151,7 +151,7 @@ class LlamaManager:
     def _build_cmd(self, binary: Path, model: Path) -> list[str]:
         local = self.settings.get("llm.local", {})
         threads = int(local.get("threads") or 0) or auto_threads()
-        cmd = [str(binary), "--host", "127.0.0.1", "--port", str(self.port), "-m", str(model),
+        cmd = [*self._launcher(binary), "--host", "127.0.0.1", "--port", str(self.port), "-m", str(model),
                "--alias", "local", "--jinja", "-c", str(int(local.get("ctx_size") or 16384)),
                "-t", str(threads), "-ngl", str(int(local.get("gpu_layers") or 0))]
         if "--no-webui" in self._help(binary):
@@ -159,11 +159,20 @@ class LlamaManager:
         cmd += [str(a) for a in (local.get("extra_args") or [])]
         return cmd
 
+    @staticmethod
+    def _launcher(binary: Path) -> list[str]:
+        """A ``.py`` stand-in (tests / dev only) is run with the current interpreter."""
+        if binary.suffix.lower() == ".py" and not IS_FROZEN:
+            import sys
+
+            return [sys.executable, str(binary)]
+        return [str(binary)]
+
     def _help(self, binary: Path) -> str:
         if self._help_text is None:
             try:
                 flags = 0x08000000 if IS_WINDOWS else 0
-                out = subprocess.run([str(binary), "--help"], capture_output=True, timeout=20, creationflags=flags)
+                out = subprocess.run([*self._launcher(binary), "--help"], capture_output=True, timeout=20, creationflags=flags)
                 self._help_text = (out.stdout + out.stderr).decode(errors="replace")
             except Exception:
                 self._help_text = ""

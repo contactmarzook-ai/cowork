@@ -7,7 +7,7 @@ import path from 'node:path';
 
 type BackendStatus = 'starting' | 'ready' | 'crashed' | 'stopped';
 
-const HEALTH_TIMEOUT_MS = 60_000;
+const HEALTH_TIMEOUT_MS = 180_000; // first launch: Windows Defender scans the frozen Python bundle
 const MAX_RESTARTS = 3;
 
 let mainWindow: BrowserWindow | null = null;

@@ -110,6 +110,32 @@ jobs:
             --model ci-models\qwen2.5-0.5b-instruct-q4_k_m.gguf
           if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
 
+      - name: Launch the installed app (Electron → backend → llama-server) and verify no orphans on kill
+        shell: pwsh
+        run: |
+          $inst = Join-Path $env:LOCALAPPDATA "Programs\CoworkDesktop"
+          # give the app a model so llama-server is started too
+          Copy-Item ci-models\qwen2.5-0.5b-instruct-q4_k_m.gguf "$env:APPDATA\CoworkDesktop\models\" -Force
+          $log = "$env:APPDATA\CoworkDesktop\logs\electron-backend.log"
+          $app = Start-Process "$inst\CoworkDesktop.exe" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 120; $i++) {
+            Start-Sleep 2
+            if ((Test-Path $log) -and (Select-String -Path $log -Pattern "backend status: ready" -Quiet)) { $ok = $true; break }
+          }
+          if (Test-Path $log) { Get-Content $log -Tail 30 }
+          if (-not $ok) { throw "Electron app did not report a ready backend" }
+          $llama = $null
+          for ($i = 0; $i -lt 60 -and -not $llama; $i++) { Start-Sleep 2; $llama = Get-Process llama-server -ErrorAction SilentlyContinue }
+          if (-not $llama) { Get-Content "$env:APPDATA\CoworkDesktop\logs\backend.log" -Tail 40; throw "llama-server was not started by the app" }
+          Write-Host "Running: $((Get-Process CoworkDesktop, cowork-backend, llama-server -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName) -join ', ')"
+          # simulate a crash of the UI: hard-kill every Electron process
+          Get-Process CoworkDesktop -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 12
+          $left = Get-Process cowork-backend, llama-server -ErrorAction SilentlyContinue
+          if ($left) { $left | Format-Table ProcessName, Id; throw "orphaned processes left after the app was killed" }
+          Write-Host "No orphaned backend or llama-server processes."
+
       - name: Portable zip
         shell: pwsh
         run: |

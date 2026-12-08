@@ -1,6 +1,4 @@
 import os
-import stat
-import sys
 import time
 from pathlib import Path
 
@@ -28,12 +26,9 @@ def fake_gguf(path: Path, size: int = 1024) -> Path:
 
 
 @pytest.fixture
-def fake_bin(tmp_path, monkeypatch):
-    script = tmp_path / "llama-server"
-    script.write_text(f"#!/bin/sh\nexec {sys.executable} {FAKE} \"$@\"\n")
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("COWORK_LLAMA_BIN", str(script))
-    return script
+def fake_bin(monkeypatch):
+    monkeypatch.setenv("COWORK_LLAMA_BIN", str(FAKE))  # .py launchers run with the current interpreter
+    return FAKE
 
 
 # ---- text tool-call recovery -------------------------------------------------

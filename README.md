@@ -1,114 +1,134 @@
 # Cowork Desktop
 
-**An offline AI coworker for Windows.** Type what you need in plain English. Cowork Desktop then works on your files, your OneDrive folder, Excel, PDFs (including scanned ones) and Classic Outlook, all on your own PC.
+**An offline AI coworker for Windows.** Type what you need in plain English. Cowork Desktop does it with your files, your OneDrive folder, Excel, PDFs (including scanned ones) and Classic Outlook, all on your own PC.
 
 > "Extract invoice totals from these scanned PDFs, update my Excel tracker, and draft an Outlook email with the summary."
 
-- **Private by default.** A local AI model runs inside the app. No internet, cloud account or API key needed.
+- **Private by default.** A local AI model (llama.cpp) runs inside the app. No internet, cloud account or API key needed.
 - **One installer.** No Python, Ollama or LM Studio to set up.
-- **Safe by design.** It only works in folders you approve. Every edit is backed up so you can undo it in one click. Deleting, overwriting and sending always ask you first.
-- **Optional cloud mode.** Add an OpenAI, Anthropic or OpenRouter key in Settings if you want a larger model.
+- **Safe by design.** It only touches folders you approve. Every change is backed up for 1-click Undo. Deleting, overwriting, sending email and moving mail always ask you first.
+- **Optional cloud mode.** Add an OpenAI, Anthropic or OpenRouter key in Settings to use a bigger model.
 
-> **Status:** Phase 1 of 5 is complete (architecture and repo layout). See [Roadmap](#roadmap).
+## Get the app
 
----
+**Download:** open the repository's **Actions** tab, select the latest green **Build & test** run, and download the **CoworkDesktop-Windows** artifact. It contains:
 
-## How it works
+| File | What it is |
+|---|---|
+| `CoworkDesktop-Setup-1.0.0.exe` | Installer. Per-user, no admin rights needed |
+| `CoworkDesktop-Portable-1.0.0.zip` | Unzip and run `CoworkDesktop.exe`, no install |
+| `SHA256SUMS.txt` | Checksums |
 
-```
-Electron UI (React)  ──HTTP/SSE──►  Python backend (FastAPI + LangGraph)  ──►  llama-server.exe (local model)
-   3-pane cowork UI                  tools: files · Excel · PDF/OCR · Outlook        or a cloud API (optional)
-                                     safety: sandbox · backups · approvals
-```
+Pushing a tag such as `v1.0.0` also publishes these files as a GitHub Release.
 
-| Safety tier | Examples | What happens |
-|---|---|---|
-| 1 — Read | list, search, read, OCR, inspect Excel | Runs automatically |
-| 2 — Create / edit | new report, add a column, save attachments, create a draft | Original is backed up to `.cowork_history/`, then the action runs. 1-click Undo |
-| 3 — Destructive | delete, overwrite, send email, move mail | **You approve in a pop-up** that shows exactly what will happen |
+**Requirements:** Windows 10/11 x64, 8 GB RAM (16 GB for 7B models), about 3 GB of free disk. Email features need **Classic Outlook**. The "New Outlook" app cannot be automated.
 
-Deleted files go to the Recycle Bin and are never permanently deleted.
+> The installer is not code-signed, so Windows SmartScreen may show "Windows protected your PC". Click **More info → Run anyway**.
 
-The full technical design is in **[SPEC.md](SPEC.md)**: API contracts, tool schemas, the agent graph and the packaging layout.
+### First run (about 2 minutes)
 
-## Repository layout
-
-```
-.
-├── backend/          Python 3.11 FastAPI + LangGraph sidecar
-│   ├── llm/          llama-server lifecycle, local/cloud router, model catalog
-│   ├── security/     workspace sandbox, backup/undo, secret storage
-│   ├── tools/        files/OneDrive, Excel, PDF+OCR, Outlook
-│   ├── agent/        LangGraph graph with human-in-the-loop checkpoints
-│   ├── api/          REST + SSE routes
-│   └── tests/
-├── frontend/         Electron + React + TypeScript + Tailwind (Vite)
-├── resources/bin/    llama-server.exe + DLLs (fetched at build time, git-ignored)
-├── models/           .gguf models for dev (git-ignored)
-├── scripts/          build_windows.ps1 and dev helpers
-├── docs/             release checklist, ADRs
-└── SPEC.md
-```
-
-## For end users
-
-1. Run `CoworkDesktop-Setup-<version>.exe`. No admin rights are needed.
-2. The first-run wizard will:
-   - find your OneDrive folder and let you choose which folders the assistant may use;
-   - check whether Classic Outlook is available (you can skip this);
-   - set up the AI model: one-click download (~2 GB), import a `.gguf` file you already have, or enter a cloud API key.
-3. Start asking. Drag files into the left pane to give the assistant context.
-
-**Requirements:** Windows 10/11 x64, 8 GB RAM (16 GB recommended for 7B models), about 3 GB of free disk.
+1. **Folders:** pick the folders the assistant may use. Your OneDrive folder is detected automatically.
+2. **Outlook:** connect Classic Outlook or skip.
+3. **AI model:** click **Download** on *Qwen 2.5 3B* (about 2 GB, once), or **Import .gguf file…** if you already have one. You can also use an online API key instead.
 
 ### Offline / air-gapped installation
 
-Copy these two files to a USB drive or network share:
+Put the installer and a model on a USB stick or network share:
 
 ```
 CoworkDesktop-Setup-1.0.0.exe
 models\qwen2.5-3b-instruct-q4_k_m.gguf
 ```
 
-Install, then pick **Import model file** in the wizard and select the `.gguf`. No internet is needed at any point. IT teams can also build an installer that already contains the model with `build_windows.ps1 -BundleModel <path>` (SPEC §11.4).
+Run the installer. It copies any `.gguf` from that `models` folder (or from beside the installer) into `%APPDATA%\CoworkDesktop\models`, and the app is ready with no internet at any point. Get the model file on a connected PC from
+`https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf`.
+IT can also build one installer that already contains the model: `.\scripts\build_windows.ps1 -BundleModel <path-to.gguf>`.
 
-## For developers
+## What it can do
 
-> Dev commands are added as each phase lands. The target workflow:
+| Area | Examples |
+|---|---|
+| Files & OneDrive | list, search by name or content (txt/csv/docx/xlsx/pdf), read, create, copy, move, rename, organize by type/month/pattern, delete (Recycle Bin) |
+| Excel / CSV | inspect sheets, read ranges, clean (trim, dedupe, fix types), filter, sort, group and total, calculated columns, merge files or lookups, write formatted sheets, edit cells (formulas protected) |
+| PDF & scans | text and tables from digital PDFs; **offline OCR** for scanned PDFs and images (png/jpg/tiff); merge, split, generate formatted PDF reports |
+| Classic Outlook | search the cached mailbox (sender, subject, body, dates, unread, attachments), read, save attachments, create drafts, move to folders, send (only with approval) |
 
-```bash
-# Backend (Phase 2+)
-cd backend
-python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
-pytest -q
-COWORK_DEV=1 python main.py --port 8765           # mock LLM if no llama-server is present
+| Safety tier | Examples | What happens |
+|---|---|---|
+| 1. Read | list, search, read, OCR, previews | Runs automatically |
+| 2. Create / edit | new report, add a sheet, save attachments, create a draft | Original backed up to `.cowork_history/`, then runs. **Undo** in the right pane |
+| 3. Destructive | delete, overwrite, send email, move mail | **Approval pop-up** with the exact files or recipients and a preview |
 
-# Frontend (Phase 4+)
-cd frontend && npm install && npm run dev
+## How it works
 
-# Windows installer (Phase 5), from PowerShell
-.\scripts\build_windows.ps1                        # → release\CoworkDesktop-Setup-<ver>.exe
+```
+Electron + React UI ──HTTP/SSE (127.0.0.1, per-launch token)──► Python sidecar (FastAPI + LangGraph)
+  3-pane cowork UI                                          tools: files · Excel · PDF/OCR · Outlook
+                                                            safety: sandbox · backups · approvals
+                                                                 │
+                                                                 ├─► llama-server.exe (local GGUF model)
+                                                                 └─► OpenAI / Anthropic / OpenRouter (optional)
 ```
 
-For real local inference in dev, put `llama-server(.exe)` in `resources/bin/` (or set `COWORK_LLAMA_BIN`) and a `.gguf` in `models/`.
+The full design is in **[SPEC.md](SPEC.md)**: API contracts, the SSE protocol, tool schemas, the agent graph, security and packaging.
 
-## Roadmap
+## Repository layout
 
-| Phase | Scope | Status |
-|---|---|---|
-| 1 | Repo layout, SPEC, README | ✅ Done |
-| 2 | Backend core: FastAPI, llama-server manager, LLM router, model manager, sandbox, backup/undo | ⏳ Next |
-| 3 | Tools (Files, Excel, PDF+OCR, Outlook) + LangGraph agent with approvals + SSE | — |
-| 4 | Electron + React 3-pane UI, onboarding wizard, settings, approval modal | — |
-| 5 | PyInstaller `--onedir`, electron-builder NSIS, `build_windows.ps1` | — |
+```
+backend/            Python 3.11 sidecar
+  api/app.py        REST + SSE routes, auth, wiring
+  agent/            LangGraph graph (HITL tiers) and run/approval service
+  tools/            files.py · excel.py · pdf_ocr.py · outlook.py · preview.py · base.py
+  llm/              llama_manager.py · router.py · models.py (catalog/downloads) · mock.py
+  security/         sandbox.py · backup.py (undo) · secrets.py (DPAPI)
+  core/             settings, paths, db, errors
+  tests/            pytest suite (90 tests) + fake llama-server
+  backend.spec      PyInstaller --onedir spec
+frontend/           Electron + React + TypeScript + Tailwind (Vite)
+  electron/         main process (spawns the backend), preload bridge
+  src/              UI: onboarding, 3 panes, approval modal, settings
+  electron-builder.yml, build/installer.nsh
+scripts/            build_windows.ps1 (one-command build) · smoke_test.py (real-model e2e)
+resources/bin/      llama-server.exe + DLLs (downloaded at build time)
+.github/workflows/  CI: tests, Windows installer, silent install, real-model smoke test
+```
 
-## Known go-to-market considerations
+## Development
 
-- **PyMuPDF is AGPL-3.0.** Selling the app commercially needs either an Artifex commercial licence or AGPL compliance. Review this before release (SPEC §14).
-- **Code signing.** Unsigned installers trigger Windows SmartScreen warnings. The build script supports signing (SPEC §11.5).
-- **New Outlook is not supported.** Classic Outlook (COM) is required for email features. New Outlook needs Microsoft Graph, which is planned for v2.
+```bash
+# Backend (Python 3.11)
+cd backend
+python3.11 -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+pytest -q                                            # 90 tests (sandbox, undo, Excel, OCR, HITL, API…)
+python main.py --self-test                           # checks OCR, Excel, PDF and imports
+COWORK_DEV=1 python main.py --port 8765              # mock LLM if no llama-server is present
 
-## License
+# Frontend
+cd frontend
+npm install
+npm test && npm run build
+npm run dev          # Electron + backend together
+npm run dev:web      # UI in a browser against the backend on :8765 (token: dev-token)
+```
 
-To be decided by the product owner before the first release. Third-party licences are listed in SPEC §14.
+For real local inference in dev, put `llama-server(.exe)` and its DLLs in `resources/bin/` (or set `COWORK_LLAMA_BIN`) and a `.gguf` in `models/`.
+
+### Build the Windows installer
+
+On Windows with Python 3.11 and Node 20+:
+
+```powershell
+.\scripts\build_windows.ps1                 # → release\CoworkDesktop-Setup-1.0.0.exe + release\win-unpacked\
+.\scripts\build_windows.ps1 -Variant vulkan # GPU (Vulkan) build of llama.cpp
+.\scripts\build_windows.ps1 -BundleModel D:\models\qwen2.5-3b-instruct-q4_k_m.gguf
+```
+
+The script runs the tests, downloads llama.cpp from GitHub and checks its SHA-256, builds the PyInstaller sidecar and runs its self-test, builds the UI, and packages the NSIS installer. CI does the same on every push.
+
+## Data & privacy
+
+- Settings, history index and chats: `%APPDATA%\CoworkDesktop\`. Models: `%APPDATA%\CoworkDesktop\models\`. Logs: `%APPDATA%\CoworkDesktop\logs\`.
+- Backups for Undo live in a hidden `.cowork_history` folder inside each workspace. They are kept 30 days or up to 2 GB per workspace.
+- API keys are encrypted with Windows DPAPI for your user account.
+- In offline mode nothing leaves the PC. There is no telemetry.

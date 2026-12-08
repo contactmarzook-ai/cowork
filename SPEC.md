@@ -1,8 +1,27 @@
 # Cowork Desktop — Technical Specification
 
-**Status:** v1.0 (Phase 1 baseline) · **Owner:** product/engineering · **Last updated:** 2026-12-08
+**Status:** v1.0 as built (all 5 phases implemented) · **Owner:** product/engineering · **Last updated:** 2026-12-08
 
 This document is the contract for every build phase. If code and SPEC disagree, fix one of them in the same change. Each section ends with explicit **Decisions** so later phases don't have to reopen them.
+
+---
+
+## 0. As-built notes (v1.0)
+
+Where the implementation differs from the original Phase 1 plan below, this section wins.
+
+| Area | As built |
+|---|---|
+| Backend layout | Shared plumbing lives in `backend/core/` (`paths`, `settings`, `db`, `errors`). The agent is `agent/graph.py` (LangGraph) plus `agent/service.py` (runs, SSE, approvals, threads). The API is a single `api/app.py`. |
+| Live plan (§5) | No extra "plan" LLM call, which doubled latency on CPU. The plan is built from the tool calls the model makes. Each call becomes a step (`plan`, `step.updated`), and `plan` events always carry current statuses. |
+| Tool set (§6) | Trimmed to 28 tools (10 files, 6 Excel, 5 PDF/OCR, 7 Outlook) so small local models stay accurate: `image_ocr` and `pdf_inspect` are folded into `pdf_extract_text` (PDF *or* image, with `ocr=auto\|force\|off`). `excel_query` is `excel_transform` without `output_path` (Tier 1 preview). `file_info`, `onedrive_locations` and `outlook_status` are app endpoints, not tools. Extra Excel ops: `drop_columns`, `fill_na`, `replace`, `limit`, `total_row`. `read_text_file` also reads `.docx`. `pdf_create_report` accepts simple Markdown (`content`) or `blocks`. |
+| Tool routing | `agent/prompts.py` offers only the tool groups relevant to the request (files always, plus Excel, PDF or Outlook by keywords) in local mode. All tools in cloud mode. |
+| HITL (§7.1) | Graph nodes are `agent`, `tools_auto` and `tools_gated` (`interrupt_before=["tools_gated"]`). Tier 3 always routes to `tools_gated`, and so does Tier 2 when `hitl.tier2_requires_approval`. The gated node refuses to run unless the resume carries `configurable.approved=True`. Approval IDs are tied to the checkpoint, so stale approvals get `409`. A new chat message while an approval is pending auto-rejects it ("user sent a new message"), so the conversation never has dangling tool calls. |
+| Chat API (§4.6) | `POST /api/chat/stream` returns the thread id in the `X-Thread-Id` header (a thread is created if `thread_id` is omitted). `DELETE /api/chat/threads/{id}` added. A second concurrent run on one thread gets `409`. |
+| LLM states (§7.4) | `ready\|starting\|stopped\|error\|mock\|no_model`. Mock mode (no `llama-server` binary) uses an in-process model that is honest about being a mock and can demo `list_dir`. |
+| Networking | Loopback traffic (backend → llama-server) ignores `HTTP(S)_PROXY` (`trust_env=False`), because corporate proxy variables otherwise break the local engine. Hugging Face downloads honour the proxy. A `hf_endpoint` setting or `HF_ENDPOINT` supports mirrors. |
+| Packaging (§11) | PyInstaller `console=True` (Electron spawns it hidden), so `--self-test` output and logs work. Electron main and preload are emitted as `.cjs`. The installer copies `models\*.gguf` found next to `Setup.exe`, and any model baked in with `-BundleModel`, into `%APPDATA%\CoworkDesktop\models`. |
+| CI | `.github/workflows/build-windows.yml`: Linux runs tests (backend + frontend). Windows builds the installer, installs it silently, runs `--self-test` on the installed backend, then runs `scripts/smoke_test.py` against the installed app with the real `llama-server` and the Qwen2.5-0.5B GGUF. It uploads the Setup `.exe`, a portable zip and SHA256SUMS, and publishes a GitHub Release on `v*` tags. |
 
 ---
 
