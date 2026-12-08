@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { api, errMsg } from '../api/client';
-import type { ApprovalPayload, Preview, ThreadMessage, ThreadSummary } from '../api/types';
+import type { ApprovalPayload, LiveOfficeContext, Preview, ThreadMessage, ThreadSummary } from '../api/types';
 import { useUi } from './ui';
 
 export interface PlanStep {
@@ -42,7 +42,7 @@ interface ChatState {
   refreshThreads(): Promise<void>;
   newThread(): void;
   openThread(id: string): Promise<void>;
-  send(text: string, contextFiles: string[]): Promise<void>;
+  send(text: string, contextFiles: string[], live?: LiveOfficeContext | null): Promise<void>;
   decide(decision: 'approve' | 'reject', comment?: string, editedArgs?: Record<string, unknown>): Promise<void>;
   stop(): Promise<void>;
   setPlanOpen(v: boolean): void;
@@ -78,7 +78,18 @@ export function messagesToItems(messages: ThreadMessage[]): ChatItem[] {
         const it = out[idx];
         if (it.kind === 'tool') {
           const rejected = /rejected/i.test(m.content ?? '');
-          out[idx] = { ...it, status: rejected ? 'rejected' : 'ok', resultSummary: truncate(m.content, 200) };
+          let summary = m.content ?? '';
+          let ok = true;
+          try {
+            const r = JSON.parse(summary); // tool results are stored as {"ok", "summary", ...}
+            if (r && typeof r.summary === 'string') {
+              summary = r.summary;
+              ok = r.ok !== false;
+            }
+          } catch {
+            /* plain text */
+          }
+          out[idx] = { ...it, status: rejected ? 'rejected' : ok ? 'ok' : 'failed', resultSummary: truncate(summary, 200) };
         }
       }
     }
@@ -152,7 +163,7 @@ export const useChat = create<ChatState>((set, get) => {
       }
     },
 
-    async send(text, contextFiles) {
+    async send(text, contextFiles, live) {
       if (!text.trim() || get().running) return;
       let threadId = get().threadId;
       if (!threadId) {
@@ -171,7 +182,11 @@ export const useChat = create<ChatState>((set, get) => {
       });
       const tid = threadId;
       await runStream((signal) =>
-        api.chatStream({ thread_id: tid, message: text, context_files: contextFiles }, get().handleEvent, signal),
+        api.chatStream(
+          { thread_id: tid, message: text, context_files: contextFiles, live_office_context: live ?? undefined },
+          get().handleEvent,
+          signal,
+        ),
       );
     },
 

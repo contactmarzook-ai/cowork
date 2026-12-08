@@ -4,6 +4,8 @@ import { useApp } from '../../state/app';
 import { useUi } from '../../state/ui';
 import { CloudConfig } from '../common/CloudConfig';
 import { ModelManager } from '../common/ModelManager';
+import { LiveOfficeSettings } from './LiveOfficeSettings';
+import { McpSettings } from './McpSettings';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -191,6 +193,14 @@ export function SettingsDrawer() {
                 <button className="btn-secondary !py-1 text-xs" onClick={addFolder}>
                   + Add folder…
                 </button>
+              </Section>
+
+              <Section title="Live Office">
+                <LiveOfficeSettings />
+              </Section>
+
+              <Section title="External tools (MCP)">
+                <McpSettings />
               </Section>
 
               <Section title="Email (Classic Outlook)">

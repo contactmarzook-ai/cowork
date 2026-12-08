@@ -1,8 +1,8 @@
 # SPEC §11.3 — Windows packaging. Run after the PyInstaller backend is built
 # (../backend/dist/cowork-backend) and llama.cpp is in ../resources/bin.
-appId: com.coworkdesktop.app
-productName: CoworkDesktop
-copyright: Copyright © 2026 CoworkDesktop
+appId: com.stardesk.app
+productName: Star Desk
+copyright: Copyright © 2026 Star Desk
 directories:
   output: ../release
   buildResources: build
@@ -26,6 +26,7 @@ extraResources:
 asar: true
 win:
   icon: build/icon.png
+  executableName: StarDesk
   target:
     - target: nsis
       arch: [x64]
@@ -37,10 +38,10 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: CoworkDesktop
+  shortcutName: Star Desk
   deleteAppDataOnUninstall: false
   include: build/installer.nsh
-  artifactName: CoworkDesktop-Setup-${version}.${ext}
+  artifactName: StarDesk-Setup-${version}.${ext}
 
 # No auto-update feed: the app is distributed as an installer / portable zip only.
 publish: null

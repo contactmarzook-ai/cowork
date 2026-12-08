@@ -165,7 +165,7 @@ export function PreviewView({ p }: { p: Preview }) {
                 </div>
                 {/* body is rendered as text for safety: never inject email HTML into the app */}
                 <pre className="whitespace-pre-wrap p-3 font-sans text-sm text-slate-700">
-                  {p.body ?? (p.body_html ? htmlToText(p.body_html) : '')}
+                  {p.body ?? p.body_text ?? (p.body_html ? htmlToText(p.body_html) : '')}
                 </pre>
               </div>
             );

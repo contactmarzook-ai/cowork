@@ -12,7 +12,7 @@ import re
 from core.paths import IS_WINDOWS
 
 log = logging.getLogger(__name__)
-_ENTROPY = b"CoworkDesktop/v1"
+_ENTROPY = b"CoworkDesktop/v1"  # keep: changing it would make saved API keys unreadable
 
 
 def protect(secret: str) -> str:

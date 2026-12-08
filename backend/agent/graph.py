@@ -63,6 +63,12 @@ EXT_GROUPS: dict[str, str] = {
     ".zip": "archive",
     **{e: "outlook" for e in (".msg", ".eml")},
 }
+# v1.3 Live Office: phrases that mean "the file I have open right now"
+LIVE_PATTERN = (r"\b(open|opened|current|active|this|my)\s+(excel\s+)?(work\s?book|sheet|spreadsheet|slide|deck|"
+                r"presentation|document|doc|memo|email|e-mail|reply)\b|\blive\b|selected (cells|text|rows)|"
+                r"\bselection\b|what i'?m (looking at|working on)|in front of me|on (my )?screen")
+LIVE_GROUPS = {"excel": "excel_live", "ppt": "ppt_live", "word": "word_live", "outlook": "outlook_live"}
+LIVE_APP_GROUP = {"excel": "excel", "powerpoint": "ppt", "word": "word", "outlook": "outlook"}
 DEFAULT_GROUPS = ("excel", "pdf", "word")
 DEFAULT_SCHEMA_BUDGET_TOKENS = 3600
 
@@ -82,8 +88,13 @@ def schema_tokens(specs: Iterable[ToolSpec]) -> int:
 
 def select_tools(text: str, context_files: Iterable[str] = (), previous: Iterable[str] = (),
                  all_groups: bool = False, budget_tokens: int = DEFAULT_SCHEMA_BUDGET_TOKENS,
-                 specs: list[ToolSpec] | None = None) -> ToolSelection:
-    """Pick tool groups for one turn from the message, attached file extensions and the previous turn."""
+                 specs: list[ToolSpec] | None = None, live: dict | None = None,
+                 routing: list[dict] | None = None) -> ToolSelection:
+    """Pick tool groups for one turn from the message, attached file extensions and the previous turn.
+
+    ``live``: the Live Office context the UI sent ({"app": "excel", ...}) — its *_live tools replace the
+    on-disk tools for that app (unless a file of that type is attached). ``routing``: MCP server groups
+    ({"group", "words", "always"}) from tools.mcp_client.routing_groups()."""
     pool = specs if specs is not None else available_specs(None)
     present = {s.group for s in pool}
     if all_groups:
@@ -100,6 +111,29 @@ def select_tools(text: str, context_files: Iterable[str] = (), previous: Iterabl
         if n and g not in reasons:
             reasons[g] = "keyword"
             scores[g] = n
+    # MCP servers: matched by their id/name/keywords/tool names, or always offered
+    for r in routing or ():
+        n = sum(3 for w in r.get("words", ()) if re.search(rf"\b{re.escape(w.lower())}\b", t))
+        if r.get("always"):
+            reasons.setdefault(r["group"], "always")
+        elif n:
+            reasons.setdefault(r["group"], "keyword")
+            scores[r["group"]] = n
+    # Live Office: an explicit context from the UI, or "this workbook / the open deck" in the text
+    live_app = LIVE_APP_GROUP.get(str((live or {}).get("app") or "").lower())
+    if live_app:
+        reasons["office_live"] = "live"
+        reasons[LIVE_GROUPS[live_app]] = "live"
+        if reasons.get(live_app) != "attached" and live_app != "outlook":
+            reasons.pop(live_app, None)
+            scores.pop(live_app, None)
+    elif re.search(LIVE_PATTERN, t):
+        reasons.setdefault("office_live", "keyword")
+        scores["office_live"] = 3
+        for disk, lg in LIVE_GROUPS.items():
+            if disk in scores:
+                reasons.setdefault(lg, "keyword")
+                scores[lg] = scores[disk] + 1
     for g in previous or ():
         reasons.setdefault(g, "previous")
     if set(reasons) == {CORE_GROUP}:

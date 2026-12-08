@@ -5,7 +5,8 @@ import os
 import sys
 from pathlib import Path
 
-APP_NAME = "CoworkDesktop"
+APP_NAME = "StarDesk"
+LEGACY_APP_NAME = "CoworkDesktop"  # v1.0–v1.2 data folder, migrated on first start (SPEC §19)
 IS_WINDOWS = sys.platform == "win32"
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 
@@ -23,12 +24,34 @@ def data_dir() -> Path:
         p = Path(env)
     elif is_dev():
         p = REPO_ROOT / ".devdata"
-    elif IS_WINDOWS:
-        p = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / APP_NAME
     else:
-        p = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / APP_NAME
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) if IS_WINDOWS else \
+            Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+        p = base / APP_NAME
+        migrate_legacy(base / LEGACY_APP_NAME, p)
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def migrate_legacy(old: Path, new: Path) -> bool:
+    """Move the pre-rename data folder (settings, history, models, chats) to the new name, once."""
+    if new.exists() or not old.is_dir():
+        return False
+    try:
+        old.rename(new)
+    except OSError:
+        import shutil
+
+        try:
+            shutil.copytree(old, new)
+        except OSError:
+            return False
+    try:
+        (new / "MIGRATED_FROM.txt").write_text(f"Data moved from {old} when Cowork Desktop became Star Desk.\n",
+                                                encoding="utf-8")
+    except OSError:
+        pass
+    return True
 
 
 def resources_dir() -> Path:

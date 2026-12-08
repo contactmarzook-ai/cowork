@@ -1,6 +1,8 @@
-# Cowork Desktop
+# Star Desk
 
-**An offline AI coworker for Windows.** Type what you need in plain English. Cowork Desktop does it with your files, your OneDrive folder, Excel, Word, PowerPoint, PDFs (including scanned ones), zip archives and Classic Outlook (mail and calendar), all on your own PC.
+<sub>formerly Cowork Desktop</sub>
+
+**An offline AI coworker for Windows.** Type what you need in plain English. Star Desk does it with your files, your OneDrive folder, Excel, Word, PowerPoint, PDFs (including scanned ones), zip archives and Classic Outlook (mail and calendar), all on your own PC.
 
 > "Extract invoice totals from these scanned PDFs, update my Excel tracker, and draft an Outlook email with the summary."
 
@@ -8,15 +10,21 @@
 - **One installer.** No Python, Ollama or LM Studio to set up.
 - **Safe by design.** It only touches folders you approve. Every change is backed up for 1-click Undo. Deleting, overwriting, sending email and moving mail always ask you first.
 - **Optional cloud mode.** Add an OpenAI, Anthropic or OpenRouter key in Settings to use a bigger model.
+- **Live Office companion (v1.3).** Press **Ctrl+Shift+Space** anywhere to edit the Excel workbook, PowerPoint slide, Word document or Outlook email that is open right now.
+- **External tools via MCP (v1.2).** Plug in local MCP servers. Their tools ask for approval unless you lower their tier.
+
+![Star Desk demo: scanned invoices → Excel tracker → Outlook draft, with a Tier 3 approval and Undo History](demo/cowork-demo.gif)
+
+<sub>48-second demo ([1080p MP4](demo/cowork-demo.mp4)), recorded with `npm run record-demo` (see [Demo recording](#demo-recording)).</sub>
 
 ## Get the app
 
-**Download:** open the repository's **Actions** tab, select the latest green **Build & test** run, and download the **CoworkDesktop-Windows** artifact. It contains:
+**Download:** open the repository's **Actions** tab, select the latest green **Build & test** run, and download the **StarDesk-Windows** artifact. It contains:
 
 | File | What it is |
 |---|---|
-| `CoworkDesktop-Setup-1.0.0.exe` | Installer. Per-user, no admin rights needed |
-| `CoworkDesktop-Portable-1.0.0.zip` | Unzip and run `CoworkDesktop.exe`, no install |
+| `StarDesk-Setup-1.3.0.exe` | Installer. Per-user, no admin rights needed. Installs to `%LOCALAPPDATA%\Programs\Star Desk` |
+| `StarDesk-Portable-1.3.0.zip` | Unzip and run `StarDesk.exe`, no install |
 | `SHA256SUMS.txt` | Checksums |
 
 Pushing a tag such as `v1.0.0` also publishes these files as a GitHub Release.
@@ -36,11 +44,11 @@ Pushing a tag such as `v1.0.0` also publishes these files as a GitHub Release.
 Put the installer and a model on a USB stick or network share:
 
 ```
-CoworkDesktop-Setup-1.0.0.exe
+StarDesk-Setup-1.3.0.exe
 models\qwen2.5-3b-instruct-q4_k_m.gguf
 ```
 
-Run the installer. It copies any `.gguf` from that `models` folder (or from beside the installer) into `%APPDATA%\CoworkDesktop\models`, and the app is ready with no internet at any point. Get the model file on a connected PC from
+Run the installer. It copies any `.gguf` from that `models` folder (or from beside the installer) into `%APPDATA%\StarDesk\models`, and the app is ready with no internet at any point. Get the model file on a connected PC from
 `https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf`.
 IT can also build one installer that already contains the model: `.\scripts\build_windows.ps1 -BundleModel <path-to.gguf>`.
 
@@ -56,12 +64,24 @@ IT can also build one installer that already contains the model: `.\scripts\buil
 | PowerPoint (.pptx) | read slides, bullets, tables and speaker notes; build 16:9 decks (title, bullet, table, section and summary slides) or use your own template |
 | Zip archives | extract safely into a new folder (blocks path-traversal "zip-slip", symlinks and zip bombs); bundle files and folders into a .zip |
 | Outlook calendar | list meetings for today, this week, next week or custom dates; save **draft** meeting invites (sending asks you first) |
+| **Live Office** (v1.3) | see what is open in Excel / PowerPoint / Word / Outlook; edit the **open** workbook (values, formulas, formatting, highlight rows, total row, new sheet), slide (title, bullets, notes, new slide, tidy fonts), document (formatted text or a table at the cursor) or email being written. Changes appear immediately and are never saved unless you approve a Save |
+| **MCP servers** (v1.2) | any local stdio MCP server listed in `%APPDATA%\StarDesk\mcp_servers.json` (Settings → External tools). Default Tier 3; per-tool tiers; arguments validated; output treated as data |
 
 | Safety tier | Examples | What happens |
 |---|---|---|
 | 1. Read | list, search, read, OCR, previews | Runs automatically |
 | 2. Create / edit | new report, Word document or deck, add a sheet, extract a zip, save attachments, create a draft or invite | Original backed up to `.cowork_history/`, then runs. **Undo** in the right pane |
-| 3. Destructive | delete, overwrite, send email or invite, move mail | **Approval pop-up** with the exact files or recipients and a preview |
+| 3. Destructive | delete, overwrite, send email or invite, move mail, **overwrite formulas or clear cells in an open workbook, save an open file**, MCP tools by default | **Approval pop-up** with the exact files or recipients and a preview |
+
+### Live Office: Quick-Prompt bar
+
+Press **Ctrl+Shift+Space** (configurable in Settings → Live Office) to open a small always-on-top bar. It shows what is live, e.g. **Live: Q3_Tracker.xlsx (Sheet1)**. Type a request ("add a Gap column and highlight overdue rows") and watch the steps; Tier 3 steps get an inline **Approve** button; **Expand in Full App** opens the same chat in the main window; **Esc** hides it. An optional floating ★ button appears in the screen corner while an Office file is open. In the main window, the **Live Office** chip under the message box sends the open file as context.
+
+Undo for live edits: Star Desk snapshots the file before each edit (`%APPDATA%\StarDesk\live_snapshots`, kept 30 days). **Undo** restores the snapshot as a new file named `<name> (before Star Desk).xlsx` next to the original; the open document is never touched. Word, PowerPoint and Outlook also keep their own **Ctrl+Z**. Excel clears its undo list when another program edits a workbook, so use Star Desk's Undo there.
+
+| Quick-Prompt bar | Inline Tier 3 approval | MCP + Live Office settings |
+|---|---|---|
+| ![](docs/screenshots/15-quick-prompt-live-badge.png) | ![](docs/screenshots/16-quick-prompt-tier3-inline-approval.png) | ![](docs/screenshots/19-settings-live-office-and-mcp.png) |
 
 ## How it works
 
@@ -83,16 +103,19 @@ backend/            Python 3.11 sidecar
   api/app.py        REST + SSE routes, auth, wiring
   agent/            LangGraph graph (HITL tiers, per-turn tool filtering) and run/approval service
   tools/            files.py (+zip) · excel.py · word.py · ppt.py · pdf_ocr.py · outlook.py (+calendar) · preview.py · base.py
+                    office_live.py (v1.3 live COM bridge) · mcp_client.py (v1.2 MCP manager)
+  devtools/         simulated Office object models (tests/demo) · mcp_echo_server.py (test MCP server)
   llm/              llama_manager.py · router.py · models.py (catalog/downloads) · mock.py
   security/         sandbox.py · backup.py (undo) · secrets.py (DPAPI)
   core/             settings, paths, db, errors
-  tests/            pytest suite (125 tests) + fake llama-server
+  tests/            pytest suite (152 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge
-  src/              UI: onboarding, 3 panes, approval modal, settings
+  src/              UI: onboarding, 3 panes, approval modal, settings; QuickPrompt.tsx + Pill.tsx (quick.html, pill.html)
   electron-builder.yml, build/installer.nsh
-scripts/            build_windows.ps1 (one-command build) · smoke_test.py (real-model e2e)
+scripts/            build_windows.ps1 (one-command build) · smoke_test.py (real-model e2e) · record_demo.mjs + demo_fixtures.py
+demo/               cowork-demo.mp4 (1080p) · cowork-demo.gif
 resources/bin/      llama-server.exe + DLLs (downloaded at build time)
 .github/workflows/  CI: tests, Windows installer, silent install, real-model smoke test
 ```
@@ -104,7 +127,7 @@ resources/bin/      llama-server.exe + DLLs (downloaded at build time)
 cd backend
 python3.11 -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest -q                                            # 125 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API…)
+pytest -q                                            # 152 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API, live Office, MCP…)
 python main.py --self-test                           # checks OCR, Excel, PDF, Word, PowerPoint, zip and imports
 COWORK_DEV=1 python main.py --port 8765              # mock LLM if no llama-server is present
 
@@ -123,16 +146,27 @@ For real local inference in dev, put `llama-server(.exe)` and its DLLs in `resou
 On Windows with Python 3.11 and Node 20+:
 
 ```powershell
-.\scripts\build_windows.ps1                 # → release\CoworkDesktop-Setup-1.0.0.exe + release\win-unpacked\
+.\scripts\build_windows.ps1                 # → release\StarDesk-Setup-1.3.0.exe + release\win-unpacked\
 .\scripts\build_windows.ps1 -Variant vulkan # GPU (Vulkan) build of llama.cpp
 .\scripts\build_windows.ps1 -BundleModel D:\models\qwen2.5-3b-instruct-q4_k_m.gguf
 ```
 
 The script runs the tests, downloads llama.cpp from GitHub and checks its SHA-256, builds the PyInstaller sidecar and runs its self-test, builds the UI, and packages the NSIS installer. CI does the same on every push.
 
+### Demo recording
+
+```bash
+cd frontend
+npm run record-demo     # → demo/cowork-demo.mp4 (1920×1080) + demo/cowork-demo.gif (960 px, 12 fps)
+```
+
+It needs `backend/.venv`, Playwright with Chromium, and FFmpeg on `PATH`. The script builds a `Finance_Demo` workspace (two scanned invoice PDFs + `tracker.xlsx`) and starts the real backend with `COWORK_DEV=1`. That backend uses the scripted fake model and a simulated Outlook (`COWORK_DEMO_OUTLOOK=1`, dev only), so the OCR, Excel writes, approval and Undo History in the video are real. It types the prompt at human speed, holds the Tier 3 approval for 3 s, approves, and opens Undo History.
+
+`COWORK_DEMO_OFFICE=1` (dev only) similarly simulates open Excel / PowerPoint / Word / Outlook windows, so you can try Live Office on any OS.
+
 ## Data & privacy
 
-- Settings, history index and chats: `%APPDATA%\CoworkDesktop\`. Models: `%APPDATA%\CoworkDesktop\models\`. Logs: `%APPDATA%\CoworkDesktop\logs\`.
+- Settings, history index and chats: `%APPDATA%\StarDesk\` (moved automatically from `%APPDATA%\CoworkDesktop\` on the first start after the rename). Models: `%APPDATA%\StarDesk\models\`. Logs: `%APPDATA%\StarDesk\logs\`.
 - Backups for Undo live in a hidden `.cowork_history` folder inside each workspace. They are kept 30 days or up to 2 GB per workspace.
 - API keys are encrypted with Windows DPAPI for your user account.
 - In offline mode nothing leaves the PC. There is no telemetry.

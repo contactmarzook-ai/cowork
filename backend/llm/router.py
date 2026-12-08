@@ -66,7 +66,7 @@ def get_chat_model(settings: Settings, llama: LlamaManager, *, streaming: bool =
 
     headers = {}
     if ep["provider"] == "openrouter":
-        headers = {"HTTP-Referer": "https://localhost/cowork-desktop", "X-Title": "CoworkDesktop"}
+        headers = {"HTTP-Referer": "https://localhost/star-desk", "X-Title": "Star Desk"}
     extra: dict[str, Any] = {}
     if ep["provider"] == "local":
         # never route loopback traffic through a corporate HTTP(S)_PROXY

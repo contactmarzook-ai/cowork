@@ -18,6 +18,31 @@ const api = {
     ipcRenderer.on('backend-status', listener);
     return () => ipcRenderer.removeListener('backend-status', listener);
   },
+  getDesktopPrefs: () => ipcRenderer.invoke('cowork:getDesktopPrefs'),
+  setDesktopPrefs: (p: { hotkey?: string; pill?: boolean }) => ipcRenderer.invoke('cowork:setDesktopPrefs', p),
+  onOpenThread: (cb: (id: string) => void): (() => void) => {
+    const l = (_e: unknown, id: string) => cb(id);
+    ipcRenderer.on('open-thread', l);
+    return () => ipcRenderer.removeListener('open-thread', l);
+  },
+  quick: {
+    hide: (): Promise<void> => ipcRenderer.invoke('quick:hide'),
+    expand: (threadId: string | null): Promise<void> => ipcRenderer.invoke('quick:expand', threadId),
+    resize: (h: number): Promise<void> => ipcRenderer.invoke('quick:resize', h),
+    onShown: (cb: () => void): (() => void) => {
+      const l = () => cb();
+      ipcRenderer.on('quick-shown', l);
+      return () => ipcRenderer.removeListener('quick-shown', l);
+    },
+  },
+  pill: {
+    click: (): Promise<void> => ipcRenderer.invoke('pill:click'),
+    onState: (cb: (s: { label: string | null }) => void): (() => void) => {
+      const l = (_e: unknown, s: { label: string | null }) => cb(s);
+      ipcRenderer.on('pill-state', l);
+      return () => ipcRenderer.removeListener('pill-state', l);
+    },
+  },
   getPathForFile: (file: File): string => {
     try {
       return webUtils.getPathForFile(file);

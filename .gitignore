@@ -56,3 +56,6 @@ desktop.ini
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# --- demo recorder scratch ---
+demo/.work/

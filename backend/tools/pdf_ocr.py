@@ -536,7 +536,7 @@ def pdf_create_report(ctx: ToolContext, a: ReportArgs) -> ToolResult:
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".tmp")
     SimpleDocTemplate(str(tmp), pagesize=pagesize, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=18 * mm,
-                      bottomMargin=18 * mm, title=a.title, author="CoworkDesktop").build(
+                      bottomMargin=18 * mm, title=a.title, author="Star Desk").build(
         story, onFirstPage=footer, onLaterPages=footer)
     os.replace(tmp, dest)
     if not existed:

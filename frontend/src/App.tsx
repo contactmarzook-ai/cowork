@@ -9,6 +9,7 @@ import { Wizard } from './components/onboarding/Wizard';
 import { RightPane } from './components/right/RightPane';
 import { SettingsDrawer } from './components/settings/SettingsDrawer';
 import { useApp } from './state/app';
+import { useChat } from './state/chat';
 import { useUi } from './state/ui';
 
 function Starting() {
@@ -16,7 +17,7 @@ function Starting() {
   const error = useApp((s) => s.connectError);
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 bg-slate-50">
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-600 text-xl font-bold text-white shadow">C</div>
+      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-600 text-xl font-bold text-white shadow">★</div>
       <div className="flex items-center gap-2 text-sm text-slate-600">
         {!error && <Spinner />}
         {error ? 'Could not start the local engine' : status === 'crashed' ? 'Restarting engine…' : 'Starting engine…'}
@@ -44,6 +45,9 @@ export default function App() {
   const setBackendStatus = useApp((s) => s.setBackendStatus);
   const backendStatus = useApp((s) => s.backendStatus);
   const addContext = useUi((s) => s.addContext);
+
+  // "Expand in Full App" from the Quick-Prompt bar
+  useEffect(() => window.cowork?.onOpenThread?.((id) => void useChat.getState().openThread(id)), []);
 
   useEffect(() => {
     const off = window.cowork?.onBackendStatus(setBackendStatus);

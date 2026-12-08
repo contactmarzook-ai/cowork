@@ -4,6 +4,10 @@ import type {
   BackendStatus,
   HistoryEntry,
   Health,
+  LiveOfficeContext,
+  McpOverview,
+  McpServer,
+  OfficeActive,
   ModelInfo,
   ModelsResponse,
   OnboardingDetect,
@@ -169,7 +173,7 @@ export const api = {
   threads: () => request<ThreadSummary[]>('GET', '/api/chat/threads'),
   thread: (id: string) => request<ThreadDetail>('GET', `/api/chat/threads/${encodeURIComponent(id)}`),
   chatStream: (
-    body: { thread_id: string; message: string; context_files: string[] },
+    body: { thread_id: string; message: string; context_files: string[]; live_office_context?: LiveOfficeContext | null },
     onEvent: (event: string, data: any) => void,
     signal?: AbortSignal,
   ) => stream('POST', '/api/chat/stream', body, onEvent, signal),
@@ -185,6 +189,17 @@ export const api = {
     signal?: AbortSignal,
   ) => stream('POST', '/api/chat/approve', body, onEvent, signal),
   cancel: (thread_id: string) => request<void>('POST', '/api/chat/cancel', { thread_id }),
+
+  // live office (v1.3)
+  officeActive: () => request<OfficeActive>('GET', '/api/office/active'),
+
+  // MCP servers (v1.2)
+  mcp: () => request<McpOverview>('GET', '/api/mcp'),
+  mcpConfig: () => request<{ path: string; text: string }>('GET', '/api/mcp/config'),
+  saveMcpConfig: (text: string) => request<McpOverview>('PUT', '/api/mcp/config', { text }),
+  setMcpEnabled: (id: string, enabled: boolean) =>
+    request<McpOverview>('PATCH', `/api/mcp/servers/${encodeURIComponent(id)}`, { enabled }),
+  restartMcp: (id: string) => request<McpServer>('POST', `/api/mcp/servers/${encodeURIComponent(id)}/restart`),
 
   // history
   history: (workspace_id?: string, limit = 50, offset = 0) =>

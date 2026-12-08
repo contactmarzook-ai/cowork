@@ -20,20 +20,22 @@ from pydantic import BaseModel
 from agent.service import AgentService, sse
 from core.db import Database
 from core.errors import CoworkError, NotFound, ValidationFailed
-from core.paths import IS_WINDOWS, data_dir
+from core.paths import IS_WINDOWS, data_dir, logs_dir
 from core.settings import PROVIDERS, Settings
 from llm import router as llm_router
 from llm.llama_manager import LlamaManager
 from llm.models import ModelManager
 from security.backup import BackupService
 from security.sandbox import Sandbox, _norm
+from tools import mcp_client
+from tools import office_live
 from tools import outlook as outlook_mod
 from tools.base import load_all_tools
 from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "1.0.0"
+VERSION = "1.3.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -53,6 +55,10 @@ class Container:
             self.settings.get("outlook_choice") != "skipped"
         self.backup.register_undo_handler("outlook_draft_created", outlook_mod.undo_draft)
         self.backup.register_undo_handler("outlook_moved", outlook_mod.undo_move)
+        self.backup.register_undo_handler("office_live_snapshot", office_live.undo_snapshot)
+        _install_demo_office()
+        self.mcp = mcp_client.McpManager(d / "mcp_servers.json", logs_dir())
+        mcp_client.set_manager(self.mcp)
         self.agent = AgentService(self.settings, self.sandbox, self.backup, self.llama, self.db,
                                   d / "checkpoints.db")
         self.start_llama = start_llama
@@ -61,8 +67,13 @@ class Container:
     def startup(self) -> None:
         try:
             self.backup.prune()
+            office_live.prune_snapshots()
         except Exception:
             log.exception("history prune failed")
+        try:
+            self.mcp.start()
+        except Exception:
+            log.exception("MCP servers failed to start")
         if self.start_llama:
             self.llama.start_async()
         else:
@@ -70,6 +81,28 @@ class Container:
 
     def shutdown(self) -> None:
         self.llama.stop()
+        self.mcp.shutdown()
+
+
+def _install_demo_office() -> None:
+    """Dev/demo only: simulated Office apps so Live Office and email flows can be shown without Office."""
+    if os.environ.get("COWORK_DEMO_OFFICE") != "1" and os.environ.get("COWORK_DEMO_OUTLOOK") != "1":
+        return
+    if os.environ.get("COWORK_DEV") != "1":
+        log.warning("COWORK_DEMO_* flags are ignored outside dev mode")
+        return
+    from devtools import fake_office
+
+    folder = data_dir() / "demo_office"  # simulated files live here (Save / Undo restore copies land here)
+    folder.mkdir(parents=True, exist_ok=True)
+    apps = fake_office.demo_desktop(folder)
+    if os.environ.get("COWORK_DEMO_OFFICE") == "1":
+        office_live.set_bridge(office_live.OfficeBridge(get_active=fake_office.make_get_active(apps),
+                                                        foreground=lambda: "excel"))
+    if os.environ.get("COWORK_DEMO_OUTLOOK") == "1":
+        ol = fake_office.FakeOutlook()
+        outlook_mod.BRIDGE = outlook_mod.OutlookBridge(dispatcher=lambda: ol)
+    log.info("demo Office simulation enabled")
 
 
 # ---------------------------------------------------------------------------
@@ -110,6 +143,7 @@ class ChatIn(BaseModel):
     thread_id: Optional[str] = None
     message: str
     context_files: list[str] = []
+    live_office_context: Optional[dict[str, Any]] = None
 
 
 class ApproveIn(BaseModel):
@@ -122,6 +156,14 @@ class ApproveIn(BaseModel):
 
 class CancelIn(BaseModel):
     thread_id: str
+
+
+class McpConfigIn(BaseModel):
+    text: str
+
+
+class McpServerPatch(BaseModel):
+    enabled: bool
 
 
 # ---------------------------------------------------------------------------
@@ -193,7 +235,7 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         yield
         c.shutdown()
 
-    app = FastAPI(title="Cowork Desktop backend", version=VERSION, lifespan=lifespan)
+    app = FastAPI(title="Star Desk backend", version=VERSION, lifespan=lifespan)
     app.state.c = c
     app.state.token = tok
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
@@ -425,7 +467,7 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     @app.post("/api/chat/stream")
     def chat_stream(body: ChatIn):
         tid = body.thread_id or c.agent.create_thread()["thread_id"]
-        gen = c.agent.stream_chat(tid, body.message, body.context_files)
+        gen = c.agent.stream_chat(tid, body.message, body.context_files, body.live_office_context)
         return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Thread-Id": tid})
 
     @app.post("/api/chat/approve")
@@ -436,6 +478,35 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     @app.post("/api/chat/cancel", status_code=202)
     def chat_cancel(body: CancelIn):
         return {"cancelled": c.agent.cancel(body.thread_id)}
+
+    # ---------------- live office (SPEC §18) ----------------
+    @app.get("/api/office/active")
+    def office_active():
+        try:
+            return office_live.active_context()
+        except CoworkError as e:
+            return {"available": False, "reason": e.message, "apps": {}, "primary": None, "label": None}
+
+    # ---------------- MCP servers (SPEC §16) ----------------
+    @app.get("/api/mcp")
+    def mcp_overview():
+        return c.mcp.overview()
+
+    @app.get("/api/mcp/config")
+    def mcp_config():
+        return {"path": str(c.mcp.config_path), "text": c.mcp.read_config_text()}
+
+    @app.put("/api/mcp/config")
+    def mcp_save_config(body: McpConfigIn):
+        return c.mcp.save_config_text(body.text)
+
+    @app.patch("/api/mcp/servers/{sid}")
+    def mcp_patch(sid: str, body: McpServerPatch):
+        return c.mcp.set_enabled(sid, body.enabled)
+
+    @app.post("/api/mcp/servers/{sid}/restart")
+    def mcp_restart(sid: str):
+        return c.mcp.restart(sid)
 
     # ---------------- history ----------------
     @app.get("/api/history")

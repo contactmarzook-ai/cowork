@@ -90,20 +90,20 @@ jobs:
       - name: Install the Setup .exe silently
         shell: pwsh
         run: |
-          $setup = Get-ChildItem release -Filter "CoworkDesktop-Setup-*.exe" | Select-Object -First 1
+          $setup = Get-ChildItem release -Filter "StarDesk-Setup-*.exe" | Select-Object -First 1
           Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait
-          $inst = Join-Path $env:LOCALAPPDATA "Programs\CoworkDesktop"
+          $inst = Join-Path $env:LOCALAPPDATA "Programs\Star Desk"
           Get-ChildItem $inst -Recurse -Depth 2 | Select-Object -First 40 FullName
           if (-not (Test-Path "$inst\resources\backend\cowork-backend.exe")) { throw "backend missing from install" }
           if (-not (Test-Path "$inst\resources\bin\llama-server.exe")) { throw "llama-server missing from install" }
-          if (-not (Test-Path "$env:APPDATA\CoworkDesktop\models")) { throw "models folder not created by installer" }
+          if (-not (Test-Path "$env:APPDATA\StarDesk\models")) { throw "models folder not created by installer" }
           & "$inst\resources\backend\cowork-backend.exe" --self-test
           if ($LASTEXITCODE -ne 0) { throw "installed backend self-test failed" }
 
       - name: End-to-end smoke test (installed app + real llama-server + real model)
         shell: pwsh
         run: |
-          $inst = Join-Path $env:LOCALAPPDATA "Programs\CoworkDesktop"
+          $inst = Join-Path $env:LOCALAPPDATA "Programs\Star Desk"
           backend\.venv\Scripts\python.exe scripts\smoke_test.py `
             --backend "$inst\resources\backend\cowork-backend.exe" `
             --resources "$inst\resources" `
@@ -113,11 +113,11 @@ jobs:
       - name: Launch the installed app (Electron → backend → llama-server) and verify no orphans on kill
         shell: pwsh
         run: |
-          $inst = Join-Path $env:LOCALAPPDATA "Programs\CoworkDesktop"
+          $inst = Join-Path $env:LOCALAPPDATA "Programs\Star Desk"
           # give the app a model so llama-server is started too
-          Copy-Item ci-models\qwen2.5-0.5b-instruct-q4_k_m.gguf "$env:APPDATA\CoworkDesktop\models\" -Force
-          $log = "$env:APPDATA\CoworkDesktop\logs\electron-backend.log"
-          $app = Start-Process "$inst\CoworkDesktop.exe" -PassThru
+          Copy-Item ci-models\qwen2.5-0.5b-instruct-q4_k_m.gguf "$env:APPDATA\StarDesk\models\" -Force
+          $log = "$env:APPDATA\StarDesk\logs\electron-backend.log"
+          $app = Start-Process "$inst\StarDesk.exe" -PassThru
           $ok = $false
           for ($i = 0; $i -lt 120; $i++) {
             Start-Sleep 2
@@ -127,10 +127,10 @@ jobs:
           if (-not $ok) { throw "Electron app did not report a ready backend" }
           $llama = $null
           for ($i = 0; $i -lt 60 -and -not $llama; $i++) { Start-Sleep 2; $llama = Get-Process llama-server -ErrorAction SilentlyContinue }
-          if (-not $llama) { Get-Content "$env:APPDATA\CoworkDesktop\logs\backend.log" -Tail 40; throw "llama-server was not started by the app" }
-          Write-Host "Running: $((Get-Process CoworkDesktop, cowork-backend, llama-server -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName) -join ', ')"
+          if (-not $llama) { Get-Content "$env:APPDATA\StarDesk\logs\backend.log" -Tail 40; throw "llama-server was not started by the app" }
+          Write-Host "Running: $((Get-Process StarDesk, cowork-backend, llama-server -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName) -join ', ')"
           # simulate a crash of the UI: hard-kill every Electron process
-          Get-Process CoworkDesktop -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process StarDesk -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep 12
           $left = Get-Process cowork-backend, llama-server -ErrorAction SilentlyContinue
           if ($left) { $left | Format-Table ProcessName, Id; throw "orphaned processes left after the app was killed" }
@@ -140,15 +140,15 @@ jobs:
         shell: pwsh
         run: |
           $ver = (Get-Content frontend/package.json | ConvertFrom-Json).version
-          Compress-Archive -Path release/win-unpacked/* -DestinationPath "release/CoworkDesktop-Portable-$ver.zip"
+          Compress-Archive -Path release/win-unpacked/* -DestinationPath "release/StarDesk-Portable-$ver.zip"
           Get-ChildItem release -File | ForEach-Object { "{0}  {1:N0} MB  {2}" -f $_.Name, ($_.Length/1MB), (Get-FileHash $_.FullName).Hash } | Tee-Object release/SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CoworkDesktop-Windows
+          name: StarDesk-Windows
           path: |
-            release/CoworkDesktop-Setup-*.exe
-            release/CoworkDesktop-Portable-*.zip
+            release/StarDesk-Setup-*.exe
+            release/StarDesk-Portable-*.zip
             release/SHA256SUMS.txt
           retention-days: 30
 
@@ -158,5 +158,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" release/CoworkDesktop-Setup-*.exe release/CoworkDesktop-Portable-*.zip release/SHA256SUMS.txt `
-            --title "CoworkDesktop ${{ github.ref_name }}" --notes "Windows installer (NSIS) and portable build. See README for offline installation."
+          gh release create "${{ github.ref_name }}" release/StarDesk-Setup-*.exe release/StarDesk-Portable-*.zip release/SHA256SUMS.txt `
+            --title "Star Desk ${{ github.ref_name }}" --notes "Windows installer (NSIS) and portable build. See README for offline installation."

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, type OpenDialogOptions } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, shell, type OpenDialogOptions } from 'electron';
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -20,6 +20,30 @@ let quitting = false;
 let logStream: fs.WriteStream | null = null;
 
 const isDev = !app.isPackaged;
+
+// ---------- v1.3 rename: data lives in %APPDATA%\StarDesk (SPEC §19) ----------
+// Must run before anything touches userData (single-instance lock, logs, caches).
+function useStarDeskDataDir(): void {
+  const appData = app.getPath('appData');
+  const target = path.join(appData, 'StarDesk');
+  const legacy = path.join(appData, 'CoworkDesktop');
+  if (!fs.existsSync(target) && fs.existsSync(legacy)) {
+    try {
+      fs.renameSync(legacy, target);
+    } catch {
+      try {
+        fs.cpSync(legacy, target, { recursive: true });
+      } catch {
+        /* fall back to a fresh folder */
+      }
+    }
+  }
+  fs.mkdirSync(target, { recursive: true });
+  app.setPath('userData', target);
+}
+if (!isDev || process.env.STARDESK_USERDATA === '1') useStarDeskDataDir();
+app.setName('Star Desk');
+if (process.platform === 'win32') app.setAppUserModelId('com.stardesk.app');
 // dist-electron/ → frontend/ → repo root
 const repoRoot = path.resolve(__dirname, '..', '..');
 
@@ -184,7 +208,7 @@ function createWindow(): void {
     height: 900,
     minWidth: 1100,
     minHeight: 700,
-    title: 'CoworkDesktop',
+    title: 'Star Desk',
     backgroundColor: '#f8fafc',
     show: false,
     webPreferences: {
@@ -218,6 +242,11 @@ function createWindow(): void {
   });
   mainWindow.on('closed', () => {
     mainWindow = null;
+    // helper windows must not keep the app alive
+    quickWindow?.destroy();
+    pillWindow?.destroy();
+    if (pillTimer) clearInterval(pillTimer);
+    pillTimer = null;
   });
 }
 
@@ -251,6 +280,219 @@ function registerIpc(): void {
     await stopBackend();
     await startBackend();
   });
+
+  // ---- v1.3 Live Office companion ----
+  ipcMain.handle('cowork:getDesktopPrefs', () => prefs);
+  ipcMain.handle('cowork:setDesktopPrefs', (_e, patch: Partial<DesktopPrefs>) => {
+    const next: DesktopPrefs = { ...prefs };
+    if (patch && typeof patch.hotkey === 'string' && patch.hotkey.trim()) next.hotkey = patch.hotkey.trim();
+    if (patch && typeof patch.pill === 'boolean') next.pill = patch.pill;
+    const hotkeyError = next.hotkey !== prefs.hotkey ? registerHotkey(next.hotkey) : null;
+    if (hotkeyError) next.hotkey = prefs.hotkey; // keep the working one
+    prefs = next;
+    savePrefs();
+    updatePillPolling();
+    return { ...prefs, hotkeyError };
+  });
+  ipcMain.handle('quick:hide', () => quickWindow?.hide());
+  ipcMain.handle('quick:resize', (_e, h: number) => {
+    if (!quickWindow || typeof h !== 'number' || !Number.isFinite(h)) return;
+    const [w] = quickWindow.getSize();
+    // a non-resizable window can't shrink on some platforms (size hints are pinned): unlock briefly
+    quickWindow.setResizable(true);
+    quickWindow.setSize(w, Math.max(QUICK_MIN_H, Math.min(QUICK_MAX_H, Math.round(h))));
+    quickWindow.setResizable(false);
+  });
+  ipcMain.handle('quick:expand', (_e, threadId: string | null) => {
+    quickWindow?.hide();
+    if (!mainWindow) createWindow();
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+      if (typeof threadId === 'string' && threadId) mainWindow.webContents.send('open-thread', threadId);
+    }
+  });
+  ipcMain.handle('pill:click', () => toggleQuick());
+}
+
+// ---------- v1.3 Quick-Prompt bar, global shortcut, floating pill (SPEC §18.4) ----------
+
+interface DesktopPrefs {
+  hotkey: string;
+  pill: boolean;
+}
+const QUICK_W = 640;
+const QUICK_MIN_H = 96;
+const QUICK_MAX_H = 460;
+const PILL_SIZE = 56;
+const PILL_POLL_MS = 4000;
+let prefs: DesktopPrefs = { hotkey: 'CommandOrControl+Shift+Space', pill: false };
+let registeredHotkey: string | null = null;
+let quickWindow: BrowserWindow | null = null;
+let pillWindow: BrowserWindow | null = null;
+let pillTimer: NodeJS.Timeout | null = null;
+
+function prefsPath(): string {
+  return path.join(app.getPath('userData'), 'desktop.json');
+}
+
+function loadPrefs(): void {
+  try {
+    const raw = JSON.parse(fs.readFileSync(prefsPath(), 'utf-8'));
+    if (typeof raw.hotkey === 'string' && raw.hotkey) prefs.hotkey = raw.hotkey;
+    if (typeof raw.pill === 'boolean') prefs.pill = raw.pill;
+  } catch {
+    /* defaults */
+  }
+}
+
+function savePrefs(): void {
+  try {
+    fs.writeFileSync(prefsPath(), JSON.stringify(prefs, null, 2));
+  } catch (err) {
+    log(`could not save desktop prefs: ${String(err)}`);
+  }
+}
+
+/** Returns an error message, or null when the shortcut is registered. */
+function registerHotkey(accel: string): string | null {
+  try {
+    if (registeredHotkey) globalShortcut.unregister(registeredHotkey);
+    const ok = globalShortcut.register(accel, toggleQuick);
+    if (!ok) {
+      if (registeredHotkey) globalShortcut.register(registeredHotkey, toggleQuick);
+      return `${accel} is already used by another app. Pick a different shortcut.`;
+    }
+    registeredHotkey = accel;
+    log(`quick prompt shortcut: ${accel}`);
+    return null;
+  } catch (err) {
+    if (registeredHotkey) globalShortcut.register(registeredHotkey, toggleQuick);
+    return `"${accel}" is not a valid shortcut (${String(err)})`;
+  }
+}
+
+function loadPage(win: BrowserWindow, page: 'quick' | 'pill'): void {
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) void win.loadURL(`${devUrl.replace(/\/$/, '')}/${page}.html`);
+  else void win.loadFile(path.join(__dirname, '..', 'dist', `${page}.html`));
+}
+
+function lockDown(win: BrowserWindow): void {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+}
+
+function createQuickWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: QUICK_W,
+    height: QUICK_MIN_H,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    show: false,
+    title: 'Star Desk',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.setAlwaysOnTop(true, 'floating');
+  lockDown(win);
+  loadPage(win, 'quick');
+  win.on('closed', () => {
+    quickWindow = null;
+  });
+  return win;
+}
+
+function toggleQuick(): void {
+  if (!quickWindow) quickWindow = createQuickWindow();
+  const win = quickWindow;
+  if (win.isVisible() && win.isFocused()) {
+    win.hide();
+    return;
+  }
+  // centre horizontally, upper third of the display under the mouse
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  win.setPosition(Math.round(d.x + (d.width - QUICK_W) / 2), Math.round(d.y + d.height * 0.22));
+  const show = () => {
+    win.show();
+    win.focus();
+    win.webContents.send('quick-shown');
+  };
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', show);
+  else show();
+}
+
+function createPillWindow(): BrowserWindow {
+  const d = screen.getPrimaryDisplay().workArea;
+  const win = new BrowserWindow({
+    width: PILL_SIZE + 8,
+    height: PILL_SIZE + 8,
+    x: d.x + d.width - PILL_SIZE - 28,
+    y: d.y + d.height - PILL_SIZE - 28,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    focusable: false,
+    show: false,
+    hasShadow: false,
+    title: 'Star Desk',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.setAlwaysOnTop(true, 'floating');
+  lockDown(win);
+  loadPage(win, 'pill');
+  win.on('closed', () => {
+    pillWindow = null;
+  });
+  return win;
+}
+
+async function pollOffice(): Promise<void> {
+  if (backendStatus !== 'ready') return;
+  try {
+    const res = await fetch(`${baseUrl()}/api/office/active`, {
+      headers: { 'X-Cowork-Token': backendToken },
+      signal: AbortSignal.timeout(3000),
+    });
+    const a = (await res.json()) as { available?: boolean; label?: string | null; apps?: Record<string, { title?: string }> };
+    const open = !!a.available && Object.values(a.apps ?? {}).some((x) => !!x?.title);
+    if (open) {
+      if (!pillWindow) pillWindow = createPillWindow();
+      pillWindow.webContents.send('pill-state', { label: a.label ?? null });
+      if (!pillWindow.isVisible()) pillWindow.showInactive();
+    } else {
+      pillWindow?.hide();
+    }
+  } catch {
+    /* backend busy — try again next tick */
+  }
+}
+
+function updatePillPolling(): void {
+  if (prefs.pill && !pillTimer) {
+    pillTimer = setInterval(() => void pollOffice(), PILL_POLL_MS);
+    void pollOffice();
+  } else if (!prefs.pill && pillTimer) {
+    clearInterval(pillTimer);
+    pillTimer = null;
+    pillWindow?.destroy();
+    pillWindow = null;
+  }
 }
 
 // ---------- lifecycle ----------
@@ -268,9 +510,15 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     openLog();
     registerIpc();
+    loadPrefs();
     createWindow();
+    const err = registerHotkey(prefs.hotkey);
+    if (err) log(`quick prompt shortcut not registered: ${err}`);
+    updatePillPolling();
     await startBackend();
   });
+
+  app.on('will-quit', () => globalShortcut.unregisterAll());
 
   app.on('before-quit', (e) => {
     if (quitting) return;
@@ -283,5 +531,6 @@ if (!app.requestSingleInstanceLock()) {
     });
   });
 
+  // the quick bar / pill are helper windows: closing the main window quits the app
   app.on('window-all-closed', () => app.quit());
 }

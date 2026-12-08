@@ -41,8 +41,8 @@ export function Header() {
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4">
       <div className="flex items-center gap-2">
-        <div className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-600 text-xs font-bold text-white">C</div>
-        <span className="text-sm font-semibold text-slate-800">CoworkDesktop</span>
+        <div className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-600 text-xs font-bold text-white">★</div>
+        <span className="text-sm font-semibold text-slate-800">Star Desk</span>
       </div>
       <div className="ml-auto flex items-center gap-2">
         <button

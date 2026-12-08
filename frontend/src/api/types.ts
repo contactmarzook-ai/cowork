@@ -12,6 +12,75 @@ export interface CoworkBridge {
   restartBackend(): Promise<void>;
   onBackendStatus(cb: (s: BackendStatus) => void): () => void;
   getPathForFile(file: File): string;
+  // v1.3 Live Office companion (optional: absent in the browser dev build)
+  getDesktopPrefs?(): Promise<DesktopPrefs>;
+  setDesktopPrefs?(p: Partial<DesktopPrefs>): Promise<DesktopPrefs & { hotkeyError?: string | null }>;
+  onOpenThread?(cb: (threadId: string) => void): () => void;
+  quick?: {
+    hide(): Promise<void>;
+    expand(threadId: string | null): Promise<void>;
+    resize(height: number): Promise<void>;
+    onShown(cb: () => void): () => void;
+  };
+  pill?: { click(): Promise<void>; onState(cb: (s: { label: string | null }) => void): () => void };
+}
+
+export interface DesktopPrefs {
+  hotkey: string;
+  pill: boolean;
+}
+
+export interface OfficeAppInfo {
+  open: boolean;
+  title?: string | null;
+  path?: string;
+  sheet?: string;
+  selection?: string | null;
+  slide?: number;
+  slides?: number;
+  compose?: boolean;
+  detail?: string;
+  error?: string;
+}
+
+export interface OfficeActive {
+  available: boolean;
+  reason?: string;
+  apps: Partial<Record<'excel' | 'powerpoint' | 'word' | 'outlook', OfficeAppInfo>>;
+  primary: 'excel' | 'powerpoint' | 'word' | 'outlook' | null;
+  label: string | null;
+}
+
+export interface LiveOfficeContext {
+  app: string;
+  title?: string | null;
+  label?: string | null;
+  sheet?: string;
+  selection?: string | null;
+  slide?: number;
+}
+
+export interface McpTool {
+  name: string;
+  tool: string;
+  description: string;
+  tier: number;
+}
+
+export interface McpServer {
+  id: string;
+  name: string;
+  enabled: boolean;
+  state: 'stopped' | 'starting' | 'ready' | 'error';
+  error: string | null;
+  stderr_tail: string[];
+  tools: McpTool[];
+}
+
+export interface McpOverview {
+  config_path: string;
+  errors: string[];
+  servers: McpServer[];
 }
 
 declare global {
@@ -130,7 +199,7 @@ export type Preview =
   | { kind: 'text'; path?: string; text: string; source?: string; pages?: number; truncated?: boolean }
   | { kind: 'pdf'; path?: string; pages: number; thumbnails: string[] }
   | { kind: 'image'; path?: string; data_url: string }
-  | { kind: 'email'; subject: string; to: string[]; cc?: string[]; body_html?: string; body?: string; attachments?: string[] }
+  | { kind: 'email'; subject: string; to: string[]; cc?: string[]; body_html?: string; body?: string; body_text?: string; attachments?: string[] }
   | { kind: 'diff'; format: 'unified' | 'table'; before?: unknown; after?: unknown; unified?: string; path?: string }
   | { kind: 'binary'; path?: string; size_bytes: number };
 

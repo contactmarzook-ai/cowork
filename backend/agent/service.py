@@ -221,27 +221,34 @@ class AgentService:
             out.append({"path": str(p), "info": info})
         return out
 
-    def _select(self, text: str, context_paths: list[str], previous: list[str]) -> set[str] | None:
+    def _select(self, text: str, context_paths: list[str], previous: list[str],
+                live: dict | None = None) -> set[str] | None:
         """Tool groups for a turn (None = every available tool, used in cloud mode)."""
         if self.settings.get("llm.mode") == "cloud":
             return None
+        from tools.mcp_client import routing_groups
+
         sel = select_tools(text, context_paths, previous,
-                           budget_tokens=int(self.settings.get("llm.tool_schema_budget_tokens", 3600) or 3600))
+                           budget_tokens=int(self.settings.get("llm.tool_schema_budget_tokens", 3600) or 3600),
+                           live=live, routing=routing_groups())
         log.info("tool groups %s (~%d schema tokens%s)", sorted(sel.groups), sel.est_tokens,
                  f", dropped {sel.dropped}" if sel.dropped else "")
         return sel.groups
 
-    def _last_turn(self, tid: str) -> tuple[list[str], list[str]]:
-        """(tool groups, attached files) of the latest user message in a thread."""
+    def _last_kwargs(self, tid: str) -> dict:
         try:
             state = self._graph().get_state(self._config(tid))
         except Exception:
-            return [], []
+            return {}
         for m in reversed((state.values or {}).get("messages", []) if state else []):
             if isinstance(m, HumanMessage):
-                kw = m.additional_kwargs or {}
-                return list(kw.get("tool_groups") or []), list(kw.get("context_files") or [])
-        return [], []
+                return m.additional_kwargs or {}
+        return {}
+
+    def _last_turn(self, tid: str) -> tuple[list[str], list[str]]:
+        """(tool groups, attached files) of the latest user message in a thread."""
+        kw = self._last_kwargs(tid)
+        return list(kw.get("tool_groups") or []), list(kw.get("context_files") or [])
 
     def _resume_scope(self, tid: str) -> tuple[set[str] | None, list[dict]]:
         groups, files = self._last_turn(tid)
@@ -253,13 +260,13 @@ class AgentService:
             pass
         return sel, context
 
-    def _prompt(self, context: list[dict], groups: set[str] | None = None) -> str:
+    def _prompt(self, context: list[dict], groups: set[str] | None = None, live: dict | None = None) -> str:
         bridge = outlook_mod.BRIDGE
         ok = bridge.available()
         reason = None if ok else (bridge.status().get("reason") if bridge.enabled else "disabled by user")
         model = (self.llama.model_file or "").lower()
         qwen3 = self.settings.get("llm.mode") == "local" and "qwen3" in model
-        return system_prompt(self.settings.workspaces(), context, ok, reason, qwen3, groups)
+        return system_prompt(self.settings.workspaces(), context, ok, reason, qwen3, groups, live)
 
     # ------------------------------------------------------------------
     # approvals
@@ -297,7 +304,8 @@ class AgentService:
         if node:
             graph.update_state(config, {"messages": msgs, "pending": []}, as_node=node)
 
-    def stream_chat(self, tid: str, message: str, context_files: list[str] | None = None) -> Iterator[str]:
+    def stream_chat(self, tid: str, message: str, context_files: list[str] | None = None,
+                    live_office_context: dict | None = None) -> Iterator[str]:
         if not message or not message.strip():
             raise ValidationFailed("Message is empty")
         self._check_idle(tid)
@@ -308,12 +316,15 @@ class AgentService:
         if context:
             text = message + "\n\n(Attached files: " + "; ".join(c["path"] for c in context) + ")"
         previous, _ = self._last_turn(tid)
-        groups = self._select(message, [c["path"] for c in context], previous)
-        human = HumanMessage(content=text, additional_kwargs={"display": message,
-                                                               "context_files": [c["path"] for c in context],
-                                                               "tool_groups": sorted(groups) if groups else []})
+        live = _clean_live(live_office_context)
+        groups = self._select(message, [c["path"] for c in context], previous, live)
+        kwargs = {"display": message, "context_files": [c["path"] for c in context],
+                  "tool_groups": sorted(groups) if groups else []}
+        if live:
+            kwargs["live_office"] = live
+        human = HumanMessage(content=text, additional_kwargs=kwargs)
         return self._run(tid, {"messages": [human], "pending": [], "iteration": 0}, groups, context,
-                         repair="The user sent a new message instead of answering this request.")
+                         repair="The user sent a new message instead of answering this request.", live=live)
 
     def stream_approve(self, tid: str, approval_id: str, decision: str, edited_args: dict | None = None,
                        comment: str | None = None) -> Iterator[str]:
@@ -330,7 +341,8 @@ class AgentService:
             ids = {p["id"] for p in pending}
             overrides = {k: v for k, v in (edited_args or {}).items() if k in ids and isinstance(v, dict)}
             groups, context = self._resume_scope(tid)
-            return self._run(tid, None, groups, context, approved=True, overrides=overrides)
+            return self._run(tid, None, groups, context, approved=True, overrides=overrides,
+                             live=self._last_kwargs(tid).get("live_office"))
         if decision != "reject":
             raise ValidationFailed("decision must be 'approve' or 'reject'")
         note = "User rejected this action" + (f": {comment}" if comment else "") + \
@@ -340,7 +352,7 @@ class AgentService:
         graph.update_state(config, {"messages": msgs, "pending": []}, as_node=GATED)
         rejected = [{"call_id": p["id"], "tool": p["name"]} for p in pending]
         groups, context = self._resume_scope(tid)
-        return self._run(tid, None, groups, context, rejected=rejected)
+        return self._run(tid, None, groups, context, rejected=rejected, live=self._last_kwargs(tid).get("live_office"))
 
     def cancel(self, tid: str) -> bool:
         h = self.active.get(tid)
@@ -351,7 +363,7 @@ class AgentService:
 
     def _run(self, tid: str, graph_input: dict | None, groups: set[str] | None, context: list[dict], *,
              approved: bool = False, overrides: dict | None = None, rejected: list[dict] | None = None,
-             repair: str | None = None) -> Iterator[str]:
+             repair: str | None = None, live: dict | None = None) -> Iterator[str]:
         handle = RunHandle("run_" + uuid.uuid4().hex[:10], tid)
         with self._lock:
             if tid in self.active:
@@ -367,7 +379,7 @@ class AgentService:
         def worker() -> None:
             try:
                 self._work(handle, graph_input, groups, context, approved, overrides or {}, rejected or [], repair,
-                           emit)
+                           emit, live)
             except CoworkError as e:
                 emit("error", {"code": e.code, "message": e.message, "recoverable": True})
             except Exception as e:  # LLM/network errors etc.
@@ -394,11 +406,12 @@ class AgentService:
 
         return gen()
 
-    def _work(self, handle: RunHandle, graph_input, groups, context, approved, overrides, rejected, repair, emit):
+    def _work(self, handle: RunHandle, graph_input, groups, context, approved, overrides, rejected, repair, emit,
+              live=None):
         tid = handle.thread_id
         desc = router.describe(self.settings, self.llama)
         emit("run.started", {"model": desc.get("model"), "mode": desc.get("mode")})
-        deps = self._deps(handle, groups, self._prompt(context, groups))
+        deps = self._deps(handle, groups, self._prompt(context, groups, live))
         graph = self._graph(deps)
         config = self._config(tid, approved=approved, overrides=overrides)
         if graph_input is not None and repair:
@@ -465,3 +478,15 @@ class AgentService:
         outputs = [o for o in outputs if Path(o).exists()]
         emit("message.final", {"text": final, "outputs": outputs})
         emit("run.completed", {})
+
+
+def _clean_live(live: dict | None) -> dict | None:
+    """Keep only the few short fields of the Live Office context the UI sends (it ends up in the prompt)."""
+    if not isinstance(live, dict) or not live.get("app"):
+        return None
+    out = {}
+    for k in ("app", "title", "label", "sheet", "selection", "slide", "detail"):
+        v = live.get(k)
+        if v is not None and isinstance(v, (str, int)):
+            out[k] = str(v)[:200]
+    return out if out.get("app") in ("excel", "powerpoint", "word", "outlook") else None

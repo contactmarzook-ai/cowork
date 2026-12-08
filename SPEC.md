@@ -1,6 +1,6 @@
-# Cowork Desktop — Technical Specification
+# Star Desk (formerly Cowork Desktop) — Technical Specification
 
-**Status:** v1.0 as built · v1.1 "Office Power Pack" in progress (§15) · **Owner:** product/engineering · **Last updated:** 2026-12-08
+**Status:** v1.0 as built · v1.1 Sub-phase A built (§15; B–C pending) · v1.2 MCP client (§16) · demo recorder (§17) · v1.3 Live Office Companion (§18) · renamed to **Star Desk** (§19) · **Owner:** product/engineering · **Last updated:** 2026-12-08
 
 This document is the contract for every build phase. If code and SPEC disagree, fix one of them in the same change. Each section ends with explicit **Decisions** so later phases don't have to reopen them.
 
@@ -22,6 +22,10 @@ Where the implementation differs from the original Phase 1 plan below, this sect
 | Networking | Loopback traffic (backend → llama-server) ignores `HTTP(S)_PROXY` (`trust_env=False`), because corporate proxy variables otherwise break the local engine. Hugging Face downloads honour the proxy. A `hf_endpoint` setting or `HF_ENDPOINT` supports mirrors. |
 | Packaging (§11) | PyInstaller `console=True` (Electron spawns it hidden), so `--self-test` output and logs work. Electron main and preload are emitted as `.cjs`. The installer copies `models\*.gguf` found next to `Setup.exe`, and any model baked in with `-BundleModel`, into `%APPDATA%\CoworkDesktop\models`. |
 | v1.1 Sub-phase A | 37 tools: + `word_read`, `word_create`, `word_fill_template`, `ppt_read`, `ppt_create`, `zip_extract`, `zip_create`, `outlook_list_events`, `outlook_create_draft_invite`. Tool routing moved to `agent/graph.py::select_tools` (§15.6, groups `files/excel/pdf/word/ppt/archive/outlook/calendar`), schemas are compacted (`Optional[X]` → `X`, no titles/null defaults) and the selected groups are stored on each user message so approvals and follow-ups keep them. Previews: `.docx`, `.pptx` (text + `slides[]`), `.zip` (file list). |
+| v1.2 MCP (§16) | As specified, with these differences: the Settings editor has **Insert example** instead of "Open folder". The server's own error text is hidden by the SDK (`Error executing tool <name>`). `--mcp-echo-server` (hidden flag) runs `devtools/mcp_echo_server.py` from the backend executable, and `--self-test` starts the frozen exe as an MCP server and calls `echo` through the manager. That proves the SDK and stdio transport work inside the PyInstaller bundle. Pinned `mcp==2.3.0`, `jsonschema==4.26.0`. |
+| v1.3 Live Office (§18) | 11 live tools across 5 groups (`office_live`, `excel_live`, `ppt_live`, `word_live`, `outlook_live`). `live_office_context` accepts `{app, title, label, sheet, selection, slide, detail}`; unknown keys are dropped and values are capped at 200 chars before they reach the prompt. Tool routing also matches phrases like "open workbook / this slide / my selection" (`LIVE_PATTERN`). Electron: desktop prefs (`hotkey`, `pill`) live in `%APPDATA%\StarDesk\desktop.json` (main process, IPC `cowork:get/setDesktopPrefs`). The Quick-Prompt window is 640 px wide and auto-sizes 96–460 px to its content. The pill sits in the bottom-right corner of the primary display; it is not draggable and its position is not saved. The main-window **Live Office** chip sits under the message box (state kept in localStorage). `devtools/fake_office.py` provides simulated Excel / PowerPoint / Word / Outlook object models; tests use them, and dev runs with `COWORK_DEV=1` + `COWORK_DEMO_OFFICE=1` / `COWORK_DEMO_OUTLOOK=1` (files in `<data>\demo_office`). |
+| Demo (§17) | No Vite dev server: the script runs `vite build` if needed and serves `dist/` itself. It records a 1536×864 viewport (Playwright videos ignore `deviceScaleFactor`) and FFmpeg scales it ×1.25 to 1920×1080 (lanczos), so text stays readable. The fake llama-server gained `delay` per step, multi-call steps (`tools: [...]`) and `FAKE_LLAMA_WORD_DELAY`. Result: ~48 s MP4 (~2 MB) and GIF (~4 MB). |
+| Rename (§19) | The installer's `customInstall` moves `%APPDATA%\CoworkDesktop` → `%APPDATA%\StarDesk` before it creates `models\`. Electron does the same before it touches `userData` (portable zip), and `core/paths.py` does it for a bare backend run. The DPAPI entropy string stays `CoworkDesktop/v1`, so saved API keys still decrypt. |
 | CI | `.github/workflows/build-windows.yml`: Linux runs tests (backend + frontend). Windows builds the installer, installs it silently, runs `--self-test` on the installed backend, then runs `scripts/smoke_test.py` against the installed app with the real `llama-server` and the Qwen2.5-0.5B GGUF. It uploads the Setup `.exe`, a portable zip and SHA256SUMS, and publishes a GitHub Release on `v*` tags. |
 
 ---
@@ -766,3 +770,124 @@ Left pane: **Skills** (1-click run, edit, "Save run as skill" on completed chats
 ### 15.11 Tests added
 
 Word create/read/fill (split-run placeholders, table row cloning, headers), PPT create/read (bullet overflow, table continuation, notes), zip create/extract and zip-slip/symlink/absolute/bomb rejection, calendar tools against the fake COM, tool filtering (keywords, extensions, carry-over, budget), skills loading/rendering, memory cap, scheduler rule parsing and pause-on-Tier-3.
+
+---
+
+## 16. v1.2 — Local MCP client (stdio)
+
+Power users and IT plug in their own local tools (databases, scripts, Obsidian vaults, reconcilers) through the Model Context Protocol, without rebuilding the app. Only the **stdio** transport is supported (no network listeners, no remote servers): it stays offline.
+
+### 16.1 Configuration — `%APPDATA%\StarDesk\mcp_servers.json`
+
+```json
+{ "servers": [ {
+    "id": "sqlite-mis", "name": "Local MIS Database",
+    "command": "python", "args": ["C:\\Tools\\mcp_sqlite.py", "--db", "C:\\Data\\mis.db"],
+    "env": {}, "cwd": null, "enabled": true,
+    "default_tier": 3, "tool_tiers": {"list_tables": 1, "query": 1},
+    "timeout_seconds": 30, "keywords": ["MIS", "database", "SQL"], "always_offer": false } ] }
+```
+
+| Field | Rule |
+|---|---|
+| `id` | required, `[a-z0-9_-]{1,32}`, unique |
+| `command`, `args`, `cwd` | the process to start. `command` is resolved on the user's `PATH` (the frozen app never substitutes its own Python) |
+| `env` | extra variables merged over the MCP SDK's safe default environment. **Stored in plain text** — the Settings editor warns; use the server's own secret store for passwords |
+| `enabled` | disabled servers are not started and their tools are never offered |
+| `default_tier` | 1–3, default **3** (every call needs approval). `tool_tiers` overrides per tool. Hints a server declares about itself (`readOnlyHint` …) are shown but **never** lower the tier — only the user's config does |
+| `timeout_seconds` | per call, 1–600, default 30; also the start-up/`initialize` timeout |
+| `keywords`, `always_offer` | tool routing (§16.4) |
+
+The file is created empty (`{"servers": []}`) on first run, validated on load and on `PUT /api/mcp/config`; an invalid entry is reported with its error and skipped, the others still load.
+
+### 16.2 Manager — `tools/mcp_client.py`
+
+- One background thread owns an asyncio loop (`mcp-loop`). Each enabled server is a long-lived task holding `stdio_client()` + `ClientSession` (`initialize`, `list_tools`). States: `stopped | starting | ready | error` (+ last error and the tail of the server's stderr, kept in `logs/mcp-<id>.log`).
+- Servers start in the background at backend start-up (the API never waits for them); `restart`, `enable`/`disable` and config saves (re)start only what changed. Backend shutdown closes every session. On Windows the backend puts itself into a kill-on-close **Job Object** at start-up, so MCP servers (and llama-server) die with it even after a crash.
+- Each discovered tool is registered as `ToolSpec` **`mcp_<id>__<tool>`** (sanitised, ≤ 64 chars) in group **`mcp:<id>`**, with the server's JSON input schema (compacted like built-in schemas) and description prefixed `[<server name>]`. Tools vanish when their server stops.
+- A call: arguments are checked against the tool's schema (`jsonschema`), then `session.call_tool(name, args, read_timeout_seconds=timeout)`. Text content is joined; images/audio/resources are summarised (`[image: image/png, 12 KB]`); `structured_content` is returned as `data`. `is_error` → `ok:false`. Results are wrapped as **external, untrusted data** (§9.2) and truncated like every tool result.
+- History: Tier 2/3 calls are logged in the undo history as "External tool <name> (cannot be undone)"; there is nothing to back up.
+
+### 16.3 API
+
+`GET /api/mcp` → `{config_path, servers:[{id, name, enabled, state, error, stderr_tail, tools:[{name, tool, description, tier}]}], errors[]}` · `GET /api/mcp/config` → raw JSON text · `PUT /api/mcp/config` `{text}` → validate, save, reload · `PATCH /api/mcp/servers/{id}` `{enabled}` · `POST /api/mcp/servers/{id}/restart`.
+
+UI: Settings → **External tools (MCP)**: one row per server (status dot, tool count, enable switch, restart, error/stderr tail), an inline JSON editor for `mcp_servers.json` with Save & reload, and an "Open folder" button.
+
+### 16.4 Routing
+
+`mcp:<id>` groups join §15.6 selection as keyword groups: selected when the message mentions the server id or name, any of its `keywords`, or one of its tool names; `always_offer: true` always includes it. Cloud mode offers all ready MCP tools. The budget rule applies (MCP groups are dropped before attached-file groups).
+
+---
+
+## 17. Demo recording — `scripts/record_demo.mjs`
+
+`npm run record-demo` (in `frontend/`) produces `demo/cowork-demo.mp4` (1920×1080, H.264, 30 fps, ~45–60 s) and `demo/cowork-demo.gif` (960 px, 12 fps, palette-optimised) for the README. It is fully offline:
+
+1. Creates a fresh demo data dir and the workspace `Finance_Demo` (two scanned invoice PDFs rendered as images, `tracker.xlsx`).
+2. Starts the backend (`COWORK_DEV=1`) with the scripted fake llama-server (`FAKE_LLAMA_SCRIPT`, with per-chunk delays so streaming looks natural) and `COWORK_DEMO_OUTLOOK=1`, which swaps in a **simulated Outlook** (dev/demo only; never enabled otherwise). Starts Vite.
+3. Drives Chromium with Playwright at 1920×1080 with video recording: onboarding is pre-completed, the 3-pane UI shows `Finance_Demo`; the prompt is typed at ~20 chars/s; the plan streams; OCR and Excel steps turn green; the tracker preview appears; a Tier 3 approval (overwrite `tracker.xlsx`) stays on screen 3 s, then Approve; the email draft step completes; the Undo history tab is opened.
+4. ffmpeg trims the blank lead-in and encodes MP4 + GIF.
+
+Requirements: Python venv (`backend/.venv`), `npm install`, Playwright with Chromium (`npx playwright install chromium` if missing) and `ffmpeg` on `PATH`.
+
+---
+
+## 18. v1.3 — Live Office Companion
+
+Press a global hotkey (or click a floating pill) while Excel, PowerPoint, Word or Classic Outlook is open, type a request, and Star Desk edits the **currently open** workbook / slide / document / email in place — no add-ins, no closing the file.
+
+### 18.1 COM bridge — `tools/office_live.py`
+
+`OfficeBridge` owns one dedicated **STA thread** (`pythoncom.CoInitialize()`), exactly like the Outlook bridge. It attaches with `win32com.client.GetActiveObject(<ProgID>)` only — it **never launches** an Office app. Every call is marshalled to that thread with a timeout (30 s). If the app isn't running: a friendly `ok:false` ("Excel isn't open — open the workbook and try again"). Tools are available on Windows with pywin32; elsewhere they are hidden.
+
+| Tool | Tier | What it does |
+|---|---|---|
+| `office_get_active_context` | 1 | Which of Excel / PowerPoint / Word / Outlook are running; active workbook + sheet + selection address, active presentation + slide index/count, active document + selection snippet, Outlook inspector (compose window) or selected item subject |
+| `excel_live_inspect` | 1 | `sheet?`, `max_rows=30` → sheet name, used range, selection address + values, header row, preview rows, which cells hold formulas |
+| `excel_live_edit` | 2 / **3** | `sheet?`, `operations[]`: `write {range, values[][]}` · `formula {range, formula}` (relative fill like typing in Excel) · `format {range, bold?, italic?, fill?, font_color?, number_format?}` · `autofit {range?}` · `highlight_rows {column, equals\|contains\|gt\|lt, fill}` · `total_row {columns?}` (SUM formulas under the used range) · `add_sheet {name, values?}` · `clear {range}`. **Tier 3** if any `write`/`formula` target cell currently holds a formula, or the batch contains `clear` |
+| `ppt_live_inspect` | 1 | active slide (index, title, bullets with levels, tables, notes) + deck outline (titles of every slide) |
+| `ppt_live_edit` | 2 | `slide?` (default active), `operations[]`: `set_title` · `set_bullets {bullets[]}` · `append_bullets` · `set_notes` · `add_slide {title, bullets[], after?}` · `tidy {font?, size?}` (uniform font/size on the slide's text) |
+| `word_live_inspect` | 1 | document name, selection text, the paragraphs around the cursor, heading outline |
+| `word_live_edit` | 2 | `operations[]`: `insert_text {text, at:"cursor"\|"end"}` (simple Markdown: headings, bullets, **bold**) · `replace_selection {text}` · `insert_table {columns, rows, at}` |
+| `outlook_live_compose` | 2 | edits the **open compose window** (Inspector): `set_subject`, `insert_text` (at top), `replace_body` (Tier 3), `add_recipients` — never sends |
+| `office_live_save` | **3** | saves the active workbook / presentation / document (Save only; never closes, never "Save As" over another file) |
+
+### 18.2 Safety & undo
+
+- Before every Tier 2/3 live edit a **snapshot** is taken: Excel and PowerPoint use `SaveCopyAs` (captures the current, possibly unsaved, state without touching the open file); Word copies the last saved file if it has a path. Snapshots live in `%APPDATA%\StarDesk\live_snapshots\` (30-day retention) and the edit is logged in the undo history. **Undo** restores the snapshot as a *new* file next to the original (`<name> (before Star Desk).xlsx`) — it never closes or overwrites the open document.
+- Honest Ctrl+Z note: Word and PowerPoint usually let you undo automation edits with **Ctrl+Z**; **Excel clears its undo stack on automation edits**, so for Excel the snapshot is the undo. The tool results and the approval modal say which applies.
+- Nothing ever calls `Save`, `Close` or `Quit` except `office_live_save` (Tier 3).
+
+### 18.3 API & agent
+
+- `GET /api/office/active` → `{available, apps:{excel?, powerpoint?, word?, outlook?}, primary}` (the same data as `office_get_active_context`; `primary` = the foreground app when detectable, else the first open one).
+- `POST /api/chat/stream` accepts `live_office_context` (`{app, title, detail}`). Then §15.6 selection adds `office_live` + the matching live group (`excel_live`, `ppt_live`, `word_live`, `outlook_live`) and **removes the disk-based group for that app** (`excel`, `ppt`, `word`) unless a file of that type is attached — so the model edits the open file instead of hitting the Windows file lock. Without a live context, phrases like "the open workbook / this slide / current document" select the live groups too (when that app is running). The system prompt gets a "Live Office" line describing the active document.
+
+### 18.4 Electron
+
+- **Quick-Prompt Bar** (`quickPromptWindow`, `quick.html` → `src/QuickPrompt.tsx`): frameless, transparent, always-on-top, 640×150 (grows to 420 px while working), centred near the top of the display under the cursor, skip-taskbar. Toggled by a global shortcut, default **Ctrl+Shift+Space** (Settings → Live Office; invalid or taken accelerators are reported, the old one stays). On open it calls `GET /api/office/active` and shows a badge (`Live: Q3_Tracker.xlsx (Sheet1)`); single-line input → SSE run with a compact status line; an inline **Approve / Reject** strip for Tier 2/3 approvals (with the action title); **Expand in Full App** focuses the main window on that thread. `Esc` hides the bar (the run continues).
+- **Floating pill** (`pill.html`, 56×56, draggable, always-on-top) — Settings toggle *"Show floating AI icon when Excel / PowerPoint / Word / Outlook is open"* (default off). When on, the main process polls `/api/office/active` every 4 s and shows the pill only while an Office app is open; clicking it opens the Quick-Prompt Bar. Its position is remembered.
+- Main app: a **Live Office** toggle next to the attach button attaches the current active context to the message.
+- Closing the main window with the companion enabled keeps the app in the tray? — **No** (tray is §15.9, not built yet): closing the main window quits as before, and the hotkey/pill stop with it.
+
+### 18.5 Tests & packaging
+
+`pytest` with an injected fake `GetActiveObject` (Excel/PowerPoint/Word/Outlook object models): active-context detection, nothing open → friendly errors, formula-overwrite and `clear` → Tier 3, edits applied, snapshots + undo, filtering with `live_office_context`. `--self-test` imports the bridge (and `win32com.client` on Windows). PyInstaller: existing pywin32 hidden imports plus `tools.office_live`, `tools.mcp_client`, `collect_all("mcp")`.
+
+---
+
+## 19. Rename to **Star Desk**
+
+| Item | Before | After |
+|---|---|---|
+| Product / window / installer display name | CoworkDesktop | **Star Desk** |
+| Executable / process | `CoworkDesktop.exe` | `StarDesk.exe` |
+| Installer / portable | `CoworkDesktop-Setup-<v>.exe` | `StarDesk-Setup-<v>.exe`, `StarDesk-Portable-<v>.zip` |
+| appId | `com.coworkdesktop.app` | `com.stardesk.app` (installs alongside the old app; uninstall *CoworkDesktop* from Windows Settings) |
+| Install dir (per-user) | `%LOCALAPPDATA%\Programs\CoworkDesktop` | `%LOCALAPPDATA%\Programs\Star Desk` |
+| User data | `%APPDATA%\CoworkDesktop` | `%APPDATA%\StarDesk` — **migrated automatically** on first start (the old folder is moved if the new one doesn't exist yet; models, chats, settings and API keys carry over; DPAPI keys are bound to the Windows user, not the folder) |
+| Assistant persona | "Cowork" | "Star Desk" |
+| Version | 1.0.0 | 1.3.0 |
+
+Unchanged on purpose (internal contracts, renaming would break data or scripts): the `cowork-backend` sidecar name, `COWORK_*` environment variables, the `X-Cowork-Token` header, the `window.cowork` preload bridge, and the per-workspace `.cowork_history` backup folder (existing backups stay valid).

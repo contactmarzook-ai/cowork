@@ -31,6 +31,9 @@ for pkg in (
     "docx",  # python-docx: default.docx template + XML parts
     "pptx",  # python-pptx: default.pptx template
     "lxml",
+    "mcp",  # MCP client SDK (SPEC §16)
+    "jsonschema",
+    "jsonschema_specifications",  # ships its metaschemas as data files
 ):
     try:
         d, b, h = collect_all(pkg)
@@ -53,10 +56,11 @@ hiddenimports += [
     "core.settings", "llm.llama_manager", "llm.models", "llm.router", "llm.mock", "security.backup",
     "security.sandbox", "security.secrets", "tools.base", "tools.excel", "tools.files", "tools.outlook",
     "tools.pdf_ocr", "tools.preview", "tools.word", "tools.ppt",
+    "tools.mcp_client", "tools.office_live", "devtools.fake_office", "devtools.mcp_echo_server",
 ]
 if sys.platform == "win32":
     hiddenimports += ["win32com", "win32com.client", "pythoncom", "pywintypes", "win32timezone", "win32crypt",
-                      "win32job", "win32api", "win32con", "winreg"]
+                      "win32job", "win32api", "win32con", "winreg", "win32gui", "win32process"]
 
 a = Analysis(
     ["main.py"],

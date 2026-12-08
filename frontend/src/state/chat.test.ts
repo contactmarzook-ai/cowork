@@ -70,3 +70,18 @@ describe('messagesToItems', () => {
     expect(items[1]).toMatchObject({ status: 'rejected', tool: 'list_dir' });
   });
 });
+
+describe('messagesToItems (reloaded threads)', () => {
+  it('shows the tool summary, not the stored JSON', () => {
+    const items = messagesToItems([
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 't1', name: 'excel_live_edit', args: {} }] },
+      { role: 'tool', content: JSON.stringify({ ok: true, summary: 'Updated Q3_Tracker.xlsx' }), tool_call_id: 't1' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 't2', name: 'office_live_save', args: {} }] },
+      { role: 'tool', content: JSON.stringify({ ok: false, summary: 'never been saved' }), tool_call_id: 't2' },
+    ] as any);
+    const tools = items.filter((i) => i.kind === 'tool') as any[];
+    expect(tools[0]).toMatchObject({ status: 'ok', resultSummary: 'Updated Q3_Tracker.xlsx' });
+    expect(tools[1]).toMatchObject({ status: 'failed', resultSummary: 'never been saved' });
+  });
+});

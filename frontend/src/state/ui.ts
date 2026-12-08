@@ -16,6 +16,8 @@ interface UiState {
   contextFiles: string[];
   toasts: Toast[];
   historyVersion: number;
+  liveOffice: boolean;
+  setLiveOffice(v: boolean): void;
   setPreview(p: Preview | null, title?: string): void;
   setPreviewLoading(v: boolean): void;
   setRightTab(t: 'preview' | 'history'): void;
@@ -39,6 +41,11 @@ export const useUi = create<UiState>((set, get) => ({
   contextFiles: [],
   toasts: [],
   historyVersion: 0,
+  liveOffice: typeof localStorage !== 'undefined' && localStorage.getItem('stardesk.liveOffice') === '1',
+  setLiveOffice: (v) => {
+    if (typeof localStorage !== 'undefined') localStorage.setItem('stardesk.liveOffice', v ? '1' : '0');
+    set({ liveOffice: v });
+  },
   setPreview: (p, title) => set({ preview: p, previewTitle: title ?? '', previewLoading: false, rightTab: 'preview' }),
   setPreviewLoading: (v) => set({ previewLoading: v, rightTab: 'preview' }),
   setRightTab: (t) => set({ rightTab: t }),

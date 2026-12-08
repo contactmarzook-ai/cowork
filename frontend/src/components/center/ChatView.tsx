@@ -7,6 +7,7 @@ import { Spinner } from '../common/Spinner';
 import { basename, fileIcon, TIER_CLASS, TIER_LABEL } from '../common/util';
 import { ApprovalModal } from './ApprovalModal';
 import { Markdown } from '../common/Markdown';
+import { APP_ICON, liveContextFrom, useOfficeActive } from '../../live/office';
 
 const EXAMPLES = [
   'Clean this Excel sheet: trim spaces, remove duplicate rows and save a cleaned copy.',
@@ -189,6 +190,10 @@ export function ChatView() {
   const clearContext = useUi((s) => s.clearContext);
   const addContext = useUi((s) => s.addContext);
   const health = useApp((s) => s.health);
+  const liveOn = useUi((s) => s.liveOffice);
+  const setLiveOn = useUi((s) => s.setLiveOffice);
+  const officeActive = useOfficeActive(liveOn);
+  const live = liveOn ? liveContextFrom(officeActive) : null;
   const [text, setText] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -202,7 +207,7 @@ export function ChatView() {
     const t = text.trim();
     if (!t || running) return;
     setText('');
-    void send(t, contextFiles);
+    void send(t, contextFiles, live);
     clearContext();
   };
 
@@ -292,7 +297,26 @@ export function ChatView() {
               </button>
             )}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">Enter to send · Shift+Enter for a new line · drop files anywhere to add context</div>
+          <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
+            <span>Enter to send · Shift+Enter for a new line · drop files anywhere to add context</span>
+            <button
+              className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
+                liveOn ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-500 hover:bg-slate-50'
+              }`}
+              title="Live Office: work on the Excel / PowerPoint / Word / Outlook window that is open right now"
+              onClick={() => setLiveOn(!liveOn)}
+              aria-pressed={liveOn}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${liveOn && live ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+              {liveOn
+                ? live
+                  ? `${APP_ICON[live.app] ?? ''} Live: ${live.label ?? live.title}`
+                  : officeActive && !officeActive.available
+                    ? 'Live Office: needs Windows + Office'
+                    : 'Live Office: nothing open'
+                : 'Live Office off'}
+            </button>
+          </div>
         </div>
       </div>
       <ApprovalModal />

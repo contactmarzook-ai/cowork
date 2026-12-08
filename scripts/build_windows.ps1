@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  One-command build of the CoworkDesktop Windows installer (SPEC §11.5).
+  One-command build of the Star Desk Windows installer (SPEC §11.5).
 
 .DESCRIPTION
   1. Checks prerequisites (Python 3.11, Node 20+)
@@ -9,7 +9,7 @@
   4. Downloads + SHA-256-verifies the llama.cpp Windows release into resources\bin (if missing)
   5. Builds the PyInstaller --onedir backend and runs its --self-test
   6. Builds the Electron/React frontend and packages the NSIS installer with electron-builder
-  Output: release\CoworkDesktop-Setup-<version>.exe and release\win-unpacked\ (portable folder)
+  Output: release\StarDesk-Setup-<version>.exe and release\win-unpacked\ (portable folder)
 
 .EXAMPLE
   .\scripts\build_windows.ps1

@@ -1,4 +1,4 @@
-"""Cowork Desktop backend entry point.
+"""Star Desk backend entry point.
 
     python main.py --port 8765          # dev (set COWORK_DEV=1 to use <repo>/.devdata)
     cowork-backend.exe --port 51234     # packaged sidecar (started by Electron)
@@ -62,16 +62,36 @@ def watch_parent(container) -> None:
     threading.Thread(target=loop, name="parent-watch", daemon=True).start()
 
 
+def kill_children_with_me() -> None:
+    """Windows: put the backend in a kill-on-close Job Object, so MCP servers (and anything else it starts)
+    die with it even if it crashes (SPEC §16.3)."""
+    if sys.platform != "win32":
+        return
+    try:  # pragma: no cover - windows only
+        import win32api  # type: ignore
+        import win32job  # type: ignore
+
+        job = win32job.CreateJobObject(None, "")
+        info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
+        info["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
+        win32job.AssignProcessToJobObject(job, win32api.GetCurrentProcess())
+        globals()["_JOB"] = job  # keep the handle open for the life of the process
+    except Exception:
+        logging.getLogger(__name__).warning("could not create the backend job object", exc_info=True)
+
+
 def self_test() -> int:
     """Exercise every heavy dependency inside the (frozen) bundle."""
     results: dict[str, str] = {}
     tmp = Path(tempfile.mkdtemp(prefix="cowork-selftest-"))
+    os.environ["COWORK_DATA_DIR"] = str(tmp / "appdata")  # snapshots etc. stay out of the real data folder
     try:
         from core.db import Database
         from core.settings import Settings
         from security.backup import BackupService
         from security.sandbox import Sandbox
-        from tools.base import ToolContext, execute_call, load_all_tools
+        from tools.base import ToolContext, classify_call, execute_call, load_all_tools
 
         load_all_tools()
         settings = Settings(tmp / "config.json")
@@ -128,6 +148,35 @@ def self_test() -> int:
         bad = execute_call(ctx, "zip_extract", {"path": str(tmp / "evil.zip")})
         ok = ok and not bad.ok and not (tmp.parent / "escaped.txt").exists()
         results["zip"] = "ok" if ok else f"failed: {r.summary} / {bad.summary}"
+        # Live Office (SPEC §18) against the simulated Office apps: detect, edit, formula overwrite → Tier 3
+        from devtools import fake_office
+        from tools import office_live
+
+        office_live.set_bridge(office_live.OfficeBridge(
+            get_active=fake_office.make_get_active(fake_office.demo_desktop(tmp)), foreground=lambda: "excel"))
+        act = office_live.active_context()
+        r = execute_call(ctx, "excel_live_edit", {"operations": [{"op": "formula", "range": "F2:F5",
+                                                                  "formula": "=C2-D2"}]})
+        tier = classify_call(ctx, "c", "excel_live_edit",
+                             {"operations": [{"op": "write", "range": "F2", "values": [[1]]}]}).tier
+        ok = act["label"] == "Q3_Tracker.xlsx (Sheet1)" and r.ok and tier == 3
+        results["office_live"] = "ok" if ok else f"failed: {act.get('label')} / {r.summary} / tier {tier}"
+        office_live.set_bridge(office_live.OfficeBridge())
+        # MCP client (SPEC §16): start this very executable as a stdio MCP server and call a tool
+        from tools import mcp_client
+
+        cmd = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(Path(__file__).resolve())]
+        mgr = mcp_client.McpManager(tmp / "mcp_servers.json", tmp / "logs")
+        try:
+            mgr.save_config_text(json.dumps({"servers": [{"id": "selftest", "command": cmd[0],
+                                                          "args": cmd[1:] + ["--mcp-echo-server"],
+                                                          "default_tier": 1, "timeout_seconds": 60}]}))
+            st = mgr.wait_ready("selftest", 90)
+            r = execute_call(ctx, "mcp_selftest__echo", {"text": "ping"}) if st.state == "ready" else None
+            ok = r is not None and r.ok and "echo: ping" in r.summary
+            results["mcp"] = "ok" if ok else f"failed: {st.state} {st.error} {st.public()['stderr_tail']}"
+        finally:
+            mgr.shutdown()
         import langgraph  # noqa: F401
         import langchain_openai  # noqa: F401
         import send2trash  # noqa: F401
@@ -148,14 +197,20 @@ def self_test() -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Cowork Desktop backend")
+    ap = argparse.ArgumentParser(description="Star Desk backend")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--no-llama", action="store_true", help="Do not start llama-server (mock LLM)")
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--mcp-echo-server", action="store_true", help=argparse.SUPPRESS)  # self-test helper
     args = ap.parse_args()
 
+    if args.mcp_echo_server:
+        from devtools import mcp_echo_server
+
+        mcp_echo_server.app.run()
+        return 0
     if args.self_test:
         return self_test()
     if args.host not in ("127.0.0.1", "localhost"):
@@ -163,6 +218,7 @@ def main() -> int:
         return 2
 
     setup_logging(args.verbose)
+    kill_children_with_me()
     import uvicorn
 
     from api.app import Container, create_app
@@ -174,7 +230,7 @@ def main() -> int:
     server = uvicorn.Server(config)
     container.server = server
     watch_parent(container)
-    logging.getLogger(__name__).info("Cowork backend listening on http://%s:%s", args.host, args.port)
+    logging.getLogger(__name__).info("Star Desk backend listening on http://%s:%s", args.host, args.port)
     server.run()
     container.llama.stop()
     return 0
