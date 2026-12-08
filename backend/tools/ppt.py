@@ -280,6 +280,8 @@ def build_pptx(dest: Path, a: CreateArgs, template: Path | None) -> int:
             sl = prs.slides.add_slide(_layout(prs, 2))
             _set_title(sl, spec.title, styled)
             _remove_empty_placeholders(sl)
+            if styled:
+                _band(sl, prs)
             if spec.notes:
                 sl.notes_slide.notes_text_frame.text = spec.notes
             continue
