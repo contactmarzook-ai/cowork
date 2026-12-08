@@ -6,7 +6,7 @@ each in its own work session. The next session is scheduled only after the previ
 | Version | File | Status |
 |---|---|---|
 | v1.5 Core Completeness | [v1.5.md](v1.5.md) | done (bfdba8a) |
-| v1.6 Heavy Document Scale & Brand Polish | [v1.6.md](v1.6.md) | queued |
+| v1.6 Heavy Document Scale & Brand Polish | [v1.6.md](v1.6.md) | done (5706174) |
 | v1.7 Trust & Audio | [v1.7.md](v1.7.md) | queued |
 | v1.8 Hot Folders, Document Diff, Role Packs & Prompt Gallery | [v1.8.md](v1.8.md) | queued |
 | v1.9 Observability, Audit Logs & Self-Diagnostics | [v1.9.md](v1.9.md) | queued |
