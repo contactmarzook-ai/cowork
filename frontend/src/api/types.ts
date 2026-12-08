@@ -335,6 +335,37 @@ export interface HotFolder extends HotFolderInput {
   last_thread_id: string | null;
   last_triggered_at: string | null;
 }
+// ---- v1.12 email triggers (SPEC §30) ----
+export interface EmailTriggerInput {
+  name: string;
+  mail_folder: string;
+  sender: string;
+  subject_contains: string;
+  body_contains: string;
+  attachment_pattern: string;
+  save_folder: string;
+  skill_id: string;
+  inputs: Record<string, string>;
+  max_runs_per_hour: number;
+  process_backlog: boolean;
+  enabled: boolean;
+}
+export interface EmailTrigger extends EmailTriggerInput {
+  id: string;
+  workspace_id: string | null;
+  running: boolean;
+  exists: boolean;
+  last_status: string | null;
+  last_subject: string | null;
+  last_thread_id: string | null;
+  last_triggered_at: string | null;
+  last_checked_at: string | null;
+  missed_count: number;
+}
+export interface EmailTriggerStatus {
+  available: boolean;
+  reason: string | null;
+}
 export interface PackManifest {
   name: string;
   description?: string;
@@ -548,7 +579,7 @@ export interface BrandKit {
 }
 
 // ---- v1.9 audit log & diagnostics (SPEC §24) ----
-export type AuditSource = 'chat' | 'quick_prompt' | 'skill' | 'schedule' | 'hot_folder' | 'mcp' | 'flow';
+export type AuditSource = 'chat' | 'quick_prompt' | 'skill' | 'schedule' | 'hot_folder' | 'mcp' | 'flow' | 'email_trigger';
 export interface AuditRow {
   id: number;
   created_at: string;

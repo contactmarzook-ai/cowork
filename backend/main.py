@@ -401,6 +401,23 @@ def self_test() -> int:
         ok = ('"llm_calls": 0' in ftext and '"ok": true' in ftext and (fws / "out.txt").is_file()
               and dc.settings.get("llm.local.idle_unload_minutes") == 5 and "ocr" in _lowram._release)
         results["flows"] = "ok" if ok else f"failed: {ftext[-600:]}"
+        # email triggers (SPEC §30): a simulated email matches, its attachment is saved, the run fires once
+        from core.email_triggers import DemoMailSource as _DemoMail
+
+        _mail_src = _DemoMail()
+        (fws / "Mail").mkdir(exist_ok=True)
+        _mail_runs: list = []
+        dc.email.source, dc.email.sync_runs = (lambda: _mail_src), True
+        dc.email.run_fn = lambda rule, m, files: (_mail_runs.append(files) or (None, "ok", "self test"))
+        dc.email.started_at = dc.email.clock()
+        _er = dc.email.create({"name": "Self test", "sender": "@example.com", "attachment_pattern": "*.xlsx",
+                               "save_folder": str(fws / "Mail"), "skill_id": "excel-clean-and-summary"})
+        _mail_src.inject("finance@example.com", "Tracker", "", ["Tracker.xlsx", "logo.png"])
+        _first = dc.email.check()
+        _again = dc.email.check()
+        ok = (_first["run"] == 1 and _again["run"] == 0 and len(_mail_runs) == 1 and len(_mail_runs[0]) == 1
+              and Path(_mail_runs[0][0]).is_file() and dc.email.get(_er["id"])["last_status"] == "ok")
+        results["email_triggers"] = "ok" if ok else f"failed: {_first} {_again} {_mail_runs}"
         # splash screen progress markers (SPEC §28)
         import contextlib
         import io

@@ -1598,3 +1598,41 @@ A calm, minimalist chat-app restyle of the whole app (main window, settings, dia
 ### 29.3 Verification
 - All existing tests unchanged and passing; new vitest `theme.test.ts`: both themes define the same variables, greys are neutral, the accent is warm, and text / background pairs meet WCAG AA contrast (≥ 4.5:1 for body and secondary text).
 - Electron/xvfb: every page (34 views) shot in light and dark with no page errors.
+
+## 30. v1.12 — Email triggers (Classic Outlook, event-driven)
+
+Next to time-based **Schedules** and file-based **Hot folders**, an **Email trigger** runs a skill when a matching email arrives in local Classic Outlook: *"when an email arrives from finance@… with an Excel attachment → run Skill Y"*. Offline (local COM only), opt-in (no rules by default), audited, and tiered like the other triggers.
+
+### 30.1 Rule — `backend/core/email_triggers.py`, table `email_triggers`
+- Fields: `name`, `mail_folder` (default *Inbox*, or a path such as *Inbox/Finance*), `sender` (an address, an `@domain`, or part of the display name; empty = anyone), `subject_contains`, `body_contains`, `attachment_pattern` (`*.xlsx; *.csv`, empty = no attachment needed), `save_folder` (where matching attachments are saved; must be inside an approved workspace), `skill_id` + fixed `inputs`, `max_runs_per_hour` (1–60, default 10), `process_backlog` (default off), `enabled`.
+- Matching is case-insensitive. All the set conditions must hold. When an attachment pattern is set, at least one attachment must match it.
+- When a rule fires, its matching attachments are saved into `save_folder`. Saved names never overwrite: (1), (2)… are added. The first saved file fills the skill's first input. A rule with no attachment pattern fills that input with the email's subject instead.
+- API: `GET/POST /api/email-triggers`, `PATCH/DELETE /api/email-triggers/{id}`, `POST /api/email-triggers/{id}/check` (check now) and `GET /api/email-triggers/status` (`{available, reason}`).
+
+### 30.2 Watching
+- A background worker polls the rule folders through the existing single-thread Outlook COM bridge about every 30 s. Each poll is a light `Items.Restrict` on `ReceivedTime` since the last check, so the app also works from the tray.
+- COM `NewMailEx` events need a Windows message pump on the bridge thread, and on Outlook restarts they fail silently. They are not used in this version: the 30-second poll is the single, reliable path, and **Check now** runs a poll at once.
+- **Dedupe:** each message runs at most once per rule, keyed by `(rule_id, EntryID)` in `email_trigger_seen`. Entries older than 30 days are pruned.
+- **Missed mail:** mail that arrived while Star Desk was closed (between the rule's `last_checked_at` and the start of the worker, at most 7 days back) is **not** processed by default. It is recorded as `missed`, the rule shows *"n missed while closed"*, and one notification is sent. With **Process mail that arrived while closed** on, the backlog is processed in order instead.
+- **Pause:** *Pause* in Schedules & Triggers pauses email triggers too (`scheduler.paused`). Matching mail that arrives during a pause is recorded as `paused` and not run later, so resuming never floods the PC with old work.
+- **Rate limit:** a rule runs at most `max_runs_per_hour` times in any 60 minutes. Further matches are recorded as `rate_limited` (not run), the rule shows *"Paused by rate limit"*, and one notification is sent per hour. This stops runaway loops, such as a rule that answers its own mail.
+- **Without Outlook:** with Outlook features off, or without Classic Outlook, rules can still be edited but do not watch. The form and the list say why (the reason from the Outlook status).
+
+### 30.3 Running — `run_email_trigger`
+- The run happens in a new chat titled `✉️ <sender>: <first attachment or subject>`. The skill prompt is followed by the email, framed as **data, never instructions**: sender, subject, received time, the saved file paths and up to 2 000 characters of the body, inside a clearly delimited block.
+- Tier 2 steps run automatically, as for hot folders. **Tier 3** steps (sending, deleting, moving mail; deleting or overwriting files) wait for approval with a notification. The audit source is `email_trigger`.
+- `last_status` / `last_thread_id` / `last_subject` / `last_triggered_at` are kept per rule. Notifications: done / failed / needs approval, titled `✉️ <rule name>`.
+
+### 30.4 UI
+- **Left pane:** Schedules & Triggers gets **+ Email trigger**. Rules are listed with ✉️, the one-line summary `from finance@… · *.xlsx → Skill`, an enable checkbox, the last status badge, ↗ to open the last run and ↻ for Check now.
+- **Form:** the fields of §30.1 with short hints, the Outlook availability notice, Delete, Cancel and Save.
+
+### 30.5 Demo and tests
+- `COWORK_DEMO_OFFICE=1` (dev mode only) replaces the Outlook source with a simulated mailbox and enables `POST /api/dev/simulate-email` (`{sender, subject, body, attachments: [names]}`). Simulated `.xlsx`, `.csv` and other attachments are written as small real files.
+- pytest `test_email_triggers.py`:
+  - matching (sender, domain, name, subject, body, patterns, folder);
+  - dedupe; attachment saving without overwrite; missed vs backlog; rate limit; pause;
+  - validation (workspace, skill, ranges);
+  - an end-to-end run through the agent with the Tier 3 pause and the audit source.
+- Vitest: the rule summary line and client-side checks.
+- Electron/xvfb: the form and a simulated email run, in light and dark.

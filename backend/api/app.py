@@ -42,7 +42,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -100,6 +100,13 @@ class Container:
         self.hot = HotFolders(self.db, self.settings,
                               lambda rule, path: run_hot_folder(self.agent, self.skills, self.settings, rule, path),
                               notify=self.notify, validate=self._validate_hot_folder)
+        from core.email_triggers import EmailTriggers, OutlookMailSource, run_email_trigger
+
+        self.mail_source = DEMO_MAIL or OutlookMailSource()
+        self.email = EmailTriggers(
+            self.db, self.settings, lambda: self.mail_source,
+            lambda rule, mail, files: run_email_trigger(self.agent, self.skills, self.settings, rule, mail, files),
+            notify=self.notify, validate=self._validate_email_trigger)  # SPEC §30
         from core import rag
 
         self.rag = rag.RagIndex(self.db, self.settings)
@@ -145,6 +152,15 @@ class Container:
         if sk.inputs:
             inputs[sk.inputs[0]["name"]] = str(Path(rec["folder_path"]) / "example.pdf")
         render_skill(sk, inputs)  # the new file fills the first input; the rest must be filled or defaulted
+
+    def _validate_email_trigger(self, rec: dict) -> None:
+        sk = self.skills.skill(rec["skill_id"]) if rec.get("skill_id") else None
+        if sk is None:
+            raise ValidationFailed("Pick a skill for the email trigger")
+        inputs = dict(rec.get("inputs") or {})
+        if sk.inputs:
+            inputs[sk.inputs[0]["name"]] = str(Path(rec["save_folder"]) / "example.xlsx")
+        render_skill(sk, inputs)  # the attachment (or subject) fills the first input; the rest must be filled
 
     def clean_clipboard(self, days: int = 7) -> int:
         cutoff = time.time() - days * 86400
@@ -209,6 +225,9 @@ class Container:
         self.mcp.shutdown()
 
 
+DEMO_MAIL = None  # DemoMailSource when COWORK_DEMO_OFFICE=1 in dev mode
+
+
 def _install_demo_office() -> None:
     """Dev/demo only: simulated Office apps so Live Office and email flows can be shown without Office."""
     if os.environ.get("COWORK_DEMO_OFFICE") != "1" and os.environ.get("COWORK_DEMO_OUTLOOK") != "1":
@@ -224,6 +243,11 @@ def _install_demo_office() -> None:
     if os.environ.get("COWORK_DEMO_OFFICE") == "1":
         office_live.set_bridge(office_live.OfficeBridge(get_active=fake_office.make_get_active(apps),
                                                         foreground=lambda: "excel"))
+    if os.environ.get("COWORK_DEMO_OFFICE") == "1":  # simulated incoming mail for email triggers (SPEC §30.5)
+        global DEMO_MAIL
+        from core.email_triggers import DemoMailSource
+
+        DEMO_MAIL = DemoMailSource()
     if os.environ.get("COWORK_DEMO_OUTLOOK") == "1":
         ol = fake_office.FakeOutlook()
         outlook_mod.BRIDGE = outlook_mod.OutlookBridge(dispatcher=lambda: ol)
@@ -391,6 +415,44 @@ class HotFolderPatch(BaseModel):
     debounce_seconds: Optional[float] = None
 
 
+class EmailTriggerIn(BaseModel):
+    name: str
+    mail_folder: str = "Inbox"
+    sender: str = ""
+    subject_contains: str = ""
+    body_contains: str = ""
+    attachment_pattern: str = ""
+    save_folder: str
+    skill_id: str
+    inputs: dict[str, Any] = {}
+    max_runs_per_hour: int = 10
+    process_backlog: bool = False
+    enabled: bool = True
+
+
+class EmailTriggerPatch(BaseModel):
+    name: Optional[str] = None
+    mail_folder: Optional[str] = None
+    sender: Optional[str] = None
+    subject_contains: Optional[str] = None
+    body_contains: Optional[str] = None
+    attachment_pattern: Optional[str] = None
+    save_folder: Optional[str] = None
+    skill_id: Optional[str] = None
+    inputs: Optional[dict[str, Any]] = None
+    max_runs_per_hour: Optional[int] = None
+    process_backlog: Optional[bool] = None
+    enabled: Optional[bool] = None
+
+
+class SimulateEmailIn(BaseModel):
+    sender: str
+    subject: str
+    body: str = ""
+    attachments: list[str] = []
+    folder: str = "Inbox"
+
+
 class HotFolderTestIn(BaseModel):
     path: str
 
@@ -480,10 +542,12 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         c.startup()
         c.scheduler.start()
         c.hot.start()
+        c.email.start()
         from core import startup as startup_markers
 
         startup_markers.step("services")  # splash: last step before /health answers (SPEC §28)
         yield
+        c.email.stop()
         c.hot.stop()
         await c.scheduler.stop()
         c.shutdown()
@@ -1080,7 +1144,7 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
 
     @app.get("/api/schedules/state")
     def schedules_state():
-        return {"paused": c.scheduler.paused, "presets": PRESETS, "has_enabled": c.scheduler.has_enabled() or c.hot.has_enabled()}
+        return {"paused": c.scheduler.paused, "presets": PRESETS, "has_enabled": c.scheduler.has_enabled() or c.hot.has_enabled() or c.email.has_enabled()}
 
     @app.put("/api/schedules/state")
     def schedules_set_state(body: SchedulerStateIn):
@@ -1122,6 +1186,44 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         p = c.sandbox.resolve(body.path, must_exist=True)
         threading.Thread(target=c.hot._safe_run, args=(rule, str(p)), daemon=True).start()
         return {"started": True}
+
+    # ---------------- email triggers (SPEC §30) ----------------
+    @app.get("/api/email-triggers")
+    def email_list():
+        return c.email.list()
+
+    @app.get("/api/email-triggers/status")
+    def email_status():
+        return c.email.status()
+
+    @app.post("/api/email-triggers")
+    def email_create(body: EmailTriggerIn):
+        return c.email.create(body.model_dump())
+
+    @app.patch("/api/email-triggers/{eid}")
+    def email_update(eid: str, body: EmailTriggerPatch):
+        return c.email.update(eid, body.model_dump(exclude_none=True))
+
+    @app.delete("/api/email-triggers/{eid}", status_code=204)
+    def email_delete(eid: str):
+        c.email.delete(eid)
+        return Response(status_code=204)
+
+    @app.post("/api/email-triggers/{eid}/check")
+    def email_check(eid: str):
+        c.email.get(eid)
+        st = c.email.status()
+        if not st["available"]:
+            raise ValidationFailed(st["reason"] or "Classic Outlook is not available")
+        return c.email.check(eid)
+
+    @app.post("/api/dev/simulate-email")
+    def email_simulate(body: SimulateEmailIn):
+        if DEMO_MAIL is None or c.mail_source is not DEMO_MAIL:
+            raise NotFound("Simulated mail is only available in demo mode")
+        m = DEMO_MAIL.inject(body.sender, body.subject, body.body, body.attachments, body.folder)
+        c.email.wake()
+        return {"entry_id": m.entry_id}
 
     @app.post("/api/schedules")
     def schedules_create(body: ScheduleIn):

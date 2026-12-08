@@ -120,6 +120,7 @@ export function statusBadge(s: Pick<Schedule, 'running' | 'last_status'>): { lab
   if (st === 'ok') return { label: 'done', cls: 'text-emerald-600' };
   if (st === 'needs_approval') return { label: 'needs approval', cls: 'text-amber-600' };
   if (st === 'missed') return { label: 'missed', cls: 'text-slate-400' };
+  if (st === 'rate limited') return { label: 'paused by rate limit', cls: 'text-amber-600' };
   if (st.startsWith('failed')) return { label: 'failed', cls: 'text-red-600' };
   return { label: st, cls: 'text-slate-500' };
 }

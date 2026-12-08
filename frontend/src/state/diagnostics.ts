@@ -7,6 +7,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   skill: 'Skill',
   schedule: 'Schedule',
   hot_folder: 'Hot folder',
+  email_trigger: 'Email trigger',
   mcp: 'MCP tool',
   flow: 'Flow',
 };

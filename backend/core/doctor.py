@@ -298,7 +298,14 @@ class Doctor:
                    if r["id"] not in hot_running]
         except sqlite3.OperationalError:
             pass
-        return {"threads": threads, "schedules": schedules, "hot_folders": hot}
+        mail_running = getattr(getattr(self.c, "email", None), "running", set())
+        mail = []
+        try:
+            mail = [r["id"] for r in self.c.db.query("SELECT id FROM email_triggers WHERE last_status='running'")
+                    if r["id"] not in mail_running]
+        except sqlite3.OperationalError:
+            pass
+        return {"threads": threads, "schedules": schedules, "hot_folders": hot, "email_triggers": mail}
 
     def check_db_health(self) -> dict:
         d = Path(self.c.data_path)
@@ -474,7 +481,9 @@ class Doctor:
             self.c.db.execute("UPDATE schedules SET last_status=? WHERE id=?", ("failed: interrupted", sid))
         for hid in stuck["hot_folders"]:
             self.c.db.execute("UPDATE hot_folders SET last_status=? WHERE id=?", ("failed: interrupted", hid))
-        n = done + len(stuck["schedules"]) + len(stuck["hot_folders"])
+        for eid in stuck.get("email_triggers", []):
+            self.c.db.execute("UPDATE email_triggers SET last_status=? WHERE id=?", ("failed: interrupted", eid))
+        n = done + len(stuck["schedules"]) + len(stuck["hot_folders"]) + len(stuck.get("email_triggers", []))
         return f"Cleared {n} interrupted run(s)." if n else "Nothing was stuck."
 
     def fix_lower_ctx_size(self) -> str:

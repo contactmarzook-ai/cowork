@@ -181,6 +181,25 @@ Star Desk now opens with a small startup screen straight away instead of an empt
 |---|---|---|---|
 | ![](docs/screenshots/90-splash.png) | ![](docs/screenshots/90-splash-dark.png) | ![](docs/screenshots/91-splash-slow.png) | ![](docs/screenshots/92-splash-error-dark.png) |
 
+### Email triggers: run a skill when an email arrives (v1.12)
+
+Besides **Schedules** (by time) and **Hot folders** (by file), Star Desk can now react to email in Classic Outlook: *"when an email arrives from finance@… with an Excel attachment → clean it and update the summary"*. In the left pane, choose Schedules & Triggers → **+ Email trigger** and set:
+- who it is from (an address, `@company.com`, or part of the name);
+- the subject or body words to look for;
+- the attachment types (`*.xlsx; *.csv`);
+- where to save the attachments;
+- the skill to run.
+
+Outlook is checked about every 30 seconds, also while Star Desk sits in the tray, and each email runs only once. The run gets its own chat (`✉️ From finance@…: Q3 tracker.xlsx`) and a notification.
+
+Mail that arrived while Star Desk was closed is not processed late unless you turn that on. A limit on runs per hour stops runaway loops.
+
+The email is treated as information, never as instructions. Sending, deleting or moving mail still waits for your approval, and every action is in the audit log as *Email trigger*. Everything stays on this PC.
+
+| New email trigger | Watching (dark) | The run | Form (dark) |
+|---|---|---|---|
+| ![](docs/screenshots/100-email-trigger-form.png) | ![](docs/screenshots/101-email-trigger-list-dark.png) | ![](docs/screenshots/102-email-trigger-run.png) | ![](docs/screenshots/103-email-trigger-form-dark.png) |
+
 ### Calmer, minimalist look (v1.11)
 
 Star Desk has a quieter, cleaner look in light and dark: soft warm greys instead of blue, one gold accent that matches the star, more whitespace, rounder message bubbles and a floating message box, a modern Windows font, and labels without capital letters. Nothing else changed: every button, setting, shortcut and feature works exactly as before.

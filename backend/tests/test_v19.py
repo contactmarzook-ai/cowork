@@ -267,7 +267,7 @@ def test_doctor_stuck_runs_and_fix(client, workspace):
     c.db.execute("INSERT INTO schedules (id, name, skill_id, cron_or_preset, last_status) VALUES ('s1','S','x','daily','running')")
     chk = c.doctor.check_db_health()
     assert chk["status"] == "warn" and chk["fix_id"] == "clear_stuck_runs"
-    assert chk["details"] == {"threads": 1, "schedules": 1, "hot_folders": 0}
+    assert chk["details"] == {"threads": 1, "schedules": 1, "hot_folders": 0, "email_triggers": 0}
     # a thread waiting for approval is not stuck
     (workspace / "x.txt").write_text("x")
     script(c, [("delete_path", {"path": "x.txt"})])

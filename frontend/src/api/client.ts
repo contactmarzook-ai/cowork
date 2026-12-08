@@ -37,6 +37,9 @@ import type {
   Workspace,
   HotFolder,
   HotFolderInput,
+  EmailTrigger,
+  EmailTriggerInput,
+  EmailTriggerStatus,
   OutputOrigin,
   PackExportInput,
   PackInstallResult,
@@ -329,6 +332,18 @@ export const api = {
   deleteHotFolder: (id: string) => request<void>('DELETE', `/api/hot-folders/${encodeURIComponent(id)}`),
   testHotFolder: (id: string, path: string) =>
     request<{ started: boolean }>('POST', `/api/hot-folders/${encodeURIComponent(id)}/test`, { path }),
+  // v1.12: email triggers (SPEC §30)
+  emailTriggers: () => request<EmailTrigger[]>('GET', '/api/email-triggers'),
+  emailTriggerStatus: () => request<EmailTriggerStatus>('GET', '/api/email-triggers/status'),
+  createEmailTrigger: (body: EmailTriggerInput) => request<EmailTrigger>('POST', '/api/email-triggers', body),
+  updateEmailTrigger: (id: string, patch: Partial<EmailTriggerInput>) =>
+    request<EmailTrigger>('PATCH', `/api/email-triggers/${encodeURIComponent(id)}`, patch),
+  deleteEmailTrigger: (id: string) => request<void>('DELETE', `/api/email-triggers/${encodeURIComponent(id)}`),
+  checkEmailTrigger: (id: string) =>
+    request<{ run: number; missed: number; paused: number; rate_limited: number }>(
+      'POST',
+      `/api/email-triggers/${encodeURIComponent(id)}/check`,
+    ),
   exportPack: (body: PackExportInput) =>
     request<{ path: string; size_bytes: number; manifest: PackManifest }>('POST', '/api/packs/export', body),
   previewPack: (path: string) => request<PackPreview>('POST', '/api/packs/import', { path }),

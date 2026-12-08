@@ -12,6 +12,7 @@ import { RightPane } from './components/right/RightPane';
 import { SettingsDrawer } from './components/settings/SettingsDrawer';
 import { ScheduleModal } from './components/schedules/ScheduleModal';
 import { HotFolderModal } from './components/schedules/HotFolderModal';
+import { EmailTriggerModal } from './components/schedules/EmailTriggerModal';
 import { SkillEditorModal, SkillRunModal } from './components/skills/SkillModals';
 import { StarMark } from './components/common/StarMark';
 import { useApp } from './state/app';
@@ -147,6 +148,7 @@ export default function App() {
       <SkillEditorModal />
       <ScheduleModal />
       <HotFolderModal />
+      <EmailTriggerModal />
       <Toasts />
     </div>
   );
