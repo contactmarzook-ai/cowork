@@ -1,6 +1,42 @@
-import type { Preview } from '../../api/types';
-import { native } from '../../api/client';
+import { useEffect, useState } from 'react';
+import type { OutputOrigin, Preview } from '../../api/types';
+import { api, native } from '../../api/client';
+import { useChat } from '../../state/chat';
 import { fmtBytes } from '../common/util';
+import { DocDiffView } from './DocDiffView';
+
+/** Output types that a run can regenerate (SPEC §23.4). */
+export const REFRESHABLE = /\.(xlsx|docx|pptx|pdf)$/i;
+
+/** ↻ Refresh — shown when a Star Desk run is known to have produced this file. */
+function RefreshButton({ path }: { path: string }) {
+  const [origin, setOrigin] = useState<OutputOrigin | null>(null);
+  const running = useChat((s) => s.running);
+  const refreshOutput = useChat((s) => s.refreshOutput);
+  useEffect(() => {
+    let live = true;
+    setOrigin(null);
+    if (REFRESHABLE.test(path))
+      api
+        .outputOrigin(path)
+        .then((o) => live && setOrigin(o))
+        .catch(() => undefined); // 404: not made by a run we know
+    return () => {
+      live = false;
+    };
+  }, [path]);
+  if (!origin) return null;
+  return (
+    <button
+      className="btn-ghost !px-1.5 !py-0.5 text-[11px] text-indigo-600"
+      disabled={running}
+      title={`Run “${origin.display ?? 'the original request'}” again with the current files and replace this file`}
+      onClick={() => void refreshOutput(origin.path, origin.thread_id)}
+    >
+      ↻ Refresh
+    </button>
+  );
+}
 
 function Cell({ v }: { v: unknown }) {
   if (v === null || v === undefined) return <span className="text-slate-300">—</span>;
@@ -104,6 +140,7 @@ export function PreviewView({ p }: { p: Preview }) {
           <span className="min-w-0 flex-1 truncate" title={path}>
             {path}
           </span>
+          <RefreshButton path={path} />
           {window.cowork && (
             <>
               <button className="btn-ghost !px-1.5 !py-0.5 text-[11px]" onClick={() => native.openPath(path)}>
@@ -171,6 +208,8 @@ export function PreviewView({ p }: { p: Preview }) {
             );
           case 'diff':
             return p.format === 'unified' && p.unified ? <UnifiedDiff text={p.unified} /> : <DiffTable before={p.before} after={p.after} />;
+          case 'docdiff':
+            return <DocDiffView p={p} />;
           case 'binary':
             return <div className="text-sm text-slate-500">Binary file · {fmtBytes(p.size_bytes)} — no preview available.</div>;
           default:

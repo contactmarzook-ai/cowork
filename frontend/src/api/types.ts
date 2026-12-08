@@ -243,7 +243,82 @@ export type Preview =
   | { kind: 'image'; path?: string; data_url: string }
   | { kind: 'email'; subject: string; to: string[]; cc?: string[]; body_html?: string; body?: string; body_text?: string; attachments?: string[] }
   | { kind: 'diff'; format: 'unified' | 'table'; before?: unknown; after?: unknown; unified?: string; path?: string }
-  | { kind: 'binary'; path?: string; size_bytes: number };
+  | { kind: 'binary'; path?: string; size_bytes: number }
+  | DocDiffPreview;
+
+/** compare_documents side-by-side preview (SPEC §23.2). parts: [text, changed]. */
+export type DiffPart = [string, boolean];
+export type DocDiffRow =
+  | { type: 'skip'; count: number }
+  | { type: 'equal' | 'added' | 'deleted' | 'modified'; section: string; old_parts: DiffPart[]; new_parts: DiffPart[] };
+export interface DocDiffPreview {
+  kind: 'docdiff';
+  old_path: string;
+  new_path: string;
+  counts: { added: number; deleted: number; modified: number; unchanged: number };
+  rows: DocDiffRow[];
+  truncated?: boolean;
+}
+
+// ---- v1.8 hot folders, role packs, refreshable outputs (SPEC §23) ----
+export interface HotFolderInput {
+  name: string;
+  folder_path: string;
+  glob_pattern: string;
+  skill_id: string;
+  inputs: Record<string, string>;
+  enabled: boolean;
+  debounce_seconds: number;
+}
+export interface HotFolder extends HotFolderInput {
+  id: string;
+  workspace_id: string | null;
+  running: boolean;
+  exists: boolean;
+  last_status: string | null;
+  last_file: string | null;
+  last_thread_id: string | null;
+  last_triggered_at: string | null;
+}
+export interface PackManifest {
+  name: string;
+  description?: string;
+  role?: string;
+  version?: string;
+  star_desk_min_version?: string;
+}
+export interface PackPreview {
+  path: string;
+  manifest: PackManifest;
+  skills: { id: string; name?: string; exists: boolean; error?: string }[];
+  templates: string[];
+  memory_template: string | null;
+  ignored: string[];
+}
+export interface PackInstallResult {
+  manifest: PackManifest;
+  skills: string[];
+  templates: string[];
+  brand: string[];
+  memory: boolean;
+  ignored: string[];
+}
+export interface PackExportInput {
+  name: string;
+  description: string;
+  role: string;
+  version: string;
+  skill_ids: string[];
+  include_brand_templates: boolean;
+  memory_workspace_id: string | null;
+  output_dir: string | null;
+}
+export interface OutputOrigin {
+  path: string;
+  thread_id: string;
+  display: string | null;
+  created_at: string;
+}
 
 // ---- history (§4.7) ----
 export interface HistoryFile {

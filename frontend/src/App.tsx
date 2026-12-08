@@ -10,6 +10,7 @@ import { Wizard } from './components/onboarding/Wizard';
 import { RightPane } from './components/right/RightPane';
 import { SettingsDrawer } from './components/settings/SettingsDrawer';
 import { ScheduleModal } from './components/schedules/ScheduleModal';
+import { HotFolderModal } from './components/schedules/HotFolderModal';
 import { SkillEditorModal, SkillRunModal } from './components/skills/SkillModals';
 import { useApp } from './state/app';
 import { useChat } from './state/chat';
@@ -138,6 +139,7 @@ export default function App() {
       <SkillRunModal />
       <SkillEditorModal />
       <ScheduleModal />
+      <HotFolderModal />
       <Toasts />
     </div>
   );

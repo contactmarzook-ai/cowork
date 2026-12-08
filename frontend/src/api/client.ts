@@ -30,6 +30,13 @@ import type {
   BrandKit,
   TreeNode,
   Workspace,
+  HotFolder,
+  HotFolderInput,
+  OutputOrigin,
+  PackExportInput,
+  PackInstallResult,
+  PackManifest,
+  PackPreview,
 } from './types';
 
 export class ApiError extends Error {
@@ -289,6 +296,31 @@ export const api = {
   ragCancel: () => request<RagStatus>('POST', '/api/rag/cancel'),
   brand: () => request<BrandKit>('GET', '/api/brand'),
   setBrand: (patch: Partial<Omit<BrandKit, 'exists'>>) => request<BrandKit>('PUT', '/api/brand', patch),
+
+  // v1.8: hot folders, role packs, refreshable outputs (SPEC §23)
+  hotFolders: () => request<HotFolder[]>('GET', '/api/hot-folders'),
+  createHotFolder: (body: HotFolderInput) => request<HotFolder>('POST', '/api/hot-folders', body),
+  updateHotFolder: (id: string, patch: Partial<HotFolderInput>) =>
+    request<HotFolder>('PATCH', `/api/hot-folders/${encodeURIComponent(id)}`, patch),
+  deleteHotFolder: (id: string) => request<void>('DELETE', `/api/hot-folders/${encodeURIComponent(id)}`),
+  testHotFolder: (id: string, path: string) =>
+    request<{ started: boolean }>('POST', `/api/hot-folders/${encodeURIComponent(id)}/test`, { path }),
+  exportPack: (body: PackExportInput) =>
+    request<{ path: string; size_bytes: number; manifest: PackManifest }>('POST', '/api/packs/export', body),
+  previewPack: (path: string) => request<PackPreview>('POST', '/api/packs/import', { path }),
+  installPack: (path: string, opts: { overwrite: boolean; apply_templates: boolean; memory_workspace_id: string | null }) =>
+    request<PackInstallResult>('POST', '/api/packs/import', { path, confirm: true, ...opts }),
+  outputOrigin: (path: string) => request<OutputOrigin>('GET', `/api/outputs/origin${q({ path })}`),
+  refreshOutput: (
+    path: string,
+    onEvent: (event: string, data: any) => void,
+    signal?: AbortSignal,
+    onThread?: (threadId: string) => void,
+  ) =>
+    stream('POST', '/api/outputs/refresh', { path }, onEvent, signal, (res) => {
+      const tid = res.headers.get('X-Thread-Id');
+      if (tid) onThread?.(tid);
+    }),
 
   diff: (op_id: string) => request<Preview>('GET', `/api/history/${encodeURIComponent(op_id)}/diff`),
 };

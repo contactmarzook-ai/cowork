@@ -85,6 +85,8 @@ interface ChatState {
   decide(decision: 'approve' | 'reject', comment?: string, editedArgs?: Record<string, unknown>): Promise<void>;
   resolvePii(decision: PiiDecision | 'cancel'): Promise<void>;
   stop(): Promise<void>;
+  /** ↻ Refresh: re-run the prompt that produced ``path`` on its original thread (SPEC §23.4). */
+  refreshOutput(path: string, threadId: string): Promise<void>;
   setPlanOpen(v: boolean): void;
   handleEvent(event: string, data: any): void;
 }
@@ -265,6 +267,16 @@ export const useChat = create<ChatState>((set, get) => {
           signal,
           (tid) => set({ threadId: tid }),
         ),
+      );
+    },
+
+    async refreshOutput(path, threadId) {
+      if (get().running) return;
+      await get().openThread(threadId);
+      const name = path.split(/[\\/]/).pop() ?? path;
+      set({ items: [...get().items, { kind: 'user', id: nid(), text: `↻ Refresh ${name}` }], plan: [] });
+      await runStream((signal) =>
+        api.refreshOutput(path, get().handleEvent, signal, (tid) => set({ threadId: tid })),
       );
     },
 

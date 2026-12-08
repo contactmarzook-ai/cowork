@@ -122,6 +122,21 @@ Run any skill on a schedule from the left pane: **Every weekday at 09:00**, **Ev
 |---|---|---|
 | ![](docs/screenshots/44-pii-review.png) | ![](docs/screenshots/45-settings-privacy.png) | ![](docs/screenshots/46-settings-speech.png) |
 
+### Hot folders, contract compare, Role Packs and the Prompt Gallery (v1.8)
+
+- **Hot folders:** Left Pane → Schedules & Triggers → **+ Hot folder**. Choose a folder inside an approved workspace, a pattern (`*.pdf; *.xlsx`) and a skill, e.g. *Invoice PDFs → Excel Tracker*. Each new file that lands there runs the skill once, on its own chat (`📂 Invoices: INV-0042.pdf`). Lock files, temp files and half-finished downloads are skipped. Star Desk waits until the file has stopped changing and is unlocked. Tier 3 steps still wait for your approval, with a notification. **Pause** also pauses hot folders.
+- **Compare two contracts:** "Compare MSA_v1.docx with MSA_v2.docx and save a redline". You get a side-by-side view in the preview pane: changed words struck through in red and underlined in green, clause numbers and headings shown, unchanged text folded away. Star Desk also writes a **redline .docx** (in your Brand Kit letterhead) or a **variance .xlsx** (Clause | Change Type | Old | New). Works with .docx, PDF and text files.
+- **Role Packs:** Settings → Skills & Templates → **Export Role Pack…** bundles chosen skills, your Brand Kit templates and a memory starter into one `.stardesk-pack` file. **Import Role Pack…** shows what's inside (new or existing skills, templates, memory) before anything is installed. Packs containing programs or scripts, or files trying to escape their folder, are refused.
+- **Prompt Gallery and ↻ Refresh:** a new chat shows 12 ready prompts in four groups (Excel, Documents & PDFs, Email & Meetings, Presentations & Files). Clicking one fills the box and selects the first `[placeholder]` so you can type straight over it. A report, deck, workbook or PDF that Star Desk made shows **↻ Refresh** in the preview. It runs the same request again on the current files and replaces the old version, after your approval.
+
+| Prompt Gallery | Compare two contracts (side by side + redline) | Hot folder form (dark) |
+|---|---|---|
+| ![](docs/screenshots/47-prompt-gallery.png) | ![](docs/screenshots/50-compare-documents.png) | ![](docs/screenshots/48-hot-folder-form-dark.png) |
+
+| Schedules & Triggers + ↻ Refresh run | Import a Role Pack | Compare (dark) |
+|---|---|---|
+| ![](docs/screenshots/49-schedules-triggers-refresh.png) | ![](docs/screenshots/51-role-pack-import.png) | ![](docs/screenshots/50-compare-documents-dark.png) |
+
 ## How it works
 
 ```
@@ -142,13 +157,14 @@ backend/            Python 3.11 sidecar
   api/app.py        REST + SSE routes, auth, wiring
   agent/            LangGraph graph (HITL tiers, per-turn tool filtering) and run/approval service
   tools/            files.py (+zip) · excel.py · word.py · ppt.py · pdf_ocr.py · outlook.py (+calendar) · preview.py · base.py
-                    office_live.py (v1.3 live COM bridge) · mcp_client.py (v1.2 MCP manager)
+                    office_live.py (v1.3 live COM bridge) · mcp_client.py (v1.2 MCP manager) · diff_docs.py (v1.8 compare/redline)
   devtools/         simulated Office object models (tests/demo) · mcp_echo_server.py (test MCP server)
   llm/              llama_manager.py · router.py · models.py (catalog/downloads) · mock.py
   security/         sandbox.py · backup.py (undo) · secrets.py (DPAPI)
   core/             settings, paths, db, errors · skills.py (playbooks) · memory.py (workspace notes)
+                    scheduler.py · hot_folders.py (v1.8 watch folders) · packs.py (v1.8 .stardesk-pack)
   skills_builtin/   the 5 built-in skills (copied to %APPDATA%\StarDesk\skills on first start)
-  tests/            pytest suite (212 tests) + fake llama-server
+  tests/            pytest suite (280 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge

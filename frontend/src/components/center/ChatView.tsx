@@ -11,13 +11,8 @@ import { Markdown } from '../common/Markdown';
 import { APP_ICON, liveContextFrom, useOfficeActive } from '../../live/office';
 import { matchSkills, useSkills } from '../../state/skills';
 import { clipboardImage, uploadPastedImage } from '../../api/paste';
+import { firstPlaceholder, GALLERY } from '../../state/gallery';
 
-const EXAMPLES = [
-  'Clean this Excel sheet: trim spaces, remove duplicate rows and save a cleaned copy.',
-  'Extract the invoice totals from these PDFs (including scanned ones) into a new Excel table.',
-  'Draft an Outlook email to my manager summarizing the totals, with the report attached.',
-  'Organize my Downloads folder into subfolders by file type (show me the plan first).',
-];
 
 function PlanPanel({ plan }: { plan: PlanStep[] }) {
   const open = useChat((s) => s.planOpen);
@@ -258,6 +253,19 @@ export function ChatView() {
     clearContext();
   };
 
+  // Prompt Gallery: put the text in the box and select the first [placeholder] so typing replaces it
+  const pickPrompt = (prompt: string) => {
+    setText(prompt);
+    requestAnimationFrame(() => {
+      const ta = taRef.current;
+      if (!ta) return;
+      ta.focus();
+      const ph = firstPlaceholder(prompt);
+      if (ph) ta.setSelectionRange(ph[0], ph[1]);
+      else ta.setSelectionRange(prompt.length, prompt.length);
+    });
+  };
+
   const attach = async () => addContext(await native.pickFiles());
 
   // Ctrl+V a screenshot → saved under the app's clipboard_uploads folder → context chip (OCR-able)
@@ -281,25 +289,34 @@ export function ChatView() {
     <div className="flex h-full min-w-0 flex-col">
       <div ref={scrollRef} className="flex-1 space-y-3 overflow-auto px-6 py-5">
         {items.length === 0 ? (
-          <div className="mx-auto mt-12 max-w-2xl text-center">
+          <div className="mx-auto mt-8 max-w-3xl text-center">
             <div className="text-3xl">🤝</div>
             <h1 className="mt-2 text-xl font-semibold text-slate-800">What should we get done?</h1>
             <p className="mt-1 text-sm text-slate-500">
               I work on your approved folders, Excel files, PDFs and Outlook — all on this PC. Anything risky waits for your
               approval, and every edit can be undone.
             </p>
-            <div className="mt-6 grid gap-2 text-left sm:grid-cols-2">
-              {EXAMPLES.map((ex) => (
-                <button
-                  key={ex}
-                  className="card px-3 py-2.5 text-left text-sm text-slate-700 shadow-sm transition hover:border-indigo-300 hover:bg-indigo-50/40"
-                  onClick={() => {
-                    setText(ex);
-                    taRef.current?.focus();
-                  }}
-                >
-                  {ex}
-                </button>
+            <div className="mt-6 space-y-4 text-left" aria-label="Prompt gallery">
+              {GALLERY.map((cat) => (
+                <div key={cat.name}>
+                  <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{cat.name}</div>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {cat.cards.map((card) => (
+                      <button
+                        key={card.title}
+                        className="card px-3 py-2 text-left shadow-sm transition hover:border-indigo-300 hover:bg-indigo-50/40"
+                        title={card.prompt}
+                        onClick={() => pickPrompt(card.prompt)}
+                      >
+                        <div className="text-sm font-medium text-slate-700">
+                          <span className="mr-1">{card.icon}</span>
+                          {card.title}
+                        </div>
+                        <div className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-slate-500">{card.prompt}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ))}
             </div>
           </div>

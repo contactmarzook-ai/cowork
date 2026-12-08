@@ -252,7 +252,7 @@ def write_redline(dest: Path, rows: list[dict], old_name: str, new_name: str, te
         doc = docx.Document()
         doc.styles["Normal"].font.name = "Calibri"
         doc.styles["Normal"].font.size = Pt(11)
-    doc.add_heading(f"Redline: {new_name} vs {old_name}", level=1)
+    doc.add_heading(f"Redline: {old_name} → {new_name}", level=1)
     c = counts(rows)
     legend = doc.add_paragraph()
 
@@ -386,7 +386,7 @@ def compare_documents(ctx: ToolContext, a: CompareArgs) -> ToolResult:
     data: dict = {"old_path": str(old), "new_path": str(new), "counts": c, "changes": changes[:MODEL_CHANGES]}
     if len(changes) > MODEL_CHANGES:
         data["more_changes"] = len(changes) - MODEL_CHANGES
-    summary = (f"{new.name} vs {old.name}: {c['added']} added, {c['deleted']} deleted, {c['modified']} modified "
+    summary = (f"{old.name} → {new.name}: {c['added']} added, {c['deleted']} deleted, {c['modified']} modified "
                f"({c['unchanged']} unchanged)")
     if not changes:
         summary = f"{new.name} and {old.name} have the same text ({c['unchanged']} paragraphs)"

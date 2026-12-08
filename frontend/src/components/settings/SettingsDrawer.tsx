@@ -11,6 +11,7 @@ import { BrandKitSettings } from './BrandKitSettings';
 import { SearchSettings } from './SearchSettings';
 import { McpSettings } from './McpSettings';
 import { PrivacySettings } from './PrivacySettings';
+import { RolePacks } from './RolePacks';
 import { ThemePicker } from '../layout/ThemeToggle';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -221,6 +222,10 @@ export function SettingsDrawer() {
 
               <Section title="Brand Kit">
                 <BrandKitSettings />
+              </Section>
+
+              <Section title="Skills & Templates">
+                <RolePacks />
               </Section>
 
               <Section title="Live Office">
