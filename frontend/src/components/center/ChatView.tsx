@@ -9,6 +9,7 @@ import { ApprovalModal } from './ApprovalModal';
 import { PiiReviewModal } from './PiiReviewModal';
 import { Markdown } from '../common/Markdown';
 import { APP_ICON, liveContextFrom, useOfficeActive } from '../../live/office';
+import { useFlows } from '../../state/flows';
 import { matchSkills, useSkills } from '../../state/skills';
 import { clipboardImage, uploadPastedImage } from '../../api/paste';
 import { firstPlaceholder, GALLERY } from '../../state/gallery';
@@ -203,6 +204,14 @@ function SaveAsSkill() {
     <div className="mx-auto flex w-full max-w-3xl">
       <button className="btn-ghost !px-2 !py-0.5 text-xs text-slate-500" onClick={save} disabled={busy} title="Turn the steps of this chat into a reusable playbook">
         💾 Save as skill
+      </button>
+      <button
+        className="btn-ghost !px-2 !py-0.5 text-xs text-slate-500"
+        onClick={() => void useFlows.getState().fromThread(threadId)}
+        disabled={busy}
+        title="Save the exact actions of this chat as a flow that replays without the AI"
+      >
+        ⛓️ Save as flow
       </button>
     </div>
   );

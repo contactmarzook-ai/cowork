@@ -482,7 +482,7 @@ class Doctor:
         if ctx <= LOW_CTX:
             return f"The context size is already {ctx}."
         self.c.settings.update({"llm": {"local": {"ctx_size": LOW_CTX}}})
-        if self.c.settings.get("llm.mode") == "local" and self.c.llama.state not in ("mock", "no_model", "stopped"):
+        if self.c.settings.get("llm.mode") == "local" and self.c.llama.state not in ("mock", "no_model", "stopped", "sleeping"):
             self.c.llama.restart_async()
         return f"Context size lowered from {ctx} to {LOW_CTX} tokens; the engine restarts with less memory."
 

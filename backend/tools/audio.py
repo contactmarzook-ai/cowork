@@ -17,6 +17,7 @@ from typing import Callable, Iterator, Optional
 
 from pydantic import BaseModel, Field
 
+from core import lowram
 from core.paths import data_dir
 from llm.speech_models import active_speech_model
 from tools.base import ToolContext, ToolResult, tool
@@ -56,10 +57,21 @@ def whisper_transcribe(model_dir: Path, audio: Path, language: str | None) -> tu
             _models.clear()  # keep one model in memory
             model = WhisperModel(key, device="cpu", compute_type="int8")
             _models[key] = model
+        lowram.touch("whisper")
     segments, info = model.transcribe(str(audio), language=language or None, beam_size=1, vad_filter=True)
     return ((s.start, s.end, s.text) for s in segments), {"duration": float(info.duration or 0),
                                                           "language": info.language}
 
+
+def release_whisper() -> bool:
+    """Drop the speech model (SPEC §27.3); it loads again on the next transcription."""
+    with _lock:
+        had = bool(_models)
+        _models.clear()
+    return had
+
+
+lowram.register("whisper", release_whisper)
 
 TRANSCRIBER: Transcriber = whisper_transcribe
 

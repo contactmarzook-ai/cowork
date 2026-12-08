@@ -385,6 +385,22 @@ def self_test() -> int:
         if sys.platform == "win32":
             import pyaudiowpatch  # noqa: F401  (WASAPI loopback bundled)
         results["meeting_recorder"] = "ok" if ok else f"failed: {stopped} {merged!r}"
+        # deterministic flows (SPEC §27): a saved flow replays through the tool registry with zero LLM calls
+        fws = tmp / "flow_ws"
+        fws.mkdir(exist_ok=True)
+        (fws / "in.txt").write_text("flow input", encoding="utf-8")
+        dc.settings.add_workspace(str(fws.resolve()), "flows", "local")
+        fl = dc.flows.save({"name": "Self test", "inputs": [{"name": "src", "default": "in.txt"}], "steps": [
+            {"id": "r", "tool": "read_text_file", "args": {"path": str(fws / "{{input.src}}")}},
+            {"id": "w", "tool": "write_text_file", "args": {"path": str(fws / "out.txt"),
+                                                            "content": "{{steps.r.summary}}"}}]})
+        _rid, fgen = dc.flow_runner.stream(fl["id"], {})
+        ftext = "".join(fgen)
+        from core import lowram as _lowram
+
+        ok = ('"llm_calls": 0' in ftext and '"ok": true' in ftext and (fws / "out.txt").is_file()
+              and dc.settings.get("llm.local.idle_unload_minutes") == 5 and "ocr" in _lowram._release)
+        results["flows"] = "ok" if ok else f"failed: {ftext[-600:]}"
         dc.shutdown()
         dc.db.close()
         import langgraph  # noqa: F401

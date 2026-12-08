@@ -159,6 +159,20 @@ Click **Record meeting** in the header (or press **Ctrl+Alt+R**, use the tray me
 |---|---|---|---|
 | ![](docs/screenshots/70-record-header.png) | ![](docs/screenshots/71-pill-recording.png) | ![](docs/screenshots/72-auto-mom.png) | ![](docs/screenshots/73-settings-meeting-recorder-dark.png) |
 
+### Flows: replay a task exactly, without the AI (v1.11)
+
+When a chat has done something you will need again, click **⛓️ Save as flow** under the answer. Star Desk saves the exact actions it took (read this file, fill that sheet, write the report…) as a **flow** in the left pane. The folders it used become inputs, so the same flow can be pointed at next month's folder. Running a flow does not ask the AI again: every step runs exactly as saved, in seconds, with the same approvals, undo and audit log as a chat.
+
+- **Edit the steps** as cards: drag them up or down, switch them off, change their settings, delete them, or **+ Add step** from every available action. Add an **Ask the AI** step where you do want a summary or draft; it is the only step that uses the model.
+- **Checkpoints:** tick **Pause for approval** on any step, or add **Pause for human review**. The flow stops there and asks you to **Approve**, **Edit arguments** and continue, or **Stop**. Deleting, overwriting and sending always ask, as in chat.
+- **Dry run** checks every step without changing anything; **Run flow** shows each step's progress and result, and says *No AI was used*.
+
+**Uses less memory:** after 5 idle minutes the local AI model is unloaded and the header shows *Model asleep*. It wakes automatically on your next request ("Waking up local AI model…" — a few seconds), or never, for flows without an AI step. The OCR, speech and search engines are released the same way, and the window checks the engine status less often while it sits in the tray. Change or turn this off in Settings → Local models → **Free memory when idle**.
+
+| Flow editor | Checkpoint: approve, edit or stop | Finished flow (dark) | Free memory when idle (dark) |
+|---|---|---|---|
+| ![](docs/screenshots/80-flow-editor.png) | ![](docs/screenshots/81-flow-approval.png) | ![](docs/screenshots/82-flow-finished-dark.png) | ![](docs/screenshots/83-settings-idle-unload-dark.png) |
+
 ### New icon
 
 Star Desk now has a golden, glowing four-pointed sparkle as its icon: on the taskbar, desktop and Start-menu shortcuts, the installer, the system tray, notifications, the window header and the floating Office button. Small sizes (the 16-pixel tray icon) are drawn separately so they stay crisp.
@@ -194,7 +208,7 @@ backend/            Python 3.11 sidecar
   core/             settings, paths, db, errors · skills.py (playbooks) · memory.py (workspace notes)
                     scheduler.py · hot_folders.py (v1.8 watch folders) · packs.py (v1.8 .stardesk-pack)
   skills_builtin/   the 5 built-in skills (copied to %APPDATA%\StarDesk\skills on first start)
-  tests/            pytest suite (312 tests) + fake llama-server
+  tests/            pytest suite (331 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge
@@ -258,6 +272,7 @@ It needs `backend/.venv`, Playwright with Chromium, and FFmpeg on `PATH`. The sc
 - Meeting recordings (`me.wav`, `others.wav`, `transcript.md`) are kept in `%APPDATA%\StarDesk\recordings\` until you delete them in Settings → Meeting recorder (or the audio automatically after transcription, if you choose).
 - Meeting transcripts are cached in `%APPDATA%\StarDesk\transcripts\` and speech models live in `%APPDATA%\StarDesk\models\whisper\`; audio never leaves the PC.
 - In online mode the privacy guard keeps a per-chat placeholder map (`[PAN_1]` → value) in `cowork.db` so answers can show real values; it is deleted with the chat.
+- Saved flows are plain JSON files in `%APPDATA%\StarDesk\flows\`; flow runs are listed in the audit log with the source *flow*.
 - Pasted screenshots are saved in `%APPDATA%\StarDesk\clipboard_uploads\` and deleted after 7 days.
 - The audit log and per-run metrics live in `cowork.db` (audit entries kept 90 days by default, adjustable 1–3650). Support bundles are written to your temp folder with secrets and personal details removed.
 - API keys are encrypted with Windows DPAPI for your user account.

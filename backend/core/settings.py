@@ -22,7 +22,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "workspaces": [],
     "llm": {
         "mode": "local",
-        "local": {"model_file": None, "ctx_size": 16384, "threads": 0, "gpu_layers": 0, "extra_args": []},
+        "local": {"model_file": None, "ctx_size": 16384, "threads": 0, "gpu_layers": 0, "extra_args": [],
+                  "idle_unload_minutes": 5},
         "cloud": {
             "provider": "openai",
             "models": {
@@ -136,6 +137,15 @@ class Settings:
             if not 1 <= days <= 3650:
                 raise ValidationFailed("Keep the audit log between 1 and 3650 days")
             audit["retention_days"] = days
+        local = (patch.get("llm", {}) or {}).get("local") if isinstance(patch.get("llm"), dict) else None
+        if isinstance(local, dict) and "idle_unload_minutes" in local:
+            try:
+                idle = int(local["idle_unload_minutes"])
+            except (TypeError, ValueError):
+                raise ValidationFailed("llm.local.idle_unload_minutes must be a number of minutes")
+            if not 0 <= idle <= 1440:
+                raise ValidationFailed("Unload the model after 0 (never) to 1440 minutes")
+            local["idle_unload_minutes"] = idle
         meet = patch.get("meetings")
         if isinstance(meet, dict):
             if "max_minutes" in meet:

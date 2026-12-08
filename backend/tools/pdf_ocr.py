@@ -17,6 +17,7 @@ import pymupdf
 from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
+from core import lowram
 from core.errors import ValidationFailed
 from tools.base import ToolContext, ToolResult, tool
 from tools.preview import pdf_thumbnails, table_preview, text_preview
@@ -39,7 +40,19 @@ def get_ocr():
             from rapidocr_onnxruntime import RapidOCR
 
             _ocr_engine = RapidOCR()
+        lowram.touch("ocr")
         return _ocr_engine
+
+
+def release_ocr() -> bool:
+    """Drop the OCR engine (SPEC §27.3); it loads again on the next OCR call."""
+    global _ocr_engine
+    with _ocr_lock:
+        had, _ocr_engine = _ocr_engine is not None, None
+    return had
+
+
+lowram.register("ocr", release_ocr)
 
 
 def ocr_array(img: np.ndarray) -> list[tuple[list, str, float]]:

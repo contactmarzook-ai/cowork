@@ -8,6 +8,9 @@ import type {
   McpOverview,
   MeetingDevices,
   MeetingSession,
+  Flow,
+  FlowSummary,
+  FlowTool,
   McpServer,
   OfficeActive,
   ModelInfo,
@@ -357,6 +360,25 @@ export const api = {
   supportBundle: () => fetchBlob('POST', '/api/diagnostics/support-bundle'),
 
   diff: (op_id: string) => request<Preview>('GET', `/api/history/${encodeURIComponent(op_id)}/diff`),
+
+  // deterministic flows (SPEC §27)
+  flows: () => request<{ items: FlowSummary[] }>('GET', '/api/flows'),
+  flowTools: () => request<{ items: FlowTool[] }>('GET', '/api/flows/tools'),
+  flow: (id: string) => request<Flow>('GET', `/api/flows/${encodeURIComponent(id)}`),
+  createFlow: (body: Flow) => request<Flow>('POST', '/api/flows', body),
+  saveFlow: (id: string, body: Flow) => request<Flow>('PUT', `/api/flows/${encodeURIComponent(id)}`, body),
+  deleteFlow: (id: string) => request<void>('DELETE', `/api/flows/${encodeURIComponent(id)}`),
+  flowFromThread: (tid: string, name?: string) =>
+    request<Flow>('POST', `/api/flows/from-thread/${encodeURIComponent(tid)}`, { name }),
+  runFlow: (
+    id: string,
+    body: { inputs: Record<string, unknown>; dry_run: boolean },
+    onEvent: (event: string, data: any) => void,
+    signal?: AbortSignal,
+  ) => stream('POST', `/api/flows/${encodeURIComponent(id)}/run`, body, onEvent, signal),
+  flowDecision: (runId: string, approval_id: string, decision: 'approve' | 'edit' | 'stop', args?: Record<string, unknown>) =>
+    request<{ ok: boolean }>('POST', `/api/flows/runs/${encodeURIComponent(runId)}/decision`, { approval_id, decision, args }),
+  flowCancel: (runId: string) => request<{ cancelled: boolean }>('POST', `/api/flows/runs/${encodeURIComponent(runId)}/cancel`),
 
   // live meeting recorder (SPEC §26)
   meetingDevices: () => request<MeetingDevices>('GET', '/api/meetings/devices'),

@@ -4,6 +4,7 @@ import { useChat } from '../../state/chat';
 import { FALLBACK_PRESETS, fmtWhen, statusBadge, useSchedules } from '../../state/schedules';
 import { hotFolderLine, useHotFolders } from '../../state/hotFolders';
 import { useSkills } from '../../state/skills';
+import { startPolling } from '../../state/poll';
 
 /** Left-pane "Schedules & Triggers": timed schedules (next run, last outcome, Run now, Pause all)
  *  and hot folders (SPEC §23.1: 📂 name · folder · pattern → skill, last status). */
@@ -32,8 +33,7 @@ export function SchedulesSection() {
       void refreshHot();
     };
     all();
-    const t = setInterval(all, 30_000);
-    return () => clearInterval(t);
+    return startPolling(all, 30_000);
   }, [refresh, refreshHot]);
 
   const createHot = () => {

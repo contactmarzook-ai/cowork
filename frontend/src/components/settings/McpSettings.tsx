@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, errMsg } from '../../api/client';
 import type { McpOverview } from '../../api/types';
 import { useUi } from '../../state/ui';
+import { startPolling } from '../../state/poll';
 
 const EXAMPLE = `{
   "servers": [
@@ -43,8 +44,7 @@ export function McpSettings() {
 
   useEffect(() => {
     void load();
-    const t = setInterval(() => void load(), 3000);
-    return () => clearInterval(t);
+    return startPolling(() => void load(), 3000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

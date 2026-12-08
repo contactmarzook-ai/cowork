@@ -43,6 +43,8 @@ def endpoint(settings: Settings, llama: LlamaManager) -> dict:
             raise ModelNotReady(f"No API key set for {provider}. Add one in Settings → AI model.")
         return {"provider": provider, "base_url": settings.get(f"llm.cloud.base_urls.{provider}"), "api_key": key,
                 "model": settings.get(f"llm.cloud.models.{provider}")}
+    if llama.state == "sleeping":  # unloaded while idle (SPEC §27.3): load it again now
+        llama.wake()
     if llama.state == "mock":
         return {"provider": "mock", "base_url": None, "api_key": None, "model": "mock"}
     if llama.state != "ready":
@@ -52,6 +54,7 @@ def endpoint(settings: Settings, llama: LlamaManager) -> dict:
             "error": f"The local AI engine failed to start: {llama.error or 'unknown error'}",
         }.get(llama.state, "The local AI engine is not running.")
         raise ModelNotReady(msg, {"state": llama.state})
+    llama.touch()
     return {"provider": "local", "base_url": llama.base_url, "api_key": "sk-local", "model": "local"}
 
 

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { api, native } from './api/client';
 import type { AppNotification } from './api/types';
 import { ChatView } from './components/center/ChatView';
+import { FlowEditor } from './components/flows/FlowEditor';
 import { Spinner } from './components/common/Spinner';
 import { Toasts } from './components/common/Toasts';
 import { Header } from './components/layout/Header';
@@ -15,6 +16,7 @@ import { SkillEditorModal, SkillRunModal } from './components/skills/SkillModals
 import { StarMark } from './components/common/StarMark';
 import { useApp } from './state/app';
 import { useChat } from './state/chat';
+import { useFlows } from './state/flows';
 import { summarizeRecording } from './state/meeting';
 import { useSchedules } from './state/schedules';
 import { useUi } from './state/ui';
@@ -52,6 +54,7 @@ export default function App() {
   const setBackendStatus = useApp((s) => s.setBackendStatus);
   const backendStatus = useApp((s) => s.backendStatus);
   const addContext = useUi((s) => s.addContext);
+  const flowOpen = useFlows((s) => s.draft !== null);
 
   // "Expand in Full App" from the Quick-Prompt bar
   useEffect(() => window.cowork?.onOpenThread?.((id) => void useChat.getState().openThread(id)), []);
@@ -133,7 +136,7 @@ export default function App() {
           <LeftPane />
         </aside>
         <main className="min-h-0 bg-slate-50/50">
-          <ChatView />
+          {flowOpen ? <FlowEditor /> : <ChatView />}
         </main>
         <aside className="min-h-0 border-l border-slate-200">
           <RightPane />

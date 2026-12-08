@@ -1,3 +1,4 @@
+import type { Settings } from '../../api/types';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, errMsg, native } from '../../api/client';
 import { useApp } from '../../state/app';
@@ -23,6 +24,43 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <h3 className="mb-3 text-sm font-semibold text-slate-800">{title}</h3>
       {children}
     </section>
+  );
+}
+
+/** Low-RAM mode (SPEC §27.3): unload the local model after a few idle minutes; it wakes on the next request. */
+function IdleUnload({ settings, patch }: { settings: Settings; patch: (p: unknown, msg?: string) => Promise<void> | void }) {
+  const mins = settings.llm.local.idle_unload_minutes ?? 5;
+  const [value, setValue] = useState(mins || 5);
+  useEffect(() => setValue(mins || 5), [mins]);
+  const on = mins > 0;
+  return (
+    <div className="mb-4 rounded-lg border border-slate-200 px-3 py-2.5" aria-label="Free memory when idle">
+      <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-800">
+        <input
+          type="checkbox"
+          className="h-4 w-4 accent-indigo-600"
+          checked={on}
+          onChange={(e) => void patch({ llm: { local: { idle_unload_minutes: e.target.checked ? value || 5 : 0 } } }, e.target.checked ? 'The model will sleep when idle' : 'The model stays loaded')}
+        />
+        Free memory when idle
+      </label>
+      <p className="mt-1 text-xs text-slate-500">
+        Unloads the local AI model after
+        <input
+          className="input mx-1.5 inline-block !w-16 !px-1.5 !py-0.5 text-center text-xs"
+          type="number"
+          min={1}
+          max={1440}
+          value={value}
+          disabled={!on}
+          aria-label="Minutes before unloading"
+          onChange={(e) => setValue(Number(e.target.value))}
+          onBlur={() => on && value !== mins && value >= 1 && void patch({ llm: { local: { idle_unload_minutes: value } } }, 'Saved')}
+        />
+        minutes without use and wakes it on your next request (a few seconds). OCR, speech and search models are also released after 5 idle minutes.
+        Flows without an AI step never wake it.
+      </p>
+    </div>
   );
 }
 
@@ -173,6 +211,7 @@ export function SettingsDrawer() {
               </Section>
 
               <Section title="Local models">
+                <IdleUnload settings={settings} patch={patch} />
                 <ModelManager />
                 <div className="mt-4 border-t border-slate-100 pt-3">
                   <SpeechModels />

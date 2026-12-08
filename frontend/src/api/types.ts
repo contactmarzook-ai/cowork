@@ -227,7 +227,7 @@ export interface Settings {
   workspaces?: Workspace[];
   llm: {
     mode: 'local' | 'cloud';
-    local: { model_file: string | null; ctx_size: number; threads: number; gpu_layers: number; extra_args?: string[] };
+    local: { model_file: string | null; ctx_size: number; threads: number; gpu_layers: number; extra_args?: string[]; idle_unload_minutes?: number };
     cloud: {
       provider: Provider;
       models: Partial<Record<Provider, string>>;
@@ -543,7 +543,7 @@ export interface BrandKit {
 }
 
 // ---- v1.9 audit log & diagnostics (SPEC §24) ----
-export type AuditSource = 'chat' | 'quick_prompt' | 'skill' | 'schedule' | 'hot_folder' | 'mcp';
+export type AuditSource = 'chat' | 'quick_prompt' | 'skill' | 'schedule' | 'hot_folder' | 'mcp' | 'flow';
 export interface AuditRow {
   id: number;
   created_at: string;
@@ -637,4 +637,69 @@ export interface RunDetail {
   timeline: RunTimelineEntry[];
   tools: { call_id: string; tool: string; ok: boolean; latency_ms: number | null; error_code: string | null }[];
   audit: AuditRow[];
+}
+
+// ---- deterministic flows (SPEC §27) ----
+export type FlowInputType = 'text' | 'path' | 'number';
+export interface FlowInput {
+  name: string;
+  type: FlowInputType;
+  default?: string | number | null;
+  label?: string;
+}
+export interface FlowStep {
+  id: string;
+  tool: string;
+  args: Record<string, unknown>;
+  title?: string;
+  require_approval: boolean;
+  continue_on_error: boolean;
+  enabled: boolean;
+}
+export interface Flow {
+  id: string | null;
+  name: string;
+  description: string;
+  inputs: FlowInput[];
+  steps: FlowStep[];
+  created_at?: string | null;
+  updated_at?: string | null;
+  source_thread?: string | null;
+}
+export interface FlowSummary {
+  id: string;
+  name: string;
+  description: string;
+  steps: number;
+  inputs: FlowInput[];
+  updated_at?: string | null;
+}
+export interface FlowTool {
+  name: string;
+  tier: number;
+  risk: string;
+  group: string;
+  description: string;
+  properties: Record<string, { type?: string; description?: string; default?: unknown; enum?: unknown[] }>;
+  required: string[];
+}
+export interface FlowPlanStep {
+  id: string;
+  title: string;
+  tool: string;
+  tier: number;
+  risk: string;
+  args: Record<string, unknown>;
+  pause: boolean;
+  error?: string | null;
+  status: string;
+}
+export interface FlowApproval extends ApprovalPayload {
+  run_id: string;
+  flow: true;
+  step_id: string;
+  review: boolean;
+  message: string;
+  /** the step's real arguments (``details`` is the human-readable description) */
+  args: Record<string, unknown>;
 }

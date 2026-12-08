@@ -17,7 +17,7 @@ import psutil
 from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from agent.service import AgentService, sse
 from core.db import Database
@@ -42,7 +42,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -107,6 +107,14 @@ class Container:
         from core.doctor import Doctor
 
         self.doctor = Doctor(self)  # SPEC §24.3
+        from agent.flow_runner import FlowRunner
+        from core.flows import FlowStore
+        from core.lowram import Watcher
+        from tools.base import REGISTRY
+
+        self.flows = FlowStore(d / "flows", known_tools=lambda: [n for n, s in REGISTRY.items() if s.available()])
+        self.flow_runner = FlowRunner(self.agent, self.flows)  # SPEC §27.1
+        self.lowram = Watcher(self.llama)  # SPEC §27.3
         self._audit_pruned_at = 0.0
         self.start_llama = start_llama
         self.server = None  # uvicorn.Server, set by main.py
@@ -174,6 +182,7 @@ class Container:
         if self.start_llama:
             self.llama.start_async()
             self.rag.refresh_enabled()  # opted-in folders: one incremental pass, later, in the background
+            self.lowram.start()
         else:
             self.llama.state = "mock"
 
@@ -192,6 +201,9 @@ class Container:
 
     def shutdown(self) -> None:
         self.meetings.shutdown()  # flush a recording still running when the app quits
+        self.lowram.stop()
+        for rid in list(self.flow_runner.runs):
+            self.flow_runner.cancel(rid)
         self.rag.stop()
         self.llama.stop()
         self.mcp.shutdown()
@@ -288,6 +300,21 @@ class SkillRunIn(BaseModel):
     context_files: list[str] = []
     live_office_context: Optional[dict[str, Any]] = None
     pii_decision: Optional[str] = None
+
+
+class FlowRunIn(BaseModel):
+    inputs: dict = Field(default_factory=dict)
+    dry_run: bool = False
+
+
+class FlowDecisionIn(BaseModel):
+    approval_id: str
+    decision: str
+    args: dict | None = None
+
+
+class FlowFromThreadIn(BaseModel):
+    name: str | None = None
 
 
 class MeetingStartIn(BaseModel):
@@ -681,6 +708,9 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
             if patch["outlook"]["enabled"]:
                 c.settings.update({"outlook_choice": "connected"})
         after_local = c.settings.get("llm.local")
+        # the idle-unload timer (SPEC §27.3) is read live: changing it alone must not restart the engine
+        strip = (lambda d: {k: v for k, v in (d or {}).items() if k != "idle_unload_minutes"})
+        before_local, after_local = strip(before_local), strip(after_local)
         if (before_local != after_local and c.settings.get("llm.mode") == "local") or \
                 (before_mode != "local" and c.settings.get("llm.mode") == "local" and c.llama.state in ("stopped", "error")):
             c.llama.restart_async()
@@ -915,6 +945,76 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         out.mkdir(parents=True, exist_ok=True)
         return {"skill": {"id": sk.id, "name": sk.name}, "save_to": str(out),
                 "inputs": {"recording": str(folder), "save_to": str(out)}}
+
+    # ---------------- deterministic flows (SPEC §27) ----------------
+    @app.get("/api/flows")
+    def flows_list():
+        return {"items": c.flows.list()}
+
+    @app.get("/api/flows/tools")
+    def flows_tools():
+        """Tools a flow step can use, with their argument schema (for the step editor)."""
+        from tools.base import REGISTRY, compact_schema
+
+        items = []
+        for name, spec in sorted(REGISTRY.items()):
+            if not spec.available():
+                continue
+            params = compact_schema(spec.args_model.model_json_schema())
+            items.append({"name": name, "tier": spec.tier, "risk": spec.risk, "group": spec.group,
+                          "description": spec.description.split("\n")[0][:200],
+                          "properties": params.get("properties", {}), "required": params.get("required", [])})
+        return {"items": items}
+
+    @app.post("/api/flows")
+    def flows_create(body: dict):
+        body = {**body, "id": None}
+        return c.flows.save(body)
+
+    @app.get("/api/flows/{fid}")
+    def flows_get(fid: str):
+        return c.flows.get(fid)
+
+    @app.put("/api/flows/{fid}")
+    def flows_put(fid: str, body: dict):
+        c.flows.get(fid)
+        return c.flows.save(body, fid)
+
+    @app.delete("/api/flows/{fid}", status_code=204)
+    def flows_delete(fid: str):
+        c.flows.delete(fid)
+        return Response(status_code=204)
+
+    @app.post("/api/flows/from-thread/{tid}")
+    def flows_from_thread(tid: str, body: FlowFromThreadIn | None = None):
+        from core.flows import parameterize, steps_from_messages
+
+        row = c.db.one("SELECT title FROM threads WHERE thread_id=?", (tid,))
+        if not row:
+            raise NotFound(f"Thread {tid} not found")
+        state = c.agent._graph().get_state(c.agent._config(tid))
+        steps = steps_from_messages((state.values or {}).get("messages", []))
+        if not steps:
+            raise ValidationFailed("This chat has no completed actions to save as a flow.")
+        name = ((body.name if body else None) or row.get("title") or "New flow").strip()[:80]
+        inputs, steps = parameterize(steps)
+        return c.flows.save({"name": name, "description": "Saved from a chat", "inputs": inputs, "steps": steps,
+                             "source_thread": tid})
+
+    @app.post("/api/flows/{fid}/run")
+    def flows_run(fid: str, body: FlowRunIn | None = None):
+        body = body or FlowRunIn()
+        run_id, gen = c.flow_runner.stream(fid, body.inputs, body.dry_run)
+        return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Run-Id": run_id})
+
+    @app.post("/api/flows/runs/{run_id}/decision")
+    def flows_decision(run_id: str, body: FlowDecisionIn):
+        c.flow_runner.decide(run_id, body.approval_id, body.decision, body.args)
+        return {"ok": True}
+
+    @app.post("/api/flows/runs/{run_id}/cancel")
+    def flows_cancel(run_id: str):
+        return {"cancelled": c.flow_runner.cancel(run_id)}
 
     # ---------------- workspace memory (SPEC §15.8) ----------------
     def _ws_path(ws_id: str) -> str:

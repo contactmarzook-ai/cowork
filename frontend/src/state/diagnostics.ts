@@ -8,6 +8,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   schedule: 'Schedule',
   hot_folder: 'Hot folder',
   mcp: 'MCP tool',
+  flow: 'Flow',
 };
 
 export const APPROVAL_BADGE: Record<AuditRow['approval_status'], { label: string; cls: string }> = {

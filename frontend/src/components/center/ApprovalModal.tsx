@@ -11,7 +11,7 @@ const RISK_LABEL: Record<string, string> = {
   create: 'CREATE',
 };
 
-function DetailValue({ v }: { v: unknown }) {
+export function DetailValue({ v }: { v: unknown }) {
   if (Array.isArray(v)) {
     return (
       <ul className="space-y-0.5">

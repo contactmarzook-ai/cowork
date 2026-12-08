@@ -461,6 +461,16 @@ class AgentService:
     # ------------------------------------------------------------------
     # running
     # ------------------------------------------------------------------
+    def _sleeping(self) -> bool:
+        return self.settings.get("llm.mode", "local") == "local" and self.llama.state == "sleeping"
+
+    def wake_model(self, emit: Callable[[str, dict], None]) -> None:
+        """Load the idle-unloaded local model again, telling the UI why the answer takes a moment (SPEC §27.3)."""
+        if self.llm_override or not self._sleeping():
+            return
+        emit("status", {"message": "Waking up local AI model…"})
+        self.llama.wake()
+
     def _check_idle(self, tid: str) -> None:
         with self._lock:
             if tid in self.active:
@@ -492,7 +502,8 @@ class AgentService:
             raise ValidationFailed("pii_decision must be 'mask' or 'send'")
         self._check_idle(tid)
         context = self._context_info(context_files or [])
-        router.endpoint(self.settings, self.llama) if not self.llm_override else None  # fail fast if no model
+        if not self.llm_override and not self._sleeping():
+            router.endpoint(self.settings, self.llama)  # fail fast if no model (a sleeping one wakes in the run)
         if pii.active(self.settings):
             scan = "\n".join([message] + [f"{c['path']} {c['info']}" for c in context])
             findings = self.pii_scan(scan)
@@ -584,8 +595,10 @@ class AgentService:
 
         def worker() -> None:
             try:
-                self._work(handle, graph_input, groups, context, approved, overrides or {}, rejected or [], repair,
-                           emit, live, gate_tier2)
+                self.wake_model(emit)
+                with self.llama.use():
+                    self._work(handle, graph_input, groups, context, approved, overrides or {}, rejected or [],
+                               repair, emit, live, gate_tier2)
             except CoworkError as e:
                 if handle.rec:
                     handle.rec.finish("error", error_trace=f"{e.code}: {e.message}")

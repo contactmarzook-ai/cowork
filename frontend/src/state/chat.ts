@@ -359,6 +359,10 @@ export const useChat = create<ChatState>((set, get) => {
       switch (event) {
         case 'run.started':
           break;
+        case 'status':
+          // e.g. "Waking up local AI model…" after an idle unload (SPEC §27.3)
+          set({ items: [...items, { kind: 'notice', id: nid(), text: String(data.message ?? '') }] });
+          break;
         case 'plan':
           {
             // merge by id: keep earlier steps (e.g. from before an approval), take latest statuses

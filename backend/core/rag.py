@@ -20,6 +20,8 @@ from typing import Callable, Iterable
 
 import numpy as np
 
+from core import lowram
+
 log = logging.getLogger(__name__)
 
 DIM = 384
@@ -358,7 +360,15 @@ class RagIndex:
             if self._embedder is None:
                 self._embedder = self._factory()
                 log.info("RAG embedder: %s", self._embedder.name)
+                lowram.register("embeddings", self.release_embedder)
+            lowram.touch("embeddings")
             return self._embedder
+
+    def release_embedder(self) -> bool:
+        """Drop the embedding model (SPEC §27.3); it loads again on the next search or index pass."""
+        with self._emb_lock:
+            had, self._embedder = self._embedder is not None, None
+        return had
 
     # ---- settings ------------------------------------------------------
     def enabled_ids(self) -> list[str]:

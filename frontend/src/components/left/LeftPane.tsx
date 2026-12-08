@@ -7,6 +7,8 @@ import { ragLabel, useRag } from '../../state/rag';
 import { useUi } from '../../state/ui';
 import { Spinner } from '../common/Spinner';
 import { SchedulesSection } from '../schedules/SchedulesSection';
+import { FlowsSection } from '../flows/FlowsSection';
+import { useFlows } from '../../state/flows';
 import { SkillsSection } from '../skills/SkillsSection';
 import { fileIcon, fmtBytes } from '../common/util';
 
@@ -195,7 +197,13 @@ function ChatsSection() {
     <>
       <div className="flex items-center justify-between border-t border-slate-200 pr-2">
         <div className="pane-title">Chats</div>
-        <button className="btn-ghost !px-1.5 !py-0.5 text-xs" onClick={newThread}>
+        <button
+          className="btn-ghost !px-1.5 !py-0.5 text-xs"
+          onClick={() => {
+            useFlows.getState().close();
+            newThread();
+          }}
+        >
           + New chat
         </button>
       </div>
@@ -219,7 +227,10 @@ function ChatsSection() {
               className={`min-w-0 flex-1 truncate rounded px-2 py-1 text-left text-[13px] ${
                 t.thread_id === threadId ? 'bg-indigo-100 text-indigo-800' : 'text-slate-700 hover:bg-slate-200/60'
               }`}
-              onClick={() => void openThread(t.thread_id)}
+              onClick={() => {
+                useFlows.getState().close();
+                void openThread(t.thread_id);
+              }}
               title={t.title}
             >
               {t.pinned && <span className="mr-1 text-[11px]">📌</span>}
@@ -307,6 +318,7 @@ export function LeftPane() {
       </div>
 
       <SkillsSection />
+      <FlowsSection />
       <SchedulesSection />
 
       <ChatsSection />

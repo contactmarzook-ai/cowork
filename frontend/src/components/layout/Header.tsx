@@ -4,6 +4,7 @@ import { useUi } from '../../state/ui';
 import { ThemeToggle } from './ThemeToggle';
 import { StarMark } from '../common/StarMark';
 import { RecordButton } from '../meeting/RecordButton';
+import { startPolling } from '../../state/poll';
 
 export function Header() {
   const health = useApp((s) => s.health);
@@ -12,8 +13,7 @@ export function Header() {
   const setSettingsOpen = useUi((s) => s.setSettingsOpen);
 
   useEffect(() => {
-    const t = setInterval(() => void refreshHealth(), 5000);
-    return () => clearInterval(t);
+    return startPolling(() => void refreshHealth(), 5000);
   }, [refreshHealth]);
 
   const llm = health?.llm;
@@ -25,7 +25,9 @@ export function Header() {
         ? 'bg-amber-400 animate-pulse'
         : state === 'mock'
           ? 'bg-sky-400'
-          : 'bg-red-500';
+          : state === 'sleeping'
+            ? 'bg-slate-400'
+            : 'bg-red-500';
   const label =
     state === 'ready'
       ? llm?.mode === 'cloud'
@@ -35,7 +37,9 @@ export function Header() {
         ? 'Loading model…'
         : state === 'mock'
           ? 'Demo engine (no model)'
-          : state === 'offline'
+          : state === 'sleeping'
+            ? 'Model asleep · wakes when needed'
+            : state === 'offline'
             ? 'Engine not connected'
             : state === 'stopped'
               ? 'No model loaded'

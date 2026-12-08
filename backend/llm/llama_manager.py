@@ -1,6 +1,7 @@
 """llama-server.exe sidecar lifecycle (SPEC §7.4)."""
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import shutil
@@ -79,7 +80,7 @@ class _JobObject:
 class LlamaManager:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.state = "stopped"  # stopped|starting|ready|error|mock|no_model
+        self.state = "stopped"  # stopped|starting|ready|error|mock|no_model|sleeping
         self.error: str | None = None
         self.port: int | None = None
         self.model_file: str | None = None
@@ -89,6 +90,10 @@ class LlamaManager:
         self._log_fh = None
         self._help_text: str | None = None
         self._gen = 0  # increments on each start; stale startup threads bail out
+        # SPEC §27.3 low-RAM: unload after llm.local.idle_unload_minutes without use, wake on the next request
+        self.last_used = time.time()
+        self.busy = 0
+        self.wakes = 0
 
     # ---- info ----------------------------------------------------------
     @property
@@ -227,6 +232,55 @@ class LlamaManager:
             if self.state not in ("mock", "no_model"):
                 self.state = "stopped"
             self.port = None
+
+    # ---- low-RAM idle unload (SPEC §27.3) ---------------------------------
+    def touch(self) -> None:
+        self.last_used = time.time()
+
+    @contextlib.contextmanager
+    def use(self):
+        """Mark the model in use (no idle unload meanwhile)."""
+        with self._lock:
+            self.busy += 1
+        self.touch()
+        try:
+            yield
+        finally:
+            with self._lock:
+                self.busy = max(0, self.busy - 1)
+            self.touch()
+
+    def idle_minutes(self) -> int:
+        try:
+            return max(0, int(self.settings.get("llm.local.idle_unload_minutes", 5) or 0))
+        except (TypeError, ValueError):
+            return 5
+
+    def check_idle(self, now: float | None = None) -> bool:
+        """Stop llama-server if it has been idle long enough. Returns True when it was put to sleep."""
+        mins = self.idle_minutes()
+        now = time.time() if now is None else now
+        with self._lock:
+            if mins <= 0 or self.state != "ready" or self.busy or now - self.last_used < mins * 60:
+                return False
+            if self.settings.get("llm.mode", "local") != "local":
+                return False
+            log.info("local model idle for %s min: unloading to save memory", mins)
+            self.stop()
+            self.state = "sleeping"
+            return True
+
+    def wake(self) -> bool:
+        """Start llama-server again after an idle unload (blocking). Returns True if it had to wake."""
+        with self._lock:
+            if self.state != "sleeping":
+                return False
+            self.state = "starting"
+            self.wakes += 1
+        self.touch()
+        self.start()
+        self.touch()
+        return True
 
     def restart_async(self) -> None:
         self.state = "starting"
