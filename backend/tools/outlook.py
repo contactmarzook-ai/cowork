@@ -56,8 +56,18 @@ class OutlookBridge:
         """Run ``fn(app, namespace)`` on the STA thread."""
 
         def run():
-            app = self._get_app()
-            return fn(app, app.GetNamespace("MAPI"))
+            try:
+                app = self._get_app()
+                return fn(app, app.GetNamespace("MAPI"))
+            except OutlookUnavailable:
+                raise
+            except Exception as e:
+                # Outlook was closed/restarted since we connected: reconnect once and retry
+                if self._dispatcher is None and _is_disconnected(e):
+                    self._app = None
+                    app = self._get_app()
+                    return fn(app, app.GetNamespace("MAPI"))
+                raise
 
         try:
             return self._exec().submit(run).result(timeout=timeout)
@@ -131,6 +141,13 @@ class OutlookBridge:
             return bool(self.status()["available"])
         except Exception:
             return False
+
+
+def _is_disconnected(e: Exception) -> bool:
+    """RPC_E_DISCONNECTED / RPC_S_SERVER_UNAVAILABLE / CO_E_OBJNOTCONNECTED and friends."""
+    codes = {-2147417848, -2147023174, -2147220995, -2147418111, -2147023170}
+    hresult = getattr(e, "hresult", None) or (e.args[0] if e.args and isinstance(e.args[0], int) else None)
+    return hresult in codes
 
 
 BRIDGE = OutlookBridge()
@@ -276,9 +293,9 @@ def outlook_search(ctx: ToolContext, a: SearchArgs) -> ToolResult:
     def run(app, ns):
         folder = resolve_folder(ns, a.folder)
         items = folder.Items
-        items.Sort("[ReceivedTime]", True)
         if flt:
-            items = items.Restrict(flt)
+            items = items.Restrict(flt)  # Restrict returns a new collection: sort AFTER filtering
+        items.Sort("[ReceivedTime]", True)
         out = []
         item = items.GetFirst()
         while item is not None and len(out) < a.limit:

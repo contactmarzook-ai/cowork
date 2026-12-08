@@ -211,3 +211,23 @@ def test_move_creates_folder_and_undo(ctx, fake_outlook):
     assert fake_outlook.ns.items[eid].Parent.Name == "Invoices"
     ctx.backup.undo(r.op_id)
     assert fake_outlook.ns.items[eid].Parent.Name == "Inbox"
+
+
+def test_search_returns_newest_first_after_filter(ctx, fake_outlook):
+    ns = fake_outlook.ns
+    old = FakeMail(ns, "Invoice January", received=datetime(2026, 1, 5))
+    new = FakeMail(ns, "Invoice December", received=datetime(2026, 12, 1))
+    for m in (old, new):
+        m.Parent = ns.inbox
+        ns.inbox.Items.items.append(m)
+    r = execute_call(ctx, "outlook_search", {"subject_contains": "invoice"})
+    subjects = [e["subject"] for e in r.data]
+    assert subjects == ["Invoice December", "Invoice March", "Invoice January"]
+
+
+def test_disconnect_detection():
+    class ComErr(Exception):
+        hresult = -2147417848  # RPC_E_DISCONNECTED
+
+    assert ol._is_disconnected(ComErr())
+    assert not ol._is_disconnected(ValueError("x"))

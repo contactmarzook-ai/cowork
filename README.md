@@ -82,7 +82,7 @@ backend/            Python 3.11 sidecar
   llm/              llama_manager.py · router.py · models.py (catalog/downloads) · mock.py
   security/         sandbox.py · backup.py (undo) · secrets.py (DPAPI)
   core/             settings, paths, db, errors
-  tests/            pytest suite (90 tests) + fake llama-server
+  tests/            pytest suite (92 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge
@@ -100,7 +100,7 @@ resources/bin/      llama-server.exe + DLLs (downloaded at build time)
 cd backend
 python3.11 -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest -q                                            # 90 tests (sandbox, undo, Excel, OCR, HITL, API…)
+pytest -q                                            # 92 tests (sandbox, undo, Excel, OCR, HITL, API…)
 python main.py --self-test                           # checks OCR, Excel, PDF and imports
 COWORK_DEV=1 python main.py --port 8765              # mock LLM if no llama-server is present
 
