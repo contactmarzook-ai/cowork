@@ -78,8 +78,15 @@ if ($ForceLlama -or -not (Test-Path $llamaExe)) {
   if ($LlamaTag -eq "latest") {
     # Not every release carries Windows binaries (e.g. package-only tags): take the newest one that does.
     $rels = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=40" -Headers $headers
-    $rel = $rels | Where-Object { -not $_.draft -and -not $_.prerelease -and ($_.assets | Where-Object { $_.name -match $pattern }) } | Select-Object -First 1
-    if (-not $rel) { Fail "No recent llama.cpp release has a win-$Variant-x64 asset" }
+    $rel = $null
+    foreach ($r in @($rels | ForEach-Object { $_ })) {   # Invoke-RestMethod may return the array as one object
+      if ($r.draft) { continue }
+      if (@($r.assets | Where-Object { $_.name -match $pattern }).Count -gt 0) { $rel = $r; break }
+    }
+    if (-not $rel) {
+      foreach ($r in @($rels | ForEach-Object { $_ }) | Select-Object -First 5) { Write-Host "  $($r.tag_name): $((@($r.assets.name) | Select-Object -First 8) -join ', ')" }
+      Fail "No recent llama.cpp release has a win-$Variant-x64 asset"
+    }
   } else {
     $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/$LlamaTag" -Headers $headers
   }
