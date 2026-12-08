@@ -129,11 +129,8 @@ if ($BundleModel) {
 # ---------------------------------------------------------------- v1.6 embedding model (offline semantic search)
 $Embed = Join-Path $Root "resources\embeddings"
 Step "Preparing the offline embedding model ($EmbedModel)"
-if (-not (Get-ChildItem $Embed -Recurse -Filter *.onnx -ErrorAction SilentlyContinue)) {
-  New-Item -ItemType Directory -Force -Path $Embed | Out-Null
-  # one-time download at BUILD time; the app itself never downloads (local_files_only)
-  Run $venvPy @("-c", "from fastembed import TextEmbedding as T; T(r'$EmbedModel', cache_dir=r'$Embed')")
-}
+# one-time download at BUILD time (the app itself never downloads); symlinks are replaced by real files for 7-Zip
+Run $venvPy @((Join-Path $Root "scripts\prepare_embeddings.py"), $Embed, $EmbedModel)
 $onnx = Get-ChildItem $Embed -Recurse -Filter *.onnx | Select-Object -First 1
 if (-not $onnx) { Fail "Embedding model missing in $Embed" }
 Write-Host ("  {0} ({1:N0} MB)" -f $onnx.FullName, ($onnx.Length / 1MB))
