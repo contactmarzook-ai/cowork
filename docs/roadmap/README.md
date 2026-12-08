@@ -15,7 +15,7 @@ each in its own work session. The next session is scheduled only after the previ
 | Deterministic Flows, Step-Flow Editor, HITL Checkpoints & Low-RAM (after the meeting recorder; stop with test results) | [flows.md](flows.md) | done (4cbaf32) |
 | Startup splash screen & slow-start handling (after Flows) | [splash.md](splash.md) | done (77e4b81) |
 | Minimalist app theme: whole-app restyle, functions unchanged (after the splash screen) | [theme.md](theme.md) | done (b302b75) |
-| Outlook event-driven triggers: "email from X with an Excel attachment → run skill Y" (after the theme) | [outlook-triggers.md](outlook-triggers.md) | queued |
+| Outlook event-driven triggers: "email from X with an Excel attachment → run skill Y" (after the theme) | [outlook-triggers.md](outlook-triggers.md) | done (9935151) |
 | v2.0 Smarter multi-step work: plan → do → check, Deliverables panel, whole-task preview (after the Outlook triggers) | [v2.0.md](v2.0.md) | queued |
 | v2.1 Sandboxed code runner, process isolation, rich documents (charts, pivots, Word review) | [v2.1.md](v2.1.md) | queued |
 | v2.2 Projects, voice dictation, first-run experience | [v2.2.md](v2.2.md) | queued |
