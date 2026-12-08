@@ -41,3 +41,6 @@ nsis:
   deleteAppDataOnUninstall: false
   include: build/installer.nsh
   artifactName: CoworkDesktop-Setup-${version}.${ext}
+
+# No auto-update feed: the app is distributed as an installer / portable zip only.
+publish: null
