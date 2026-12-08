@@ -23,7 +23,7 @@
 
 | File | What it is |
 |---|---|
-| `StarDesk-Setup-1.4.0.exe` | Installer. Per-user, no admin rights needed. Installs to `%LOCALAPPDATA%\Programs\` (Star Desk) |
+| `StarDesk-Setup-1.4.0.exe` | Installer. Per-user, no admin rights needed. Installs to `%LOCALAPPDATA%\Programs\StarDesk` |
 | `StarDesk-Portable-1.4.0.zip` | Unzip and run `StarDesk.exe`, no install |
 | `SHA256SUMS.txt` | Checksums |
 
