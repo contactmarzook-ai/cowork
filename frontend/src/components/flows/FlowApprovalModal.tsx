@@ -64,7 +64,7 @@ export function FlowApprovalModal() {
           ) : (
             <div className="rounded-lg border border-slate-200">
               <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
-                <span className="rounded bg-slate-700 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">{action.risk}</span>
+                <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-surface">{action.risk}</span>
                 <span className="text-sm font-medium text-slate-800">{action.title}</span>
                 <span className="ml-auto font-mono text-[11px] text-slate-400">{action.tool}</span>
               </div>
@@ -111,7 +111,7 @@ export function FlowApprovalModal() {
               </button>
             ))}
           {!editing && (
-            <button className={tier3 ? 'btn-primary !bg-red-600 hover:!bg-red-700' : 'btn-primary'} onClick={() => void decide('approve')}>
+            <button className={tier3 ? 'btn-primary !bg-red-600 !text-white hover:!bg-red-700' : 'btn-primary'} onClick={() => void decide('approve')}>
               {review ? 'Continue' : 'Approve'}
             </button>
           )}

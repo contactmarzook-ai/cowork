@@ -225,7 +225,7 @@ function ChatsSection() {
           <li key={t.thread_id} className="group flex items-center">
             <button
               className={`min-w-0 flex-1 truncate rounded px-2 py-1 text-left text-[13px] ${
-                t.thread_id === threadId ? 'bg-indigo-100 text-indigo-800' : 'text-slate-700 hover:bg-slate-200/60'
+                t.thread_id === threadId ? 'bg-slate-200/70 text-slate-900' : 'text-slate-700 hover:bg-slate-200/60'
               }`}
               onClick={() => {
                 useFlows.getState().close();

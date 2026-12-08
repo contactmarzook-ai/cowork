@@ -3,20 +3,30 @@
 @tailwind components;
 @tailwind utilities;
 
+/* SPEC §29: calm, minimalist look — neutral surfaces, soft borders, one accent, near-black primary actions. */
 @layer components {
-  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1; }
-  .btn-primary { @apply btn bg-indigo-600 text-white hover:bg-indigo-700; }
-  .btn-secondary { @apply btn border border-slate-300 bg-surface text-slate-700 hover:bg-slate-50; }
-  .btn-ghost { @apply btn text-slate-600 hover:bg-slate-100; }
+  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/60 focus-visible:ring-offset-1 focus-visible:ring-offset-surface; }
+  .btn-primary { @apply btn bg-slate-900 text-surface hover:bg-slate-700; }
+  .btn-secondary { @apply btn border border-slate-200 bg-surface text-slate-700 hover:border-slate-300 hover:bg-slate-50; }
+  .btn-ghost { @apply btn text-slate-600 hover:bg-slate-100 hover:text-slate-900; }
   .btn-danger { @apply btn bg-red-600 text-white hover:bg-red-700; }
-  .input { @apply w-full rounded-md border border-slate-300 bg-surface px-2.5 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500; }
-  .label { @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500; }
-  .card { @apply rounded-lg border border-slate-200 bg-surface; }
-  .pane-title { @apply px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500; }
+  .input { @apply w-full rounded-lg border border-slate-200 bg-surface px-3 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 transition-colors focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-300/40; }
+  .label { @apply mb-1 block text-[13px] font-medium text-slate-600; }
+  .card { @apply rounded-xl border border-slate-200 bg-surface; }
+  .pane-title { @apply px-3 pt-3 pb-1 text-xs font-medium text-slate-500; }
 }
 
 html, body, #root { height: 100%; }
-body { @apply bg-surface text-slate-800 antialiased; font-family: "Segoe UI", system-ui, sans-serif; }
+body {
+  @apply bg-surface text-slate-800 antialiased;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  font-feature-settings: "ss01", "cv11";
+  text-rendering: optimizeLegibility;
+  letter-spacing: -0.003em;
+}
+h1, h2, h3, .font-display { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif; letter-spacing: -0.012em; }
+::selection { background: rgb(var(--c-indigo-200) / 0.7); }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: rgb(var(--c-slate-300)); border-radius: 6px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb { background: rgb(var(--c-slate-200)); border-radius: 6px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: rgb(var(--c-slate-300)); border: 3px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }

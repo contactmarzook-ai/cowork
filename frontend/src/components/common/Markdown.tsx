@@ -121,7 +121,7 @@ export function Markdown({ text }: { text: string }) {
               </div>
             );
           case 'code':
-            return <pre key={k} className="overflow-x-auto rounded-md bg-[#0f172a] p-3 text-xs text-[#e2e8f0] dark:ring-1 dark:ring-slate-200">{b.text}</pre>;
+            return <pre key={k} className="overflow-x-auto rounded-md bg-[#1c1b19] p-3 text-xs leading-relaxed text-[#ecebe7] dark:bg-[#141413] dark:ring-1 dark:ring-slate-200">{b.text}</pre>;
         }
       })}
     </div>

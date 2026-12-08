@@ -8,10 +8,10 @@ const colors = Object.fromEntries(names.map((n) => [n, Object.fromEntries(shades
 // so every component themes without per-class dark: variants. `surface` = cards and panels (white in light mode).
 export default {
   darkMode: 'class',
-  content: ['./index.html', './quick.html', './pill.html', './src/**/*.{ts,tsx}'],
+  content: ['./index.html', './quick.html', './pill.html', './splash.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
-      fontFamily: { sans: ['"Segoe UI"', 'system-ui', 'sans-serif'] },
+      fontFamily: { sans: ['"Segoe UI Variable Text"', '"Segoe UI"', 'system-ui', '-apple-system', '"Helvetica Neue"', 'Arial', 'sans-serif'] },
       colors: { ...colors, surface: 'rgb(var(--c-surface) / <alpha-value>)' },
     },
   },

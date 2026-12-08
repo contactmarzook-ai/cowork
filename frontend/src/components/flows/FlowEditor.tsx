@@ -298,7 +298,7 @@ export function FlowEditor() {
           Dry run
         </button>
         {run.running ? (
-          <button className="btn-primary !bg-red-600 !py-1 text-xs hover:!bg-red-700" onClick={() => void cancel()}>
+          <button className="btn-primary !bg-red-600 !text-white !py-1 text-xs hover:!bg-red-700" onClick={() => void cancel()}>
             Stop
           </button>
         ) : (
@@ -321,7 +321,7 @@ export function FlowEditor() {
           </div>
 
           <section aria-label="Flow inputs" className="rounded-xl border border-slate-200 bg-surface px-4 py-3">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Inputs</h3>
+            <h3 className="mb-2 text-[13px] font-medium text-slate-600">Inputs</h3>
             <InputsEditor />
             {draft.inputs.length > 0 && (
               <div className="mt-3 grid grid-cols-[max-content_1fr] items-center gap-x-3 gap-y-1.5 border-t border-slate-100 pt-3">
@@ -344,7 +344,7 @@ export function FlowEditor() {
           </section>
 
           <section aria-label="Flow steps">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Steps</h3>
+            <h3 className="mb-2 text-[13px] font-medium text-slate-600">Steps</h3>
             {draft.steps.length === 0 && <p className="mb-2 text-sm text-slate-500">No steps yet. Add the first one below.</p>}
             <ol className="space-y-2">
               {draft.steps.map((s, i) => (
@@ -394,7 +394,7 @@ export function FlowEditor() {
                 <button className="btn-secondary !py-0.5 text-xs" onClick={() => setConfirmDelete(false)}>
                   Keep
                 </button>
-                <button className="btn-primary !bg-red-600 !py-0.5 text-xs" onClick={() => void remove()}>
+                <button className="btn-primary !bg-red-600 !text-white !py-0.5 text-xs" onClick={() => void remove()}>
                   Delete
                 </button>
               </div>

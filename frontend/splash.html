@@ -6,11 +6,11 @@
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
     <title>Star Desk</title>
     <style>
-      :root { color-scheme: light; --bg: #ffffff; --fg: #0f172a; --muted: #64748b; --track: #e2e8f0; --bar: #d99a1c; --line: #e2e8f0; --btn: #f1f5f9; --btnfg: #0f172a; --err: #b91c1c; }
-      :root.dark { color-scheme: dark; --bg: #0f172a; --fg: #f1f5f9; --muted: #94a3b8; --track: #1e293b; --bar: #f5b532; --line: #1e293b; --btn: #1e293b; --btnfg: #e2e8f0; --err: #fca5a5; }
+      :root { color-scheme: light; --bg: #ffffff; --fg: #1c1b19; --muted: #78746c; --track: #e8e6e1; --bar: #c99a45; --line: #e8e6e1; --btn: #f4f3f0; --btnfg: #1c1b19; --err: #b91c1c; }
+      :root.dark { color-scheme: dark; --bg: #212120; --fg: #f6f5f2; --muted: #9b9993; --track: #383835; --bar: #d4a858; --line: #383835; --btn: #2c2c2a; --btnfg: #ecebe7; --err: #fca5a5; }
       * { box-sizing: border-box; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg);
-        font: 13px/1.45 "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-user-select: none; user-select: none; }
+        font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-user-select: none; user-select: none; }
       body { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 28px 36px; border: 1px solid var(--line); border-radius: 14px; -webkit-app-region: drag; }
       .mark { width: 76px; height: 76px; animation: breathe 2.8s ease-in-out infinite; }
       @keyframes breathe { 0%, 100% { transform: scale(1); filter: drop-shadow(0 0 0 rgba(245, 181, 50, 0)); } 50% { transform: scale(1.05); filter: drop-shadow(0 0 14px rgba(245, 181, 50, .55)); } }
@@ -26,8 +26,8 @@
       #error { display: none; margin-top: 12px; width: 100%; color: var(--err); font-size: 12px; }
       .actions { display: none; gap: 8px; margin-top: 14px; -webkit-app-region: no-drag; }
       button { border: 0; border-radius: 8px; padding: 7px 14px; font: inherit; background: var(--btn); color: var(--btnfg); cursor: pointer; }
-      button.primary { background: #0f172a; color: #fff; }
-      :root.dark button.primary { background: #f1f5f9; color: #0f172a; }
+      button.primary { background: #1c1b19; color: #fff; }
+      :root.dark button.primary { background: #f6f5f2; color: #1c1b19; }
       body.error .actions, body.error #error { display: flex; }
       body.error #error { display: block; }
       body.error .mark { animation: none; opacity: .55; }

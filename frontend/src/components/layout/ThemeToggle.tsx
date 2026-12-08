@@ -31,7 +31,7 @@ export function ThemePicker() {
           key={p}
           role="radio"
           aria-checked={pref === p}
-          className={`rounded px-3 py-1 text-xs ${pref === p ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+          className={`rounded px-3 py-1 text-xs ${pref === p ? 'bg-slate-900 text-surface' : 'text-slate-600 hover:bg-slate-100'}`}
           onClick={() => set(p)}
         >
           {ICON[p]} {p === 'system' ? 'Windows' : p === 'light' ? 'Light' : 'Dark'}

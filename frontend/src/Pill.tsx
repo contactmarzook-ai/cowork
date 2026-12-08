@@ -37,7 +37,7 @@ export function Pill() {
 
   return (
     <button
-      className="flex h-14 w-14 items-center justify-center rounded-full bg-[#111827] shadow-lg ring-2 ring-[#f5c451]/70 transition hover:scale-105 hover:ring-[#f5c451]"
+      className="flex h-14 w-14 items-center justify-center rounded-full bg-[#1c1b19] shadow-lg ring-2 ring-[#f5c451]/70 transition hover:scale-105 hover:ring-[#f5c451]"
       title={label ? `Star Desk — ${label} (Ctrl+Shift+Space) · right-click to record a meeting` : 'Star Desk (Ctrl+Shift+Space) · right-click to record a meeting'}
       onClick={() => void window.cowork?.pill?.click()}
       onContextMenu={menu}

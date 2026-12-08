@@ -136,7 +136,7 @@ function createSplash(): void {
     show: false,
     title: 'Star Desk',
     icon: appIconPath(),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f172a' : '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#212120' : '#ffffff',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -332,7 +332,7 @@ function createWindow(): void {
     minHeight: 700,
     title: 'Star Desk',
     icon: appIconPath(),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b1222' : '#f8fafc',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#212120' : '#ffffff',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -458,7 +458,7 @@ function registerIpc(): void {
       prefs.theme = t;
       savePrefs();
     }
-    mainWindow?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#0b1222' : '#f8fafc');
+    mainWindow?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#212120' : '#ffffff');
   });
   ipcMain.handle('quick:hide', () => quickWindow?.hide());
   ipcMain.handle('quick:resize', (_e, h: number) => {

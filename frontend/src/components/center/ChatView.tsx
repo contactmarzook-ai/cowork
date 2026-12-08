@@ -135,12 +135,12 @@ function Message({ it }: { it: ChatItem }) {
     case 'user':
       return (
         <div className="mx-auto flex w-full max-w-3xl justify-end">
-          <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-indigo-600 px-4 py-2 text-sm text-white shadow-sm">
+          <div className="max-w-[80%] rounded-3xl bg-slate-100 px-4 py-2.5 text-[15px] leading-relaxed text-slate-800">
             <div className="whitespace-pre-wrap">{it.text}</div>
             {it.context && (
               <div className="mt-1.5 flex flex-wrap gap-1">
                 {it.context.map((c) => (
-                  <span key={c} className="rounded bg-indigo-500/60 px-1.5 py-0.5 text-[11px]" title={c}>
+                  <span key={c} className="rounded-md bg-surface/80 px-1.5 py-0.5 text-[11px] text-slate-600" title={c}>
                     {fileIcon(c)} {basename(c)}
                   </span>
                 ))}
@@ -152,7 +152,7 @@ function Message({ it }: { it: ChatItem }) {
     case 'assistant':
       return (
         <div className="mx-auto w-full max-w-3xl">
-          <div className="max-w-[90%] text-sm leading-relaxed text-slate-800">
+          <div className="max-w-[92%] text-[15px] leading-7 text-slate-800">
             {it.streaming ? <span className="whitespace-pre-wrap">{it.text}</span> : <Markdown text={it.text} />}
             {it.streaming && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-indigo-400 align-middle" />}
           </div>
@@ -308,7 +308,7 @@ export function ChatView() {
             <div className="mt-6 space-y-4 text-left" aria-label="Prompt gallery">
               {GALLERY.map((cat) => (
                 <div key={cat.name}>
-                  <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{cat.name}</div>
+                  <div className="mb-1.5 text-xs font-medium text-slate-500">{cat.name}</div>
                   <div className="grid gap-2 sm:grid-cols-3">
                     {cat.cards.map((card) => (
                       <button
@@ -340,7 +340,7 @@ export function ChatView() {
         <PlanPanel plan={plan} />
       </div>
 
-      <div className="border-t border-slate-200 bg-surface px-6 py-3">
+      <div className="px-6 pb-4 pt-2">
         <div className="mx-auto max-w-3xl">
           {contextFiles.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
@@ -376,14 +376,14 @@ export function ChatView() {
               ))}
             </div>
           )}
-          <div className="flex items-end gap-2 rounded-xl border border-slate-300 bg-surface p-2 shadow-sm focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500">
+          <div className="flex items-end gap-2 rounded-3xl border border-slate-200 bg-surface px-3 py-2 shadow-[0_1px_6px_rgba(0,0,0,0.05)] transition-colors focus-within:border-slate-300 focus-within:shadow-[0_2px_12px_rgba(0,0,0,0.07)]">
             <button className="btn-ghost !px-2" title="Attach files as context" onClick={attach}>
               📎
             </button>
             <textarea
               ref={taRef}
               rows={Math.min(8, Math.max(1, text.split('\n').length))}
-              className="max-h-48 flex-1 resize-none border-0 bg-transparent py-1.5 text-sm outline-none placeholder:text-slate-400"
+              className="max-h-48 flex-1 resize-none border-0 bg-transparent py-1.5 text-[15px] outline-none placeholder:text-slate-400"
               placeholder={llmReady === false ? 'Set up a model in Settings to start…' : 'Ask me to work on your files, Excel, Word, PowerPoint, PDFs or Outlook…'}
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -396,16 +396,16 @@ export function ChatView() {
               }}
             />
             {running ? (
-              <button className="btn-secondary" onClick={() => void stop()}>
+              <button className="btn-secondary !rounded-full" onClick={() => void stop()}>
                 ■ Stop
               </button>
             ) : (
-              <button className="btn-primary" onClick={submit} disabled={!text.trim()}>
+              <button className="btn-primary !rounded-full !px-4" onClick={submit} disabled={!text.trim()}>
                 Send
               </button>
             )}
           </div>
-          <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
+          <div className="mt-1.5 flex items-center gap-2 px-2 text-[11px] text-slate-400">
             <span>Enter to send · Shift+Enter for a new line · drop files anywhere to add context</span>
             <button
               className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${

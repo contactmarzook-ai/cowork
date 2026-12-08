@@ -135,7 +135,7 @@ export default function App() {
         <aside className="min-h-0 border-r border-slate-200">
           <LeftPane />
         </aside>
-        <main className="min-h-0 bg-slate-50/50">
+        <main className="min-h-0 bg-surface">
           {flowOpen ? <FlowEditor /> : <ChatView />}
         </main>
         <aside className="min-h-0 border-l border-slate-200">

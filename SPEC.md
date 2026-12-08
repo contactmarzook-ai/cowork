@@ -1579,3 +1579,22 @@ engine starts, explains slow first starts and recovers from a failed start witho
 - pytest `test_startup.py` (4): markers, bounded delay, a real backend process reports boot → imports → data → services before `/health` answers, the failure switch exits after `boot`. `--self-test`: `startup_markers`.
 - Vitest `splash/model.test.ts` (4): steps and creep, slow-start hints, restart and error states, elapsed format.
 - Electron/xvfb light + dark: splash visible within ~0.5 s; all four steps shown in order; main window shown afterwards and splash closed; slow start shows the hint; crashing engine → restarts → error screen → Try again → Quit; `--hidden` → no splash, window hidden.
+
+## 29. v1.11 — Minimalist look (visual only)
+
+A calm, minimalist chat-app restyle of the whole app (main window, settings, dialogs, Quick-Prompt bar, pill, onboarding, splash) in light and dark. **Visual only:** every function, feature, shortcut, setting, API, test id and label behaviour is unchanged; the golden sparkle icon is kept. Original styling, with no other product's logos, names, fonts or exact layouts.
+
+### 29.1 Palette — `frontend/src/theme.css`
+- Tailwind colours stay CSS variables, and class names are unchanged, so no component logic moves. `slate` now holds **warm neutral greys** (light: `#FAF9F7` … `#1C1B19` on a white surface; dark: deep neutral greys, surface `#212120`, text near-white). `indigo` holds the **single restrained accent**, a muted bronze-gold that echoes the star (light 600 `#8C631E`, dark 600 `#D4A858`).
+- Status colours (red / amber / emerald / sky) are unchanged in light mode; in dark mode their `-50` tints are softened so warnings and badges don't glare.
+- Code blocks and the floating pill use a fixed deep neutral (`#1C1B19`, dark `#141413`). Electron window and splash backgrounds: `#FFFFFF` light / `#212120` dark (no flash).
+
+### 29.2 Typography & components — `index.css`, `tailwind.config.js`
+- Font stack: *Segoe UI Variable Text* (UI) and *Segoe UI Variable Display* (h1–h3), falling back to Segoe UI / system sans. Chat text 15 px, line height 1.75; labels and pane titles are sentence case (no all-caps).
+- Buttons `rounded-lg`; **primary = near-black on light / near-white on dark** (no coloured fills); secondary = hairline border. Inputs `rounded-lg`, soft border, gold focus ring. Cards `rounded-xl`, soft borders instead of heavy boxes. Destructive buttons stay red with white text.
+- Chat: user messages in a soft grey rounded bubble, assistant text without a box, composer is a rounded card with a soft shadow and round Send / Stop buttons, no divider above it. Selected rows in the sidebar, settings, wizard and flows use a quiet grey highlight.
+- Softer scrollbar and text selection colour.
+
+### 29.3 Verification
+- All existing tests unchanged and passing; new vitest `theme.test.ts`: both themes define the same variables, greys are neutral, the accent is warm, and text / background pairs meet WCAG AA contrast (≥ 4.5:1 for body and secondary text).
+- Electron/xvfb: every page (34 views) shot in light and dark with no page errors.

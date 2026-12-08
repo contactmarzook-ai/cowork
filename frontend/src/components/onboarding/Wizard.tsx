@@ -108,7 +108,7 @@ export function Wizard() {
               <li key={s} className="flex flex-1 items-center gap-2">
                 <span
                   className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold ${
-                    i < step ? 'bg-emerald-500 text-white' : i === step ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-500'
+                    i < step ? 'bg-emerald-500 text-white' : i === step ? 'bg-slate-900 text-surface' : 'bg-slate-200 text-slate-500'
                   }`}
                 >
                   {i < step ? '✓' : i + 1}
@@ -219,7 +219,7 @@ export function Wizard() {
                 setStep(step + 1);
               }}
             >
-              {busy ? <Spinner className="h-3.5 w-3.5 text-white" /> : null} Continue
+              {busy ? <Spinner className="h-3.5 w-3.5 !text-current" /> : null} Continue
             </button>
           ) : (
             <button className="btn-primary" disabled={busy} onClick={finish}>

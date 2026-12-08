@@ -110,7 +110,7 @@ export function DiagnosticsSettings() {
           ['Uptime', stats ? fmtUptime(stats.uptime_s) : '—'],
         ].map(([k, v]) => (
           <div key={k} className="rounded-md bg-slate-50 px-1.5 py-1">
-            <div className="text-[10px] uppercase tracking-wide text-slate-400">{k}</div>
+            <div className="text-[11px] text-slate-500">{k}</div>
             <div className="truncate text-xs font-medium tabular-nums text-slate-700">{v}</div>
           </div>
         ))}

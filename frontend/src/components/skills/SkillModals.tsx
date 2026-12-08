@@ -92,7 +92,7 @@ function SkillRunForm({ skill }: { skill: Skill }) {
           </label>
         ))}
         <div>
-          <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Steps</div>
+          <div className="mb-1 text-[13px] font-medium text-slate-500">Steps</div>
           <ol className="list-decimal space-y-0.5 pl-5 text-[13px] text-slate-600">
             {skill.steps.map((s, i) => (
               <li key={i}>{s.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => values[k] || `{{${k}}}`)}</li>

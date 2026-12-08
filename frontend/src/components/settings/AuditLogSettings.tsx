@@ -269,7 +269,7 @@ export function RunInspector({ runId, onClose }: { runId: string; onClose: () =>
   }, [runId]);
   const stat = (label: string, value: string) => (
     <div className="rounded-md bg-slate-50 px-2 py-1.5">
-      <div className="text-[10px] uppercase tracking-wide text-slate-400">{label}</div>
+      <div className="text-[11px] text-slate-500">{label}</div>
       <div className="text-sm font-medium tabular-nums text-slate-700">{value}</div>
     </div>
   );

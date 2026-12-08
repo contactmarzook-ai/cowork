@@ -34,7 +34,7 @@ export function FlowsSection() {
             <li key={f.id}>
               <button
                 className={`flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-[13px] ${
-                  f.id === current ? 'bg-indigo-100 text-indigo-800' : 'text-slate-700 hover:bg-slate-200/60'
+                  f.id === current ? 'bg-slate-200/70 text-slate-900' : 'text-slate-700 hover:bg-slate-200/60'
                 }`}
                 onClick={() => void open(f.id)}
                 title={f.description || f.name}

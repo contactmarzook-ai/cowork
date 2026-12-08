@@ -181,6 +181,14 @@ Star Desk now opens with a small startup screen straight away instead of an empt
 |---|---|---|---|
 | ![](docs/screenshots/90-splash.png) | ![](docs/screenshots/90-splash-dark.png) | ![](docs/screenshots/91-splash-slow.png) | ![](docs/screenshots/92-splash-error-dark.png) |
 
+### Calmer, minimalist look (v1.11)
+
+Star Desk has a quieter, cleaner look in light and dark: soft warm greys instead of blue, one gold accent that matches the star, more whitespace, rounder message bubbles and a floating message box, a modern Windows font, and labels without capital letters. Nothing else changed: every button, setting, shortcut and feature works exactly as before.
+
+| Chat | Chat (dark) | New chat | Settings (dark) |
+|---|---|---|---|
+| ![](docs/screenshots/95-theme-chat.png) | ![](docs/screenshots/95-theme-chat-dark.png) | ![](docs/screenshots/96-theme-new-chat.png) | ![](docs/screenshots/97-theme-settings-dark.png) |
+
 ### New icon
 
 Star Desk now has a golden, glowing four-pointed sparkle as its icon: on the taskbar, desktop and Start-menu shortcuts, the installer, the system tray, notifications, the window header and the floating Office button. Small sizes (the 16-pixel tray icon) are drawn separately so they stay crisp.
