@@ -1,0 +1,14 @@
+# Star Desk roadmap (queued work)
+
+Each file is the owner's request for one version, kept word for word. The versions are built **one at a time, in this order**,
+each in its own work session. The next session is scheduled only after the previous version is committed, pushed and green on CI.
+
+| Version | File | Status |
+|---|---|---|
+| v1.5 Core Completeness | [v1.5.md](v1.5.md) | queued |
+| v1.6 Heavy Document Scale & Brand Polish | [v1.6.md](v1.6.md) | queued |
+| v1.7 Trust & Audio | [v1.7.md](v1.7.md) | queued |
+| v1.8 Hot Folders, Document Diff, Role Packs & Prompt Gallery | [v1.8.md](v1.8.md) | queued |
+| v1.9 Observability, Audit Logs & Self-Diagnostics | [v1.9.md](v1.9.md) | queued |
+
+When a version ships, its row becomes `done (<commit>)`.
