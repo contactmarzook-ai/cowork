@@ -10,7 +10,7 @@ import concurrent.futures as cf
 import logging
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -20,10 +20,13 @@ from core.errors import OutlookUnavailable
 from core.paths import IS_WINDOWS
 from security.backup import unique_path
 from tools.base import ToolContext, ToolResult, tool
+from tools.preview import table_preview
 
 log = logging.getLogger(__name__)
 
 OL_MAIL_ITEM_CLASS = 43
+OL_APPOINTMENT_CLASS = 26
+OL_FOLDER_CALENDAR = 9
 DEFAULT_FOLDERS = {"inbox": 6, "sent items": 5, "sent": 5, "drafts": 16, "deleted items": 3, "outbox": 4,
                    "junk": 23, "junk email": 23}
 
@@ -418,9 +421,19 @@ def _describe_send(ctx: ToolContext, a: SendArgs) -> dict:
     def run(app, ns):
         m = ns.GetItemFromID(a.entry_id)
         atts = [m.Attachments.Item(i).FileName for i in range(1, m.Attachments.Count + 1)]
+        if getattr(m, "Class", OL_MAIL_ITEM_CLASS) == OL_APPOINTMENT_CLASS:  # meeting invite
+            return {"subject": m.Subject, "to": m.RequiredAttendees or "", "cc": m.OptionalAttendees or "",
+                    "body": (m.Body or "")[:5000], "attachments": atts, "invite": True,
+                    "when": f"{_when(m.Start)} – {_when(m.End)}", "location": m.Location or ""}
         return {"subject": m.Subject, "to": m.To, "cc": m.CC, "body": (m.Body or "")[:5000], "attachments": atts}
 
     e = _bridge().call(run)
+    if e.get("invite"):
+        return {"title": f"SEND meeting invite to {e['to']}",
+                "details": {"attendees": e["to"], "optional": e["cc"], "subject": e["subject"], "when": e["when"],
+                            "location": e["location"], "note": "Sent invites cannot be undone"},
+                "preview": {"kind": "email", "subject": e["subject"], "to": [e["to"]], "cc": [e["cc"]] if e["cc"] else [],
+                            "body_text": f"When: {e['when']}\nWhere: {e['location']}\n\n{e['body']}", "attachments": []}}
     return {"title": f"SEND email to {e['to']}", "details": {"to": e["to"], "cc": e["cc"], "subject": e["subject"],
                                                              "attachments": e["attachments"],
                                                              "note": "Sent email cannot be undone"},
@@ -431,7 +444,8 @@ def _describe_send(ctx: ToolContext, a: SendArgs) -> dict:
 @tool("outlook_send_draft", tier=3, risk="send", group="outlook", available=_available, describe=_describe_send,
       summarize=lambda a: "Send email")
 def outlook_send_draft(ctx: ToolContext, a: SendArgs) -> ToolResult:
-    """Send a previously created draft. Only use when the user explicitly asked to send. Always requires approval."""
+    """Send a previously created email draft or draft meeting invite. Only use when the user explicitly asked to send.
+    Always requires approval."""
 
     def run(app, ns):
         m = ns.GetItemFromID(a.entry_id)
@@ -505,6 +519,185 @@ def outlook_list_folders(ctx: ToolContext, a: ListFoldersArgs) -> ToolResult:
 
     folders = _bridge().call(run)
     return ToolResult(True, f"{len(folders)} folder(s)", data=folders)
+
+
+# ---------------------------------------------------------------------------
+# calendar (SPEC §15.5)
+# ---------------------------------------------------------------------------
+def _jet_date(dt: datetime) -> str:
+    """Jet ``Restrict`` date literal; the US format is accepted by Outlook on every locale."""
+    return dt.strftime("%m/%d/%Y %I:%M %p")
+
+
+def event_range(rng: str, start: str | None = None, end: str | None = None,
+                now: datetime | None = None) -> tuple[datetime, datetime]:
+    now = now or datetime.now()
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if rng == "today":
+        return today, today + timedelta(days=1)
+    if rng == "tomorrow":
+        return today + timedelta(days=1), today + timedelta(days=2)
+    if rng == "this_week":
+        monday = today - timedelta(days=today.weekday())
+        return monday, monday + timedelta(days=7)
+    if rng == "next_week":
+        monday = today - timedelta(days=today.weekday()) + timedelta(days=7)
+        return monday, monday + timedelta(days=7)
+    if not start:
+        raise ValueError("range='custom' needs start (and optionally end) as ISO dates, e.g. 2026-12-14")
+    s = datetime.fromisoformat(start).replace(tzinfo=None)
+    e = datetime.fromisoformat(end).replace(tzinfo=None) if end else s + timedelta(days=1)
+    if len(end or "") == 10:  # a bare end date means "through that day"
+        e = e + timedelta(days=1)
+    if e <= s:
+        raise ValueError("end must be after start")
+    return s, e
+
+
+def _naive(v) -> datetime | None:
+    try:
+        return datetime(v.year, v.month, v.day, v.hour, v.minute)
+    except Exception:
+        return None
+
+
+def _attendees(v) -> list[str]:
+    return [x.strip() for x in str(v or "").split(";") if x.strip()]
+
+
+def _event(item) -> dict:
+    def g(name, default=None):
+        try:
+            return getattr(item, name)
+        except Exception:
+            return default
+
+    busy = {0: "free", 1: "tentative", 2: "busy", 3: "out of office", 4: "working elsewhere"}
+    return {"entry_id": g("EntryID"), "subject": g("Subject", ""), "start": _when(g("Start")), "end": _when(g("End")),
+            "all_day": bool(g("AllDayEvent", False)), "location": g("Location", "") or "",
+            "organizer": g("Organizer", "") or "", "required": _attendees(g("RequiredAttendees")),
+            "optional": _attendees(g("OptionalAttendees")), "recurring": bool(g("IsRecurring", False)),
+            "busy_status": busy.get(g("BusyStatus"), None)}
+
+
+class EventsArgs(BaseModel):
+    range: str = Field("today", description="today | tomorrow | this_week | next_week | custom")
+    start: Optional[str] = Field(None, description="For range=custom: ISO date/time, e.g. 2026-12-14")
+    end: Optional[str] = Field(None, description="For range=custom: ISO date/time (inclusive if a date)")
+    subject_contains: Optional[str] = None
+    limit: int = Field(50, ge=1, le=200)
+
+
+@tool("outlook_list_events", tier=1, risk="read", group="calendar", available=_available,
+      summarize=lambda a: f"List calendar ({a.range})")
+def outlook_list_events(ctx: ToolContext, a: EventsArgs) -> ToolResult:
+    """List Outlook calendar events (meetings/appointments) for today, tomorrow, this or next week, or custom dates:
+    subject, time, location, organizer and attendees."""
+    rng = a.range.strip().lower().replace(" ", "_")
+    if rng not in ("today", "tomorrow", "this_week", "next_week", "custom"):
+        return ToolResult(False, "range must be today, tomorrow, this_week, next_week or custom")
+    try:
+        lo, hi = event_range(rng, a.start, a.end)
+    except ValueError as e:
+        return ToolResult(False, str(e))
+    flt = f"[Start] < '{_jet_date(hi)}' AND [End] > '{_jet_date(lo)}'"
+
+    def run(app, ns):
+        folder = ns.GetDefaultFolder(OL_FOLDER_CALENDAR)
+        items = folder.Items
+        items.Sort("[Start]")
+        items.IncludeRecurrences = True  # must be set after Sort and before Restrict
+        items = items.Restrict(flt)
+        out, scanned = [], 0
+        it = items.GetFirst()
+        while it is not None and len(out) < a.limit and scanned < 5000:
+            scanned += 1
+            ev = _event(it)
+            s, e = _naive(it.Start), _naive(it.End)
+            ok = s is None or e is None or (s < hi and e > lo)  # double-check the filter
+            if ok and a.subject_contains and a.subject_contains.lower() not in (ev["subject"] or "").lower():
+                ok = False
+            if ok:
+                out.append(ev)
+            it = items.GetNext()
+        return out
+
+    events = _bridge().call(run)
+    label = f"{lo:%a %d %b}" + ("" if hi - lo <= timedelta(days=1) else f" – {(hi - timedelta(minutes=1)):%a %d %b}")
+    rows = [[e["start"], e["end"], e["subject"], e["location"], e["organizer"]] for e in events]
+    return ToolResult(True, f"{len(events)} event(s) {label}", data={"from": _when(lo), "to": _when(hi), "events": events},
+                      preview=table_preview(["start", "end", "subject", "location", "organizer"], rows))
+
+
+class InviteArgs(BaseModel):
+    subject: str
+    start: str = Field(..., description="ISO date/time in local time, e.g. 2026-12-14T15:00")
+    end: Optional[str] = Field(None, description="ISO end time (or use duration_minutes)")
+    duration_minutes: int = Field(30, ge=5, le=24 * 60)
+    required: list[str] = Field(..., min_length=1, description="Attendee email addresses")
+    optional: list[str] = Field(default_factory=list)
+    location: Optional[str] = None
+    body: Optional[str] = Field(None, description="Agenda / description")
+
+
+def _invite_times(a: InviteArgs) -> tuple[datetime, datetime]:
+    s = datetime.fromisoformat(a.start).replace(tzinfo=None)
+    e = datetime.fromisoformat(a.end).replace(tzinfo=None) if a.end else s + timedelta(minutes=a.duration_minutes)
+    if e <= s:
+        raise ValueError("end must be after start")
+    return s, e
+
+
+def _invite_preview(a: InviteArgs) -> dict:
+    try:
+        s, e = _invite_times(a)
+        when = f"{s:%a %d %b %Y %H:%M} – {e:%H:%M}"
+    except ValueError:
+        when = a.start
+    return {"kind": "email", "subject": a.subject, "to": a.required, "cc": a.optional,
+            "body_text": f"Meeting invite (draft)\nWhen: {when}\nWhere: {a.location or '-'}\n\n{a.body or ''}",
+            "attachments": []}
+
+
+@tool("outlook_create_draft_invite", tier=2, risk="create", group="calendar", available=_available,
+      describe=lambda c, a: {"title": f"Create draft meeting invite: {a.subject}", "preview": _invite_preview(a)},
+      editable_fields=["subject", "start", "end", "required", "optional", "location", "body"],
+      summarize=lambda a: f"Draft invite: {a.subject}")
+def outlook_create_draft_invite(ctx: ToolContext, a: InviteArgs) -> ToolResult:
+    """Save a DRAFT meeting invite in the Outlook calendar (it is NOT sent). Sending it later needs outlook_send_draft
+    and the user's approval."""
+    try:
+        start, end = _invite_times(a)
+    except ValueError as e:
+        return ToolResult(False, f"Invalid time: {e}")
+    op = ctx.begin_op("outlook_create_draft_invite", 2, a.model_dump())
+
+    def run(app, ns):
+        appt = app.CreateItem(1)  # olAppointmentItem
+        appt.MeetingStatus = 1  # olMeeting → becomes an invite with attendees
+        appt.Subject = a.subject
+        appt.Start = start
+        appt.End = end
+        if a.location:
+            appt.Location = a.location
+        if a.body:
+            appt.Body = a.body
+        for addr in a.required:
+            appt.Recipients.Add(addr).Type = 1  # olRequired
+        for addr in a.optional:
+            appt.Recipients.Add(addr).Type = 2  # olOptional
+        try:
+            appt.Recipients.ResolveAll()
+        except Exception:
+            pass
+        appt.Save()
+        return appt.EntryID
+
+    entry_id = _bridge().call(run)
+    op.external("outlook_draft_created", entry_id, subject=a.subject)
+    return ToolResult(True, f"Draft invite '{a.subject}' saved in the calendar for {start:%a %d %b %H:%M} (not sent)",
+                      data={"entry_id": entry_id, "start": _when(start), "end": _when(end)},
+                      preview=_invite_preview(a), op_id=op.commit(f"Created draft meeting invite '{a.subject}'"))
 
 
 # ---------------------------------------------------------------------------

@@ -272,7 +272,7 @@ export function ChatView() {
               ref={taRef}
               rows={Math.min(8, Math.max(1, text.split('\n').length))}
               className="max-h-48 flex-1 resize-none border-0 bg-transparent py-1.5 text-sm outline-none placeholder:text-slate-400"
-              placeholder={llmReady === false ? 'Set up a model in Settings to start…' : 'Ask me to work on your files, Excel, PDFs or Outlook…'}
+              placeholder={llmReady === false ? 'Set up a model in Settings to start…' : 'Ask me to work on your files, Excel, Word, PowerPoint, PDFs or Outlook…'}
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {

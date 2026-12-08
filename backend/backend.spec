@@ -28,6 +28,9 @@ for pkg in (
     "pymupdf",
     "openpyxl",
     "send2trash",
+    "docx",  # python-docx: default.docx template + XML parts
+    "pptx",  # python-pptx: default.pptx template
+    "lxml",
 ):
     try:
         d, b, h = collect_all(pkg)
@@ -49,7 +52,7 @@ hiddenimports += [
     "api.app", "agent.graph", "agent.service", "agent.prompts", "core.db", "core.errors", "core.paths",
     "core.settings", "llm.llama_manager", "llm.models", "llm.router", "llm.mock", "security.backup",
     "security.sandbox", "security.secrets", "tools.base", "tools.excel", "tools.files", "tools.outlook",
-    "tools.pdf_ocr", "tools.preview",
+    "tools.pdf_ocr", "tools.preview", "tools.word", "tools.ppt",
 ]
 if sys.platform == "win32":
     hiddenimports += ["win32com", "win32com.client", "pythoncom", "pywintypes", "win32timezone", "win32crypt",

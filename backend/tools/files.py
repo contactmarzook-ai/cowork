@@ -503,6 +503,208 @@ def delete_path(ctx: ToolContext, a: DeleteArgs) -> ToolResult:
 
 
 # ---------------------------------------------------------------------------
+# Archives (SPEC §15.4)
+# ---------------------------------------------------------------------------
+ZIP_MAX_MEMBERS = 10_000
+ZIP_MAX_TOTAL = 2 * 1024 ** 3
+ZIP_MAX_RATIO = 200
+_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+class ZipSlipError(ValueError):
+    pass
+
+
+def _check_member_name(name: str) -> str:
+    n = name.replace("\\", "/")
+    if not n or n.startswith("/") or n.startswith("//") or _DRIVE_RE.match(n):
+        raise ZipSlipError(f"absolute path in archive: {name!r}")
+    parts = [x for x in n.split("/") if x not in ("", ".")]
+    if any(x == ".." for x in parts):
+        raise ZipSlipError(f"path traversal ('..') in archive: {name!r}")
+    if any(":" in x for x in parts):  # NTFS alternate data streams / drive tricks
+        raise ZipSlipError(f"invalid name in archive: {name!r}")
+    return "/".join(parts)
+
+
+def plan_zip_extract(ctx: ToolContext, zf: zipfile.ZipFile, dest: Path, members: list[str] | None = None
+                     ) -> list[tuple[zipfile.ZipInfo, Path]]:
+    """Validate every member before anything is written (zip-slip, symlinks, bombs). Raises ZipSlipError."""
+    infos = zf.infolist()
+    if len(infos) > ZIP_MAX_MEMBERS:
+        raise ZipSlipError(f"archive has {len(infos)} entries (limit {ZIP_MAX_MEMBERS})")
+    plan: list[tuple[zipfile.ZipInfo, Path]] = []
+    total = 0
+    dest_res = dest.resolve()
+    for info in infos:
+        rel = _check_member_name(info.filename)
+        if not rel:
+            continue
+        if members and not any(fnmatch.fnmatch(rel, m) or fnmatch.fnmatch(Path(rel).name, m) for m in members):
+            continue
+        mode = (info.external_attr >> 16) & 0o170000
+        if mode == 0o120000:
+            raise ZipSlipError(f"symbolic link in archive: {info.filename!r}")
+        if info.flag_bits & 0x1:
+            raise ZipSlipError(f"encrypted entry (password protected): {info.filename!r}")
+        total += info.file_size
+        if total > ZIP_MAX_TOTAL:
+            raise ZipSlipError("archive expands to more than 2 GB")
+        if info.compress_size and info.file_size / max(info.compress_size, 1) > ZIP_MAX_RATIO and info.file_size > 10_000_000:
+            raise ZipSlipError(f"suspicious compression ratio (zip bomb?): {info.filename!r}")
+        target = ctx.sandbox.resolve(str(dest / rel), for_write=True)
+        try:
+            target.resolve().relative_to(dest_res)
+        except ValueError:
+            raise ZipSlipError(f"entry escapes the destination folder: {info.filename!r}") from None
+        plan.append((info, target))
+    return plan
+
+
+class ZipExtractArgs(BaseModel):
+    path: str = Field(..., description="The .zip file")
+    dest_dir: Optional[str] = Field(None, description="Folder to extract into (default: new folder named after the zip)")
+    members: Optional[list[str]] = Field(None, description="Only extract entries matching these globs, e.g. ['*.pdf']")
+
+
+def _zip_dest(ctx: ToolContext, a: ZipExtractArgs) -> Path:
+    src = ctx.path(a.path, must_exist=True)
+    if a.dest_dir:
+        return ctx.path(a.dest_dir, for_write=True)
+    return unique_path(src.with_suffix(""))
+
+
+def _zip_extract_tier(ctx: ToolContext, a: ZipExtractArgs) -> tuple[int, str]:
+    if not a.dest_dir:
+        return 2, "create"
+    dest = ctx.path(a.dest_dir)
+    if not dest.exists():
+        return 2, "create"
+    with zipfile.ZipFile(ctx.path(a.path, must_exist=True)) as zf:
+        try:
+            plan = plan_zip_extract(ctx, zf, dest, a.members)
+        except ZipSlipError:
+            return 2, "create"  # execution refuses it anyway
+    return (3, "overwrite") if any(t.exists() and not i.is_dir() for i, t in plan) else (2, "create")
+
+
+def _describe_zip_extract(ctx: ToolContext, a: ZipExtractArgs) -> dict:
+    src = ctx.path(a.path, must_exist=True)
+    dest = _zip_dest(ctx, a)
+    with zipfile.ZipFile(src) as zf:
+        plan = plan_zip_extract(ctx, zf, dest, a.members)
+    over = [str(t) for i, t in plan if t.exists() and not i.is_dir()]
+    return {"title": f"Extract {src.name} → {dest.name}",
+            "details": {"destination": str(dest), "files": sum(1 for i, _ in plan if not i.is_dir()),
+                        "will_overwrite": over[:50]}}
+
+
+@tool("zip_extract", tier=2, risk="create", group="archive", classify=_zip_extract_tier, describe=_describe_zip_extract,
+      summarize=lambda a: f"Extract {Path(a.path).name}")
+def zip_extract(ctx: ToolContext, a: ZipExtractArgs) -> ToolResult:
+    """Safely extract a .zip archive inside the workspace (default: into a new folder named after the zip).
+    Entries that would escape the folder, symlinks and zip bombs are refused."""
+    src = ctx.path(a.path, must_exist=True)
+    if src.suffix.lower() != ".zip" and not zipfile.is_zipfile(src):
+        return ToolResult(False, "Not a .zip archive")
+    dest = _zip_dest(ctx, a)
+    with zipfile.ZipFile(src) as zf:
+        try:
+            plan = plan_zip_extract(ctx, zf, dest, a.members)
+        except ZipSlipError as e:
+            return ToolResult(False, f"Refused to extract {src.name}: {e}. Nothing was extracted.")
+        if not plan:
+            return ToolResult(False, "No matching entries in the archive")
+        op = ctx.begin_op("zip_extract", 2, {"path": str(src), "dest_dir": str(dest)})
+        new_dirs: list[Path] = []
+
+        def mkdirs(d: Path) -> None:
+            missing = []
+            while not d.exists():
+                missing.append(d)
+                d = d.parent
+            for m in reversed(missing):
+                m.mkdir()
+                new_dirs.append(m)
+                op.created(m)
+
+        mkdirs(dest)
+        written: list[str] = []
+        for i, (info, target) in enumerate(plan):
+            ctx.check_cancel()
+            if info.is_dir():
+                mkdirs(target)
+                continue
+            mkdirs(target.parent)
+            existed = target.exists()
+            if existed:
+                op.backup(target, "overwritten")
+            with zf.open(info) as srcf, open(target, "wb") as out:
+                shutil.copyfileobj(srcf, out, 1024 * 1024)
+            if not existed:
+                op.created(target)
+            written.append(str(target))
+            if i % 50 == 0:
+                ctx.progress(f"Extracted {i + 1}/{len(plan)}", (i + 1) / len(plan))
+    op_id = op.commit(f"Extracted {len(written)} file(s) from {src.name}")
+    rows = [[str(Path(w).relative_to(dest)), Path(w).stat().st_size] for w in written[:200]]
+    return ToolResult(True, f"Extracted {len(written)} file(s) to {dest.name}",
+                      data={"dest_dir": str(dest), "files": [r[0] for r in rows[:100]], "count": len(written)},
+                      op_id=op_id, outputs=[str(dest)], preview=table_preview(["file", "bytes"], rows, str(dest)))
+
+
+class ZipCreateArgs(BaseModel):
+    paths: list[str] = Field(..., min_length=1, description="Files and/or folders to include")
+    output_path: str = Field(..., description="Target .zip file")
+
+
+@tool("zip_create", tier=2, risk="create", group="archive", classify=lambda c, a: _exists_tier(c, a.output_path),
+      summarize=lambda a: f"Create {Path(a.output_path).name}")
+def zip_create(ctx: ToolContext, a: ZipCreateArgs) -> ToolResult:
+    """Bundle files and folders into a .zip archive (e.g. to email a set of documents)."""
+    dest = ctx.path(a.output_path, for_write=True)
+    if dest.suffix.lower() != ".zip":
+        return ToolResult(False, "output_path must end with .zip")
+    sources = [ctx.path(p, must_exist=True) for p in a.paths]
+    entries: list[tuple[Path, str]] = []
+    for s in sources:
+        if s.is_dir():
+            for root, dirs, files in os.walk(s):
+                dirs[:] = [d for d in dirs if d != HISTORY_DIRNAME]
+                for f in files:
+                    fp = Path(root) / f
+                    if fp.resolve() == dest.resolve():
+                        continue
+                    entries.append((fp, fp.relative_to(s.parent).as_posix()))
+        else:
+            entries.append((s, s.name))
+    if not entries:
+        return ToolResult(False, "Nothing to add (the folders are empty)")
+    existed = dest.exists()
+    op = ctx.begin_op("zip_create", 3 if existed else 2, {"paths": [str(s) for s in sources], "output_path": str(dest)})
+    if existed:
+        op.backup(dest, "overwritten")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".tmp")
+    seen: set[str] = set()
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+        for i, (fp, arc) in enumerate(entries):
+            ctx.check_cancel()
+            if arc in seen:
+                continue
+            seen.add(arc)
+            zf.write(fp, arc)
+            if i % 50 == 0:
+                ctx.progress(f"Added {i + 1}/{len(entries)}", (i + 1) / len(entries))
+    tmp.replace(dest)
+    if not existed:
+        op.created(dest)
+    op_id = op.commit(f"{'Overwrote' if existed else 'Created'} {dest.name} ({len(seen)} files)")
+    return ToolResult(True, f"Created {dest.name} with {len(seen)} file(s) ({dest.stat().st_size:,} bytes)",
+                      data={"path": str(dest), "files": len(seen)}, op_id=op_id, outputs=[str(dest)])
+
+
+# ---------------------------------------------------------------------------
 # OneDrive detection (used by onboarding)
 # ---------------------------------------------------------------------------
 def onedrive_locations() -> list[dict]:

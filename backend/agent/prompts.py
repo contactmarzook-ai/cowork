@@ -1,7 +1,6 @@
 """System prompt and tool selection (SPEC §7.2)."""
 from __future__ import annotations
 
-import re
 from datetime import datetime
 
 SYSTEM_TEMPLATE = """You are Cowork, a careful AI coworker running on the user's own Windows PC. You complete office tasks by calling tools that work on the user's files, Excel workbooks, PDFs/scans and Classic Outlook — all offline.
@@ -22,27 +21,29 @@ Rules:
 8. When finished, reply with a short, friendly summary of what you did, key numbers, and the output files. Do not mention tool names.
 """
 
-GROUP_KEYWORDS = {
-    "excel": r"excel|xlsx|xls\b|csv|sheet|spreadsheet|workbook|column|row|pivot|tracker|table|total|sum|budget|ledger",
-    "pdf": r"pdf|scan|ocr|image|png|jpe?g|tiff?|photo|receipt|invoice|report|extract|merge|split|page|document",
-    "outlook": r"outlook|e-?mail|mail|inbox|draft|send|attachment|reply|sender|message",
+GROUP_HINTS = {
+    "excel": "Excel: excel_inspect first, then excel_transform / excel_write_table to a NEW file.",
+    "pdf": "PDF/scans: pdf_extract_text (OCR is automatic for scans and images); pdf_create_report for PDF output.",
+    "word": "Word: word_read to read; word_create for memos/minutes/reports (Markdown content); "
+            "word_fill_template fills {{placeholders}} — word_read the template first to see them.",
+    "ppt": "PowerPoint: ppt_read to read; ppt_create builds a deck (title + slides with bullets/tables/notes).",
+    "archive": "Zip: zip_extract unpacks into a new folder; zip_create bundles files/folders.",
+    "outlook": "Email: outlook_search → outlook_read; outlook_create_draft (never send unless asked).",
+    "calendar": "Calendar: outlook_list_events (today/this_week/…); outlook_create_draft_invite saves an UNSENT invite.",
 }
 
 
 def select_groups(text: str, all_groups: bool = False) -> set[str] | None:
-    """Pick tool groups relevant to the request (keeps small local models focused)."""
+    """Backwards-compatible wrapper: groups for a message (None = every tool)."""
+    from agent.graph import select_tools
+
     if all_groups:
         return None
-    t = text.lower()
-    groups = {"files"}
-    for g, pat in GROUP_KEYWORDS.items():
-        if re.search(pat, t):
-            groups.add(g)
-    return None if groups == {"files"} else groups
+    return select_tools(text).groups
 
 
 def system_prompt(workspaces: list[dict], context_files: list[dict], outlook_available: bool,
-                  outlook_reason: str | None, qwen3: bool = False) -> str:
+                  outlook_reason: str | None, qwen3: bool = False, groups: set[str] | None = None) -> str:
     ws = "\n".join(f"- {w['path']}  ({w.get('label') or ''})" for w in workspaces) or \
         "- (none — ask the user to add a workspace folder in Settings)"
     ctx = ""
@@ -52,6 +53,9 @@ def system_prompt(workspaces: list[dict], context_files: list[dict], outlook_ava
     outlook = "available (Classic Outlook)" if outlook_available else f"not available ({outlook_reason or 'disabled'})"
     s = SYSTEM_TEMPLATE.format(today=datetime.now().strftime("%A %d %B %Y"), workspaces=ws, context=ctx,
                                outlook=outlook)
+    hints = [h for g, h in GROUP_HINTS.items() if groups is None or g in groups]
+    if hints:
+        s += "\nTool tips:\n" + "\n".join("- " + h for h in hints) + "\n"
     if qwen3:
         s += "\n/no_think"
     return s

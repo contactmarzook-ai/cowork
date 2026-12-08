@@ -95,6 +95,39 @@ def self_test() -> int:
             d[0].get_pixmap(dpi=150).save(str(tmp / "page.png"))
         r = execute_call(ctx, "pdf_extract_text", {"path": str(tmp / "page.png")})
         results["ocr"] = "ok" if r.ok and "1234" in (r.data or {}).get("text", "") else f"failed: {r.summary}"
+        # Word: create → fill a template → read back
+        r = execute_call(ctx, "word_create", {"output_path": str(tmp / "letter.docx"), "title": "NOC",
+                                              "content": "Dear {{name}},\n\n| Item | Qty |\n|---|---|\n| A | 1 |"})
+        ok = r.ok
+        if ok:
+            r = execute_call(ctx, "word_fill_template", {"template_path": str(tmp / "letter.docx"),
+                                                         "output_path": str(tmp / "letter_filled.docx"),
+                                                         "values": {"name": "Self Test"}})
+            ok = r.ok and r.data["filled"] == ["name"]
+        if ok:
+            r = execute_call(ctx, "word_read", {"path": str(tmp / "letter_filled.docx")})
+            ok = r.ok and "Dear Self Test," in str(r.data)
+        results["word"] = "ok" if ok else f"failed: {r.summary}"
+        # PowerPoint: create → read back
+        r = execute_call(ctx, "ppt_create", {"output_path": str(tmp / "deck.pptx"), "title": "Self test",
+                                             "slides": [{"title": "Totals", "bullets": ["one", "two"]},
+                                                        {"title": "Table", "table": {"columns": ["a"], "rows": [[1]]}}]})
+        if r.ok:
+            r = execute_call(ctx, "ppt_read", {"path": str(tmp / "deck.pptx")})
+        results["powerpoint"] = "ok" if r.ok and r.data["count"] == 3 else f"failed: {r.summary}"
+        # Zip: create → extract, and a zip-slip archive must be refused
+        import zipfile
+
+        r = execute_call(ctx, "zip_create", {"paths": [str(tmp / "deck.pptx"), str(tmp / "letter.docx")],
+                                             "output_path": str(tmp / "bundle.zip")})
+        if r.ok:
+            r = execute_call(ctx, "zip_extract", {"path": str(tmp / "bundle.zip")})
+        ok = r.ok and (tmp / "bundle" / "deck.pptx").exists()
+        with zipfile.ZipFile(tmp / "evil.zip", "w") as zf:
+            zf.writestr("../escaped.txt", "x")
+        bad = execute_call(ctx, "zip_extract", {"path": str(tmp / "evil.zip")})
+        ok = ok and not bad.ok and not (tmp.parent / "escaped.txt").exists()
+        results["zip"] = "ok" if ok else f"failed: {r.summary} / {bad.summary}"
         import langgraph  # noqa: F401
         import langchain_openai  # noqa: F401
         import send2trash  # noqa: F401

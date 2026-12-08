@@ -15,8 +15,8 @@ from typing import Any, Callable, Iterator
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from agent.graph import GATED, AgentDeps, build_graph
-from agent.prompts import select_groups, system_prompt
+from agent.graph import GATED, AgentDeps, build_graph, select_tools
+from agent.prompts import system_prompt
 from core.db import Database
 from core.errors import Conflict, CoworkError, NotFound, ValidationFailed
 from core.settings import Settings
@@ -197,6 +197,23 @@ class AgentService:
 
                     with pymupdf.open(p) as d:
                         info = f"PDF, {d.page_count} page(s)"
+                elif ext in (".docx", ".dotx"):
+                    from tools.word import read_docx
+
+                    w = read_docx(p, 4000)
+                    info = f"Word, {len(w['headings'])} heading(s), {w['tables']} table(s)" + (
+                        f", placeholders: {', '.join(w['placeholders'][:12])}" if w["placeholders"] else "")
+                elif ext in (".pptx", ".potx"):
+                    from tools.ppt import read_pptx
+
+                    info = f"PowerPoint, {read_pptx(p, 2000)['count']} slide(s)"
+                elif ext == ".zip":
+                    import zipfile
+
+                    with zipfile.ZipFile(p) as zf:
+                        info = f"Zip archive, {len(zf.infolist())} entries"
+                elif ext in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"):
+                    info = "image (use pdf_extract_text for OCR)"
                 else:
                     info = f"{p.stat().st_size:,} bytes"
             except Exception:
@@ -204,13 +221,45 @@ class AgentService:
             out.append({"path": str(p), "info": info})
         return out
 
-    def _prompt(self, context: list[dict]) -> str:
+    def _select(self, text: str, context_paths: list[str], previous: list[str]) -> set[str] | None:
+        """Tool groups for a turn (None = every available tool, used in cloud mode)."""
+        if self.settings.get("llm.mode") == "cloud":
+            return None
+        sel = select_tools(text, context_paths, previous,
+                           budget_tokens=int(self.settings.get("llm.tool_schema_budget_tokens", 3600) or 3600))
+        log.info("tool groups %s (~%d schema tokens%s)", sorted(sel.groups), sel.est_tokens,
+                 f", dropped {sel.dropped}" if sel.dropped else "")
+        return sel.groups
+
+    def _last_turn(self, tid: str) -> tuple[list[str], list[str]]:
+        """(tool groups, attached files) of the latest user message in a thread."""
+        try:
+            state = self._graph().get_state(self._config(tid))
+        except Exception:
+            return [], []
+        for m in reversed((state.values or {}).get("messages", []) if state else []):
+            if isinstance(m, HumanMessage):
+                kw = m.additional_kwargs or {}
+                return list(kw.get("tool_groups") or []), list(kw.get("context_files") or [])
+        return [], []
+
+    def _resume_scope(self, tid: str) -> tuple[set[str] | None, list[dict]]:
+        groups, files = self._last_turn(tid)
+        sel = None if self.settings.get("llm.mode") == "cloud" or not groups else set(groups)
+        context = []
+        try:
+            context = self._context_info([f for f in files if Path(f).exists()])
+        except Exception:
+            pass
+        return sel, context
+
+    def _prompt(self, context: list[dict], groups: set[str] | None = None) -> str:
         bridge = outlook_mod.BRIDGE
         ok = bridge.available()
         reason = None if ok else (bridge.status().get("reason") if bridge.enabled else "disabled by user")
         model = (self.llama.model_file or "").lower()
         qwen3 = self.settings.get("llm.mode") == "local" and "qwen3" in model
-        return system_prompt(self.settings.workspaces(), context, ok, reason, qwen3)
+        return system_prompt(self.settings.workspaces(), context, ok, reason, qwen3, groups)
 
     # ------------------------------------------------------------------
     # approvals
@@ -258,10 +307,11 @@ class AgentService:
         text = message
         if context:
             text = message + "\n\n(Attached files: " + "; ".join(c["path"] for c in context) + ")"
+        previous, _ = self._last_turn(tid)
+        groups = self._select(message, [c["path"] for c in context], previous)
         human = HumanMessage(content=text, additional_kwargs={"display": message,
-                                                               "context_files": [c["path"] for c in context]})
-        groups = select_groups(message + " " + " ".join(c["path"] for c in context),
-                               all_groups=self.settings.get("llm.mode") == "cloud")
+                                                               "context_files": [c["path"] for c in context],
+                                                               "tool_groups": sorted(groups) if groups else []})
         return self._run(tid, {"messages": [human], "pending": [], "iteration": 0}, groups, context,
                          repair="The user sent a new message instead of answering this request.")
 
@@ -279,7 +329,8 @@ class AgentService:
         if decision == "approve":
             ids = {p["id"] for p in pending}
             overrides = {k: v for k, v in (edited_args or {}).items() if k in ids and isinstance(v, dict)}
-            return self._run(tid, None, None, [], approved=True, overrides=overrides)
+            groups, context = self._resume_scope(tid)
+            return self._run(tid, None, groups, context, approved=True, overrides=overrides)
         if decision != "reject":
             raise ValidationFailed("decision must be 'approve' or 'reject'")
         note = "User rejected this action" + (f": {comment}" if comment else "") + \
@@ -288,7 +339,8 @@ class AgentService:
                             status="error") for p in pending]
         graph.update_state(config, {"messages": msgs, "pending": []}, as_node=GATED)
         rejected = [{"call_id": p["id"], "tool": p["name"]} for p in pending]
-        return self._run(tid, None, None, [], rejected=rejected)
+        groups, context = self._resume_scope(tid)
+        return self._run(tid, None, groups, context, rejected=rejected)
 
     def cancel(self, tid: str) -> bool:
         h = self.active.get(tid)
@@ -346,7 +398,7 @@ class AgentService:
         tid = handle.thread_id
         desc = router.describe(self.settings, self.llama)
         emit("run.started", {"model": desc.get("model"), "mode": desc.get("mode")})
-        deps = self._deps(handle, groups, self._prompt(context))
+        deps = self._deps(handle, groups, self._prompt(context, groups))
         graph = self._graph(deps)
         config = self._config(tid, approved=approved, overrides=overrides)
         if graph_input is not None and repair:

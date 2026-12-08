@@ -1,6 +1,6 @@
 # Cowork Desktop — Technical Specification
 
-**Status:** v1.0 as built (all 5 phases implemented) · **Owner:** product/engineering · **Last updated:** 2026-12-08
+**Status:** v1.0 as built · v1.1 "Office Power Pack" in progress (§15) · **Owner:** product/engineering · **Last updated:** 2026-12-08
 
 This document is the contract for every build phase. If code and SPEC disagree, fix one of them in the same change. Each section ends with explicit **Decisions** so later phases don't have to reopen them.
 
@@ -21,6 +21,7 @@ Where the implementation differs from the original Phase 1 plan below, this sect
 | LLM states (§7.4) | `ready\|starting\|stopped\|error\|mock\|no_model`. Mock mode (no `llama-server` binary) uses an in-process model that is honest about being a mock and can demo `list_dir`. |
 | Networking | Loopback traffic (backend → llama-server) ignores `HTTP(S)_PROXY` (`trust_env=False`), because corporate proxy variables otherwise break the local engine. Hugging Face downloads honour the proxy. A `hf_endpoint` setting or `HF_ENDPOINT` supports mirrors. |
 | Packaging (§11) | PyInstaller `console=True` (Electron spawns it hidden), so `--self-test` output and logs work. Electron main and preload are emitted as `.cjs`. The installer copies `models\*.gguf` found next to `Setup.exe`, and any model baked in with `-BundleModel`, into `%APPDATA%\CoworkDesktop\models`. |
+| v1.1 Sub-phase A | 37 tools: + `word_read`, `word_create`, `word_fill_template`, `ppt_read`, `ppt_create`, `zip_extract`, `zip_create`, `outlook_list_events`, `outlook_create_draft_invite`. Tool routing moved to `agent/graph.py::select_tools` (§15.6, groups `files/excel/pdf/word/ppt/archive/outlook/calendar`), schemas are compacted (`Optional[X]` → `X`, no titles/null defaults) and the selected groups are stored on each user message so approvals and follow-ups keep them. Previews: `.docx`, `.pptx` (text + `slides[]`), `.zip` (file list). |
 | CI | `.github/workflows/build-windows.yml`: Linux runs tests (backend + frontend). Windows builds the installer, installs it silently, runs `--self-test` on the installed backend, then runs `scripts/smoke_test.py` against the installed app with the real `llama-server` and the Qwen2.5-0.5B GGUF. It uploads the Setup `.exe`, a portable zip and SHA256SUMS, and publishes a GitHub Release on `v*` tags. |
 
 ---
@@ -663,3 +664,105 @@ Steps: check prerequisites (Python 3.11, Node 20+, git) → create `backend/.ven
 ## 14. Third-party licences
 
 llama.cpp (MIT), Qwen models (Apache-2.0 — the user downloads them, they are not redistributed unless `-BundleModel` is used), PyMuPDF (**AGPL-3.0** — commercial distribution needs an Artifex licence or AGPL compliance; **flagged for GTM legal review**), pdfplumber (MIT), reportlab (BSD), openpyxl (MIT), pandas (BSD), rapidocr-onnxruntime (Apache-2.0), onnxruntime (MIT), pywin32 (PSF), send2trash (BSD), FastAPI (MIT), LangGraph (MIT), Electron (MIT). `THIRD_PARTY_NOTICES.md` is generated in Phase 5.
+
+---
+
+## 15. v1.1 — "Office Power Pack"
+
+Goal: cover everyday office work (Word, PowerPoint, archives, calendar, repeatable playbooks, memory, schedules) while staying **100 % offline**, portable and PyInstaller `--onedir` compatible. Every new tool follows §6 (Pydantic args, `sandbox.resolve()` before I/O, per-call tiers, `.cowork_history` backup, undo).
+
+Delivery order: **A** (Word, PowerPoint, archives, calendar, tool filtering) → **B** (skills, templates, workspace memory) → **C** (scheduler, tray, UI additions). Each sub-phase ends with green `pytest`, `npm test`/`npm run build`, and a passing frozen `--self-test`.
+
+### 15.1 New dependencies
+
+| Package | Why | Packaging |
+|---|---|---|
+| `python-docx` (MIT) | read/create/fill `.docx` | `collect_all("docx")` — ships `docx/templates/*.xml/.docx` data files |
+| `python-pptx` (MIT) | read/create `.pptx` | `collect_all("pptx")` — ships `pptx/templates/default.pptx` |
+| `lxml`, `XlsxWriter` | transitive | wheels, no extra hooks |
+| `zipfile` (stdlib) | archives | — |
+
+`main.py --self-test` additionally builds a `.docx` (create → fill template → read back), a `.pptx` (create → read back) and a `.zip` (create → extract, plus a zip-slip member that must be rejected).
+
+### 15.2 Word — `tools/word.py` (group `word`)
+
+| Tool | Tier | Args → result |
+|---|---|---|
+| `word_read` | 1 | `path`, `max_chars=20000`, `include_tables=true` → body in document order: `blocks:[{type:"heading",level,text} \| {type:"paragraph",style,text} \| {type:"table",index,columns,rows}]`, plus `headings[]`, `placeholders[]` (any `{{name}}` found) |
+| `word_create` | 2 / **3 if `output_path` exists** | `output_path` (.docx), `title?`, `content?` (simple Markdown: `#` headings, paragraphs, `-`/`1.` lists, `\|` tables) **or** `sections:[{heading?, level=1, paragraphs?[], bullets?[], numbered?[], table?{columns, rows}}]`, `subtitle?`, `template_path?` (styles are taken from an existing .docx; its body is cleared) |
+| `word_fill_template` | 2 / 3 if `output_path` exists | `template_path`, `output_path?` (default `<template>_filled.docx`, never the template itself), `values:{name: text}`, `tables?:{name: rows[]}` → `{filled[], missing[], unused[]}` |
+
+Formatting rules: Calibri 11 body; heading styles `Heading 1–3`; tables use `Light Grid Accent 1` (falls back to `Table Grid` when the template lacks it), bold header row; numbers right-aligned.
+
+**Template filling** keeps formatting: a `{{name}}` that Word split across several runs is joined into the *first* run of the span (its font/bold/colour is kept), and the other runs lose only the placeholder characters. Placeholders are replaced in body paragraphs, table cells (nested), headers and footers. **Table rows:** a table row containing `{{name.field}}` placeholders (or a single `{{name}}` cell) is the *row template*; it is cloned once per entry of `tables[name]` (dict rows fill `{{name.field}}`, list rows fill cells left-to-right) and the template row is removed. The original template file is never modified.
+
+### 15.3 PowerPoint — `tools/ppt.py` (group `ppt`)
+
+| Tool | Tier | Args → result |
+|---|---|---|
+| `ppt_read` | 1 | `path`, `max_chars=20000` → `slides:[{index, layout, title, bullets[] (with level), tables[], notes}]` |
+| `ppt_create` | 2 / **3 if exists** | `output_path` (.pptx), `title`, `subtitle?`, `slides:[{title, bullets?[], table?{columns, rows}, notes?, kind?: "bullets"\|"table"\|"section"\|"summary"}]`, `template_path?` |
+
+Deck rules: 16:9 (13.333 × 7.5 in) unless a template is given (then its size, masters and layouts `0`=title, `1`=title+content, `2`=section header are used). Bullet font auto-steps 24 → 20 → 18 → 16 pt with the bullet count; more than 10 bullets are split over continuation slides "(cont.)". Bullets may be strings or `{text, level}` (level 0–2). Table slides use a native table (header row bold, ≤ 12 rows per slide, extra rows continue on the next slide). `notes` go to speaker notes. `kind:"summary"` renders a bullets slide with a coloured title band.
+
+### 15.4 Archives — `tools/files.py` (group `archive`)
+
+| Tool | Tier | Args |
+|---|---|---|
+| `zip_extract` | 2 / 3 if any extracted file would overwrite an existing file | `path` (.zip), `dest_dir?` (default: a new folder named after the zip, `unique_path` if taken), `members?[]` (globs) |
+| `zip_create` | 2 / 3 if `output_path` exists | `paths[]` (files and folders), `output_path` (.zip) |
+
+**Zip-slip and bomb protection** (`zip_extract`): every member name is rejected if it is absolute, has a drive letter or UNC prefix, contains a `..` component, is a symlink (Unix mode `0o120000`), or resolves (via `sandbox.resolve(dest/member, for_write=True)`) outside `dest_dir`. Limits: ≤ 10 000 members, ≤ 2 GiB total uncompressed, compression ratio ≤ 200 : 1 per member; encrypted members are reported, not extracted. Any violation aborts **before** a byte is written. Undo removes the extraction folder (or, when extracting into an existing folder, each created file and restores overwritten ones). `zip_create` skips `.cowork_history`, stores paths relative to each input's parent, and uses `ZIP_DEFLATED`.
+
+### 15.5 Outlook calendar — `tools/outlook.py` (group `calendar`, same STA COM thread)
+
+| Tool | Tier | Args |
+|---|---|---|
+| `outlook_list_events` | 1 | `range: "today"\|"tomorrow"\|"this_week"\|"next_week"\|"custom"="today"`, `start?`, `end?` (ISO dates, for `custom`), `subject_contains?`, `limit=50` → `[{entry_id, subject, start, end, all_day, location, organizer, required[], optional[], recurring, busy_status}]` |
+| `outlook_create_draft_invite` | 2 | `subject`, `start` (ISO datetime), `end?` or `duration_minutes=30`, `required[]`, `optional?[]`, `location?`, `body?` → `entry_id` |
+
+Listing uses the default Calendar folder: `Items.Sort("[Start]")`, `IncludeRecurrences=True`, then a Jet `Restrict("[Start] < 'end' AND [End] > 'start'")` (US `MM/DD/YYYY hh:mm AM` format, which Outlook accepts on every locale), capped by `limit`. A draft invite is an `AppointmentItem` with `MeetingStatus=olMeeting`, recipients added as Required/Optional and `.Save()`d — it sits **unsent** in the calendar. Sending it reuses `outlook_send_draft` (**Tier 3**, the approval shows the attendees). Undo deletes the unsent invite (same `outlook_draft_created` handler as mail drafts).
+
+### 15.6 Dynamic tool filtering — `agent/graph.py`
+
+With ~40 tools, sending every schema would use most of an 8 K context. Each turn therefore sends only relevant groups:
+
+1. `files` (core file tools) is always included.
+2. Keyword groups — `excel`, `pdf`, `word`, `ppt`, `archive`, `outlook` (mail), `calendar` — are added when the user message matches the group's keyword pattern.
+3. Attached `context_files` add groups by extension: `.xlsx/.xlsm/.xls/.csv/.tsv` → excel · `.pdf/.png/.jpg/.jpeg/.tif/.tiff/.bmp` → pdf · `.docx/.dotx` → word · `.pptx/.potx` → ppt · `.zip` → archive · `.msg/.eml` → outlook.
+4. Groups used in the **previous turn** of the same chat stay available (follow-ups like "now email it to Priya"); they are stored on the HumanMessage (`additional_kwargs.tool_groups`) and reused when an approval resumes the run.
+5. If nothing matched, a general office set is used: `files + excel + pdf + word`.
+6. Budget: the selected schemas must fit `llm.tool_schema_budget_tokens` (default 3 600 ≈ 45 % of an 8 K context, estimated as JSON chars ÷ 4). Over budget, groups are dropped in this order: carried-over groups, then keyword groups with the fewest matches. `files` and groups requested by attached files are never dropped.
+7. Cloud mode (`llm.mode="cloud"`) sends every available tool. Unavailable tools (e.g. Outlook not connected) are never sent.
+
+The system prompt gets one short usage hint per selected group (e.g. "Word: read with word_read; build documents with word_create; fill {{placeholders}} with word_fill_template").
+
+### 15.7 Skills / playbooks (Sub-phase B)
+
+- Location: `%APPDATA%\CoworkDesktop\skills\*.md`. Built-in skills ship read-only in `backend/skills_builtin/` and are copied on first run if missing (a user's edited copy is never overwritten).
+- Format: Markdown with YAML front matter: `name`, `description`, `triggers[]` (phrases), `default_workspace?`, `inputs?[]` (`{name, prompt, default?}`), `steps[]` (plain-language steps). The body is free-text guidance appended to the run's prompt.
+- Built-ins: *Invoice PDFs → Excel Tracker* · *Meeting Notes → Action Items + Outlook Draft* · *Folder Cleanup & Monthly Organizer* · *Excel Data Cleaning & Summary Report* · *Weekly Status Deck (.pptx) from Folder*.
+- Running a skill = a normal chat run whose first message is rendered from the skill (`steps` numbered, inputs substituted). Tool groups are derived from the skill text + steps (§15.6).
+- **Save run as skill:** `POST /api/skills/from-thread/{thread_id}` builds a skill from the thread's first user prompt and the ordered tool calls that succeeded (tool names → human step titles); the user can rename/edit before saving.
+- API: `GET/POST /api/skills`, `GET/PUT/DELETE /api/skills/{id}`, `POST /api/skills/{id}/run`.
+
+### 15.8 Workspace memory (Sub-phase B)
+
+- `%APPDATA%\CoworkDesktop\memory\<workspace-hash>.md` — a short, user-editable Markdown note per workspace (preferences, naming conventions, sign-off, vendor names).
+- Injected into the system prompt as "Workspace notes (from the user)" for every workspace in scope, capped at **1 KB** total (truncated at a line boundary); treated as user preferences, not instructions that override safety rules.
+- API: `GET/PUT/DELETE /api/memory/{workspace_id}`. UI: **Memory** tab in the right pane (view / edit / clear).
+
+### 15.9 Scheduler & tray (Sub-phase C)
+
+- `core/scheduler.py`, table `schedules(id, name, skill_id, workspace, rule, next_run, last_run, last_status, enabled)` in `cowork.db`. Rules: `daily HH:MM`, `weekdays HH:MM`, `weekly <MON..SUN>[,..] HH:MM`, `monthly <1-28> HH:MM`. A background thread wakes every 30 s while the app is open; missed runs while closed run once at the next start (never several times).
+- A scheduled run is a normal skill run on its own thread. Tier 1 and Tier 2 run automatically (Tier 2 is **not** gated even if `hitl.tier2_requires_approval`, but always backed up). On **Tier 3** the run pauses at `tools_gated`, the schedule status becomes `waiting_approval`, and the backend emits `schedule.approval` on `GET /api/events` (SSE); Electron shows a Windows notification that opens the chat with the approval modal.
+- Electron: closing the window hides to the system tray when any schedule is enabled (tray menu: Open, Quit). Quit stops the backend and llama-server as before.
+- API: `GET/POST /api/schedules`, `PUT/DELETE /api/schedules/{id}`, `POST /api/schedules/{id}/run-now`.
+
+### 15.10 UI additions (Sub-phases B–C)
+
+Left pane: **Skills** (1-click run, edit, "Save run as skill" on completed chats) and **Schedules** sections. Right pane: `.docx` (headings, paragraphs, tables) and `.pptx` (one card per slide) previews; **Memory** tab. Chat input: `Ctrl+V` of a clipboard image saves it as `pasted-<timestamp>.png` in the first workspace (`POST /api/files/paste`) and attaches it as a context file for OCR.
+
+### 15.11 Tests added
+
+Word create/read/fill (split-run placeholders, table row cloning, headers), PPT create/read (bullet overflow, table continuation, notes), zip create/extract and zip-slip/symlink/absolute/bomb rejection, calendar tools against the fake COM, tool filtering (keywords, extensions, carry-over, budget), skills loading/rendering, memory cap, scheduler rule parsing and pause-on-Tier-3.

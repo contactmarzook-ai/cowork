@@ -53,12 +53,14 @@ class ScriptedChatModel(BaseChatModel):
 
     script: list[Any] = []
     calls: list[list[BaseMessage]] = []
+    bound: list[list[str]] = []  # tool names offered on each bind_tools() (tests check filtering)
 
     @property
     def _llm_type(self) -> str:
         return "cowork-scripted"
 
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any):  # type: ignore[override]
+        self.bound.append([(t.get("function") or {}).get("name") for t in tools if isinstance(t, dict)])
         return self
 
     def _generate(self, messages: list[BaseMessage], stop=None, run_manager=None, **kwargs) -> ChatResult:

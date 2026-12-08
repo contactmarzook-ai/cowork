@@ -1,6 +1,6 @@
 # Cowork Desktop
 
-**An offline AI coworker for Windows.** Type what you need in plain English. Cowork Desktop does it with your files, your OneDrive folder, Excel, PDFs (including scanned ones) and Classic Outlook, all on your own PC.
+**An offline AI coworker for Windows.** Type what you need in plain English. Cowork Desktop does it with your files, your OneDrive folder, Excel, Word, PowerPoint, PDFs (including scanned ones), zip archives and Classic Outlook (mail and calendar), all on your own PC.
 
 > "Extract invoice totals from these scanned PDFs, update my Excel tracker, and draft an Outlook email with the summary."
 
@@ -52,18 +52,22 @@ IT can also build one installer that already contains the model: `.\scripts\buil
 | Excel / CSV | inspect sheets, read ranges, clean (trim, dedupe, fix types), filter, sort, group and total, calculated columns, merge files or lookups, write formatted sheets, edit cells (formulas protected) |
 | PDF & scans | text and tables from digital PDFs; **offline OCR** for scanned PDFs and images (png/jpg/tiff); merge, split, generate formatted PDF reports |
 | Classic Outlook | search the cached mailbox (sender, subject, body, dates, unread, attachments), read, save attachments, create drafts, move to folders, send (only with approval) |
+| Word (.docx) | read headings, paragraphs and tables; create memos, minutes and reports (optionally on your letterhead template); fill `{{placeholder}}` templates (letters, NOCs, invoices, contracts), including repeating table rows, without losing formatting |
+| PowerPoint (.pptx) | read slides, bullets, tables and speaker notes; build 16:9 decks (title, bullet, table, section and summary slides) or use your own template |
+| Zip archives | extract safely into a new folder (blocks path-traversal "zip-slip", symlinks and zip bombs); bundle files and folders into a .zip |
+| Outlook calendar | list meetings for today, this week, next week or custom dates; save **draft** meeting invites (sending asks you first) |
 
 | Safety tier | Examples | What happens |
 |---|---|---|
 | 1. Read | list, search, read, OCR, previews | Runs automatically |
-| 2. Create / edit | new report, add a sheet, save attachments, create a draft | Original backed up to `.cowork_history/`, then runs. **Undo** in the right pane |
-| 3. Destructive | delete, overwrite, send email, move mail | **Approval pop-up** with the exact files or recipients and a preview |
+| 2. Create / edit | new report, Word document or deck, add a sheet, extract a zip, save attachments, create a draft or invite | Original backed up to `.cowork_history/`, then runs. **Undo** in the right pane |
+| 3. Destructive | delete, overwrite, send email or invite, move mail | **Approval pop-up** with the exact files or recipients and a preview |
 
 ## How it works
 
 ```
 Electron + React UI ──HTTP/SSE (127.0.0.1, per-launch token)──► Python sidecar (FastAPI + LangGraph)
-  3-pane cowork UI                                          tools: files · Excel · PDF/OCR · Outlook
+  3-pane cowork UI                                          tools: files · Excel · Word · PowerPoint · PDF/OCR · zip · Outlook
                                                             safety: sandbox · backups · approvals
                                                                  │
                                                                  ├─► llama-server.exe (local GGUF model)
@@ -77,12 +81,12 @@ The full design is in **[SPEC.md](SPEC.md)**: API contracts, the SSE protocol, t
 ```
 backend/            Python 3.11 sidecar
   api/app.py        REST + SSE routes, auth, wiring
-  agent/            LangGraph graph (HITL tiers) and run/approval service
-  tools/            files.py · excel.py · pdf_ocr.py · outlook.py · preview.py · base.py
+  agent/            LangGraph graph (HITL tiers, per-turn tool filtering) and run/approval service
+  tools/            files.py (+zip) · excel.py · word.py · ppt.py · pdf_ocr.py · outlook.py (+calendar) · preview.py · base.py
   llm/              llama_manager.py · router.py · models.py (catalog/downloads) · mock.py
   security/         sandbox.py · backup.py (undo) · secrets.py (DPAPI)
   core/             settings, paths, db, errors
-  tests/            pytest suite (92 tests) + fake llama-server
+  tests/            pytest suite (125 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge
@@ -100,8 +104,8 @@ resources/bin/      llama-server.exe + DLLs (downloaded at build time)
 cd backend
 python3.11 -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest -q                                            # 92 tests (sandbox, undo, Excel, OCR, HITL, API…)
-python main.py --self-test                           # checks OCR, Excel, PDF and imports
+pytest -q                                            # 125 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API…)
+python main.py --self-test                           # checks OCR, Excel, PDF, Word, PowerPoint, zip and imports
 COWORK_DEV=1 python main.py --port 8765              # mock LLM if no llama-server is present
 
 # Frontend

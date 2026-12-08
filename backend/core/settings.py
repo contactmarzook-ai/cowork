@@ -38,6 +38,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         },
         "temperature": 0.2,
         "max_tool_iterations": 15,
+        "tool_schema_budget_tokens": 3600,
     },
     "hitl": {"tier2_requires_approval": False, "tier3_requires_approval": True},
     "models_dir": None,

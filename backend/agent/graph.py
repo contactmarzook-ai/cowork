@@ -11,9 +11,12 @@ rejection injects "User rejected" ToolMessages as if ``tools_gated`` had run.
 """
 from __future__ import annotations
 
+import json
+import re
 import uuid
 from dataclasses import dataclass, field
-from typing import Annotated, Any, Callable
+from pathlib import Path
+from typing import Annotated, Any, Callable, Iterable
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
@@ -24,12 +27,102 @@ from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
 from llm.router import parse_text_tool_calls, strip_think
-from tools.base import ToolContext, ToolResult, ToolSpec, classify_call, execute_call, summarize_call
+from tools.base import ToolContext, ToolResult, ToolSpec, available_specs, classify_call, execute_call, summarize_call
 
 GATED = "tools_gated"
 AUTO = "tools_auto"
 KEEP_FULL_TOOL_MSGS = 6
 OLD_TOOL_MSG_CHARS = 1200
+
+
+# ---------------------------------------------------------------------------
+# Dynamic tool filtering (SPEC §15.6): send only relevant tool schemas each turn
+# ---------------------------------------------------------------------------
+CORE_GROUP = "files"
+# Strong patterns name the app / file type explicitly (weight 3); weak ones are topical hints (weight 1).
+GROUP_KEYWORDS: dict[str, tuple[str, str]] = {
+    "excel": (r"excel|xlsx|xlsm|\bxls\b|csv|tsv|spreadsheet|workbook",
+              r"\bsheet|column|\brows?\b|pivot|tracker|ledger|budget|lookup|totals?\b|\bsum\b|average|group by|"
+              r"dedup|duplicates?|table"),
+    "pdf": (r"pdf|ocr|scanned|screenshot|\.png|\.jpe?g|tiff?",
+            r"\bscans?\b|image|photo|receipts?|invoices?|extract text"),
+    "word": (r"\bword\b|docx|dotx|\{\{|placeholder",
+             r"document|memo|minutes|letter|contract|\bnoc\b|template|agreement|proposal|report\b"),
+    "ppt": (r"powerpoint|pptx|potx|\bppt\b|slides?|deck|presentation", r"\bpitch\b|keynote"),
+    "archive": (r"\bzip\b|\.zip|unzip|archive", r"compress|bundle"),
+    "outlook": (r"outlook|e-?mails?|\bmail\b|inbox", r"drafts?\b|\bsend\b|attachments?|reply|sender|forward"),
+    "calendar": (r"calendar|invite|appointment|meetings? (today|tomorrow|this|next)|my meetings|book a meeting|"
+                 r"schedule a meeting|set up a meeting",
+                 r"meeting(?!\s*(notes|minutes))|agenda|\bevents?\b|availability|free slot|this week|next week"),
+}
+EXT_GROUPS: dict[str, str] = {
+    **{e: "excel" for e in (".xlsx", ".xlsm", ".xls", ".csv", ".tsv")},
+    **{e: "pdf" for e in (".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")},
+    **{e: "word" for e in (".docx", ".dotx", ".docm")},
+    **{e: "ppt" for e in (".pptx", ".potx", ".pptm")},
+    ".zip": "archive",
+    **{e: "outlook" for e in (".msg", ".eml")},
+}
+DEFAULT_GROUPS = ("excel", "pdf", "word")
+DEFAULT_SCHEMA_BUDGET_TOKENS = 3600
+
+
+@dataclass
+class ToolSelection:
+    groups: set[str]
+    reasons: dict[str, str]
+    est_tokens: int
+    dropped: list[str] = field(default_factory=list)
+
+
+def schema_tokens(specs: Iterable[ToolSpec]) -> int:
+    """Rough token estimate of the tool schemas sent to the model (JSON chars / 4)."""
+    return sum(len(json.dumps(s.schema(), separators=(",", ":"))) for s in specs) // 4
+
+
+def select_tools(text: str, context_files: Iterable[str] = (), previous: Iterable[str] = (),
+                 all_groups: bool = False, budget_tokens: int = DEFAULT_SCHEMA_BUDGET_TOKENS,
+                 specs: list[ToolSpec] | None = None) -> ToolSelection:
+    """Pick tool groups for one turn from the message, attached file extensions and the previous turn."""
+    pool = specs if specs is not None else available_specs(None)
+    present = {s.group for s in pool}
+    if all_groups:
+        return ToolSelection(set(present), {g: "cloud" for g in present}, schema_tokens(pool))
+    t = (text or "").lower()
+    reasons: dict[str, str] = {CORE_GROUP: "core"}
+    scores: dict[str, int] = {}
+    for f in context_files:
+        g = EXT_GROUPS.get(Path(str(f)).suffix.lower())
+        if g:
+            reasons[g] = "attached"
+    for g, (strong, weak) in GROUP_KEYWORDS.items():
+        n = 3 * len(re.findall(strong, t)) + len(re.findall(weak, t))
+        if n and g not in reasons:
+            reasons[g] = "keyword"
+            scores[g] = n
+    for g in previous or ():
+        reasons.setdefault(g, "previous")
+    if set(reasons) == {CORE_GROUP}:
+        for g in DEFAULT_GROUPS:
+            reasons[g] = "default"
+    groups = {g for g in reasons if g in present}
+
+    def cost(gs: set[str]) -> int:
+        return schema_tokens(s for s in pool if s.group in gs)
+
+    dropped: list[str] = []
+    est = cost(groups)
+    if est > budget_tokens:
+        order = sorted((g for g in groups if reasons[g] == "previous"), key=lambda g: g) + \
+            sorted((g for g in groups if reasons[g] in ("default", "keyword")),
+                   key=lambda g: (reasons[g] != "default", scores.get(g, 0)))
+        for g in order:
+            if est <= budget_tokens:
+                break
+            groups.discard(g)
+            dropped.append(g)
+            est = cost(groups)
+    return ToolSelection(groups, {g: reasons[g] for g in groups}, est, dropped)
 
 
 class AgentState(TypedDict, total=False):

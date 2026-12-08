@@ -199,3 +199,29 @@ def test_thread_listing_and_titles(container, agent):
     assert msgs[0] == {"role": "user", "content": "Summarize my invoices please", "context_files": []}
     agent.delete_thread(t)
     assert agent.list_threads() == []
+
+
+def test_tool_filtering_per_turn_and_kept_on_approval_resume(container, agent, workspace):
+    """Only relevant tool schemas are sent; an approval resumes with the same groups (SPEC §15.6)."""
+    import docx
+
+    docx.Document().save(str(workspace / "memo.docx"))  # exists → word_create is a Tier 3 overwrite
+    m = ScriptedChatModel(script=[[("word_create", {"output_path": "memo.docx", "title": "Memo",
+                                                    "content": "Hello **team**"})], "Updated memo.docx."],
+                          calls=[], bound=[])
+    container.agent.llm_override = lambda: m
+    t = agent.create_thread()["thread_id"]
+    ev = consume(agent.stream_chat(t, "Rewrite the Word memo"))
+    assert names(ev)[-2:] == ["approval.required", "run.paused"]
+    first = set(m.bound[0])
+    assert "word_create" in first and "list_dir" in first
+    assert not first & {"ppt_create", "zip_extract", "excel_transform", "outlook_list_events"}
+    assert "Tool tips" in m.calls[0][0].content and "word_fill_template" in m.calls[0][0].content
+    ap = ev[-2][1]
+    consume(agent.stream_approve(t, ap["approval_id"], "approve"))
+    assert set(m.bound[-1]) == first  # same tool set after the approval
+    # a follow-up turn keeps the previous groups and adds new ones
+    m.script = [[("list_dir", {"path": "."})], "ok"]
+    consume(agent.stream_chat(t, "now make slides from it"))
+    later = set(m.bound[-1])
+    assert "ppt_create" in later and "word_create" in later

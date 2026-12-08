@@ -92,20 +92,34 @@ class ToolSpec:
     available: Callable[[], bool] = lambda: True
 
     def schema(self) -> dict:
-        params = self.args_model.model_json_schema()
-        _strip_titles(params)
-        return {"type": "function", "function": {"name": self.name, "description": self.description,
-                                                 "parameters": params}}
+        if self._schema is None:
+            params = self.args_model.model_json_schema()
+            self._schema = {"type": "function", "function": {"name": self.name, "description": self.description,
+                                                             "parameters": compact_schema(params)}}
+        return self._schema
+
+    _schema: dict | None = field(default=None, repr=False, compare=False)
 
 
-def _strip_titles(obj: Any) -> None:
-    if isinstance(obj, dict):
-        obj.pop("title", None)
-        for v in obj.values():
-            _strip_titles(v)
-    elif isinstance(obj, list):
-        for v in obj:
-            _strip_titles(v)
+def compact_schema(obj: Any) -> Any:
+    """Shrink a Pydantic JSON schema for small-context local models (fewer tokens, same meaning):
+    drop titles and null defaults, and turn ``anyOf: [X, null]`` (Optional[X]) into plain ``X``."""
+    if isinstance(obj, list):
+        return [compact_schema(v) for v in obj]
+    if not isinstance(obj, dict):
+        return obj
+    obj = dict(obj)
+    obj.pop("title", None)
+    if "default" in obj and obj["default"] is None:
+        obj.pop("default")
+    any_of = obj.get("anyOf")
+    if isinstance(any_of, list):
+        non_null = [x for x in any_of if not (isinstance(x, dict) and x.get("type") == "null")]
+        if len(non_null) == 1 and len(non_null) < len(any_of):
+            obj.pop("anyOf")
+            merged = {**non_null[0], **obj}
+            obj = merged
+    return {k: compact_schema(v) for k, v in obj.items()}
 
 
 REGISTRY: dict[str, ToolSpec] = {}
@@ -249,6 +263,6 @@ def available_specs(groups: set[str] | None = None) -> list[ToolSpec]:
 
 def load_all_tools() -> dict[str, ToolSpec]:
     # importing registers the tools
-    from tools import excel, files, outlook, pdf_ocr  # noqa: F401
+    from tools import excel, files, outlook, pdf_ocr, ppt, word  # noqa: F401
 
     return REGISTRY

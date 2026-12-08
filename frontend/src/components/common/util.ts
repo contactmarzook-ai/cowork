@@ -28,7 +28,10 @@ export function fileIcon(name: string, isDir = false): string {
   if (['xlsx', 'xls', 'xlsm', 'csv'].includes(ext)) return '📊';
   if (ext === 'pdf') return '📕';
   if (['png', 'jpg', 'jpeg', 'tif', 'tiff', 'gif', 'bmp'].includes(ext)) return '🖼️';
-  if (['doc', 'docx', 'txt', 'md'].includes(ext)) return '📝';
+  if (['doc', 'docx', 'dotx', 'rtf'].includes(ext)) return '📘';
+  if (['ppt', 'pptx', 'potx'].includes(ext)) return '📙';
+  if (['zip', '7z', 'rar'].includes(ext)) return '🗜️';
+  if (['txt', 'md'].includes(ext)) return '📝';
   if (['msg', 'eml'].includes(ext)) return '✉️';
   return '📄';
 }

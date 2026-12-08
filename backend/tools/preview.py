@@ -110,10 +110,20 @@ def build_preview(path: Path | str | None, sheet: str | None = None) -> dict | N
             return out
         if ext in IMAGE_EXT:
             return {"kind": "image", "path": str(path), "data_url": image_data_url(path)}
-        if ext == ".docx":
-            from tools.files import read_docx_text
+        if ext in (".docx", ".dotx", ".docm"):
+            from tools.word import docx_preview
 
-            return text_preview(read_docx_text(path), str(path))
+            return docx_preview(path)
+        if ext in (".pptx", ".potx", ".pptm"):
+            from tools.ppt import pptx_preview
+
+            return pptx_preview(path)
+        if ext == ".zip":
+            import zipfile
+
+            with zipfile.ZipFile(path) as zf:
+                infos = [i for i in zf.infolist() if not i.is_dir()][:500]
+            return table_preview(["file", "bytes"], [[i.filename, i.file_size] for i in infos], str(path))
         if ext in TEXT_EXT or path.stat().st_size < 200_000 and _looks_text(path):
             return text_preview(path.read_text(encoding="utf-8", errors="replace"), str(path))
     except Exception as e:
