@@ -54,6 +54,8 @@ for pkg in (
         print(f"[backend.spec] skip {pkg}: {e}")
 
 hiddenimports += collect_submodules("uvicorn")
+# v1.8 hot folders (SPEC §23.1): watchdog picks its observer (Windows ReadDirectoryChangesW) at runtime
+hiddenimports += collect_submodules("watchdog")
 # MCP client SDK (SPEC §16): everything except mcp.cli (needs typer, which we do not ship)
 hiddenimports += collect_submodules("mcp", filter=lambda n: not n.startswith("mcp.cli"))
 datas += collect_data_files("mcp")
@@ -71,7 +73,8 @@ hiddenimports += [
     "tools.pdf_ocr", "tools.preview", "tools.word", "tools.ppt",
     "tools.mcp_client", "tools.office_live", "core.skills", "core.memory",
     "core.notify", "core.scheduler", "core.rag", "core.brand", "tools.batch",
-    "security.pii_guard", "tools.audio", "llm.speech_models", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
+    "security.pii_guard", "tools.audio", "llm.speech_models",
+    "core.hot_folders", "core.packs", "tools.diff_docs", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
 ]
 if sys.platform == "win32":
     hiddenimports += ["win32com", "win32com.client", "pythoncom", "pywintypes", "win32timezone", "win32crypt",

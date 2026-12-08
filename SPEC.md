@@ -1166,3 +1166,120 @@ Uncertain names and numbers are marked "(check)".
 - **The 6th skill:** it renders and selects audio + word + outlook within the budget.
 
 Frontend: `src/state/pii.test.ts` covers review → Mask & Send, Send Anyway, Cancel restoring the composer, and the notice text.
+
+## 23. v1.8 — Hot Folders, Document Diff, Role Packs & Prompt Gallery
+
+Request: `docs/roadmap/v1.8.md`.
+
+### 23.1 Hot folders — `backend/core/hot_folders.py`
+
+A hot folder runs a skill whenever a new file lands in a folder, for example "each new PDF in Inbox\Invoices → Invoice PDFs → Excel Tracker".
+
+**Rules** live in `cowork.db`:
+`hot_folders(id, name, folder_path, glob_pattern, skill_id, workspace_id, inputs_json, enabled, debounce_seconds, last_triggered_at, last_status, last_thread_id, last_file, created_at)`.
+
+Validation:
+- `folder_path` must exist inside an approved workspace. `workspace_id` is set from it.
+- The skill must exist.
+- `glob_pattern` is 1–200 chars, default `*`. Several patterns can be separated by `;`. A `**/` prefix watches subfolders.
+- `debounce_seconds` is 1–300, default 3.
+- The new file's path fills the skill's **first input**. The other inputs come from `inputs` or their defaults, and the rule must render (`render_skill`) with a sample path.
+
+**Watching.** A `watchdog` `Observer` runs while Star Desk is running, including while it sits in the tray. It has one watch per enabled rule (recursive only for `**/` patterns). Rules are re-armed whenever they change.
+- Triggers: file **created** and **moved-into** events. Modify events for a pending file also reset its timer, which covers OneDrive and browser downloads that write in steps.
+- **Ignored files:** names starting `~$` or `.~lock`; `*.tmp`, `*.part`, `*.crdownload`, `*.download`, `*.partial`; `desktop.ini`, `thumbs.db`; hidden files (leading `.`); anything under `.cowork_history`; folders. Files that don't match the pattern are ignored too.
+- **Debounce:** each new event for a path resets that path's timer to `debounce_seconds`.
+- **Readiness:** when the timer expires, the file must still exist, be **unlocked**, and have kept the same size since the previous check. On Windows, unlocked means it opens for read+write without a sharing violation; elsewhere it is an `open` probe. If it isn't ready, it is re-checked after another debounce interval, for up to 10 minutes, after which it is dropped with a log entry.
+- Each file triggers at most once per rule while its size and mtime are unchanged.
+
+**Run.** The rule's skill runs on a new thread titled `📂 <rule>: <file name>` (`source=hot_folder`), exactly like a scheduled run (§20.1):
+- Tier 1 and Tier 2 run without asking, with normal backups and Undo.
+- **Tier 3 pauses** and sends a Windows notification (`approval`) that opens the chat.
+- A failure notifies `failed`. A finished run notifies `done` ("📂 <rule> processed <file>").
+
+Runs of the same rule are serialized. *Pause Schedules* (`scheduler.paused`) also pauses hot folders: events are dropped while paused.
+
+**API:**
+- `GET /api/hot-folders` lists rules with `running`, last status, last file and thread.
+- `POST /api/hot-folders` creates a rule.
+- `PATCH /api/hot-folders/{id}` edits a rule (name, folder, pattern, skill, inputs, enabled, debounce).
+- `DELETE /api/hot-folders/{id}` deletes a rule.
+- `POST /api/hot-folders/{id}/test {path}` runs a rule now on an existing file.
+
+**UI:** the Left Pane section **Schedules & Triggers** lists schedules and hot folders (📂 name · folder · pattern → skill, last status). It has **+ Hot folder**, which opens a form (name, folder picker, pattern, skill, debounce, enabled), plus enable toggle / edit / delete on each rule.
+
+### 23.2 Document diff & redline — `backend/tools/diff_docs.py`
+
+`compare_documents(old_path, new_path, output_path?)` (group `diff`).
+
+**Tier:**
+- 1 (`read`) with no `output_path`;
+- 2 (`create`) when writing a new `.docx` redline or `.xlsx` variance report;
+- 3 (`overwrite`) when `output_path` exists.
+
+**Extraction** is deterministic Python:
+- `.docx`: paragraphs in body order, plus table rows as `cell | cell`.
+- `.pdf`: the text layer, with the existing OCR fallback for scans. Lines are joined into paragraphs at blank lines, at sentence-ending lines followed by a capital/number, or at clause numbers.
+- `.txt` / `.md`: blank-line paragraphs.
+
+Text is normalized (Unicode NFKC, whitespace collapsed, smart quotes and dashes unified) before comparing, but the original text is kept for output. The **section** label is the nearest preceding heading: a Word Heading style, an ALL-CAPS line, or a clause number such as `12.3`.
+
+**Matching** uses `difflib.SequenceMatcher(autojunk=False)` over the normalized paragraph lists.
+- `equal` blocks are unchanged.
+- `replace` blocks are paired greedily by similarity: a pair with ratio ≥ 0.55 is **modified**; leftovers are **deleted** / **added**.
+- Modified pairs also get a word-level diff (`old_parts`, `new_parts`: `[text, changed]` runs).
+
+**Result:**
+- Counts: `added`, `deleted`, `modified`, `unchanged`.
+- `changes`: `[{type, section, old, new}]`, only the changed clauses, each text ≤ 600 chars, at most 80 changes for the model. This keeps local 3B–7B summarization short and accurate.
+- Preview: kind `docdiff`. It has `old_path`, `new_path`, counts, and rows `{type, section, old_parts, new_parts}`, and is rendered side by side in the Right Pane. Deletions are red strikethrough on the left, insertions green underline on the right, and unchanged context is collapsed to "… N unchanged paragraphs …".
+
+**Outputs:**
+- **Redline `.docx`:** a title, a legend and the counts, then the whole new document in order. Unchanged paragraphs are kept as plain text. Deleted paragraphs and words are red (`C00000`) strikethrough; inserted ones are green (`0A7F3F`) underline. The Brand Kit template is used if one is set.
+- **Variance `.xlsx`:** columns `Clause / Section | Change Type | Old Text | New Text`, with a header fill, frozen header and autofilter, wrapped text, and change types coloured (Added green, Deleted red, Modified amber).
+
+Writing is backed up and can be undone like other create/overwrite tools.
+
+**Selection keywords** (group `diff`): compare, diff, redline, changes between, what changed, track changes, version(s) of. A turn with two attached `.docx`/`.pdf` files and a comparison word also selects it.
+
+### 23.3 Role packs (`.stardesk-pack`) — `backend/core/packs.py`
+
+A pack is a zip file:
+- `manifest.json`: `{name, description, role, version, star_desk_min_version, skills: [ids], templates: [...], memory_template: bool}`.
+- `skills/<id>.md`.
+- `templates/*.docx|.dotx|.pptx|.potx` (optional).
+- `memory_template.md` (optional).
+
+**Export:** `POST /api/packs/export {name, description, role, version, skill_ids, include_brand_templates, memory_workspace_id?, output_dir}` → `{path, size_bytes, manifest}`. Skills are copied as they are. With `include_brand_templates`, the Brand Kit Word and PowerPoint templates are added. A memory workspace adds that workspace's memory text as `memory_template.md`. The file is named `<slug>-<version>.stardesk-pack`.
+
+**Import** has two steps.
+1. `POST /api/packs/import {path}` previews and writes nothing. It returns `{manifest, skills: [{id, name, exists, error?}], templates: [...], memory_template: preview-text, ignored: [...]}`.
+2. `POST /api/packs/import {path, confirm: true, overwrite: bool, apply_templates: bool, memory_workspace_id?}` installs:
+   - skills go into the user's skills folder (an existing id is overwritten only with `overwrite`, otherwise it gets a `-2` suffix);
+   - templates go to `%APPDATA%\StarDesk\packs\<slug>\templates\`, and with `apply_templates` they become the Brand Kit Word/PPT templates;
+   - the memory template goes into the chosen workspace's memory (appended under a heading if the memory already has text).
+
+**Security:**
+- The whole pack is **refused** if it isn't a zip, if any entry has an absolute path, a drive letter, `..`, a backslash or a symlink (zip-slip), or if any entry is an executable or script (`.exe .bat .cmd .com .ps1 .psm1 .vbs .js .jse .wsf .msi .scr .dll .py .pyc .sh .jar .lnk .reg .hta`).
+- It is also refused if it has more than 300 entries, a file over 20 MB, more than 60 MB in total, or a bad or missing manifest, or if it needs a newer Star Desk.
+- Other unexpected files are listed as `ignored` and never written. Every skill is parsed before anything is written.
+
+**UI:** Settings → **Skills & Templates** has **Export Role Pack…** (a form: name, role, version, description, skill checkboxes, include Brand Kit templates, include memory of a chosen workspace, output folder) and **Import Role Pack…** (file picker, then a preview modal listing skills new/overwrite, templates and the memory template, with Install / Cancel).
+
+### 23.4 Prompt Gallery & refreshable outputs (frontend)
+
+**Prompt Gallery:** an empty chat shows a grid of 12 prompt cards in 4 categories (Excel, Documents & PDFs, Email & Meetings, Presentations & Files). Examples are *Clean & Reconcile Excel*, *Extract Scanned PDFs*, *Compare Two Contracts*, *Draft Outlook Follow-Up* and *Build Weekly Deck*. Clicking a card puts its text into the chat box with `[placeholders]`, and the first placeholder is selected so typing replaces it. Nothing is sent automatically.
+
+**Refreshable outputs:** each run records its output files in `outputs(path, thread_id, prompt, display, created_at)`, keyed by normalized path, with the latest run winning. The Right Pane preview of a generated `.xlsx/.docx/.pptx/.pdf` with a known origin shows **↻ Refresh**.
+- `GET /api/outputs/origin?path=` returns `{thread_id, display}` or 404.
+- `POST /api/outputs/refresh {path}` streams SSE like `/api/chat/stream`. It reopens the origin thread and sends the original prompt again (a skill's rendered text included), plus: "Refresh: do this again with the current files in the workspace and save the result to <path> (replace the old version)." The chat shows "↻ Refresh <file>". Replacing the file is an overwrite, so the usual **Tier 3 approval** applies.
+
+### 23.5 Tests & packaging
+
+- `watchdog` is added to `requirements.txt` and to `backend.spec` (`collect_submodules("watchdog")`).
+- `tests/test_v18.py` covers:
+  - **Hot folders:** ignored and lock files; debounce reset; a locked or growing file waits; a single trigger per file; pause; validation; an end-to-end run with a real watchdog observer and a scripted model.
+  - **Documents:** the deterministic diff of two `.docx` files (added, deleted and modified clauses, sections), the redline `.docx` runs (strikethrough red, underline green), the variance `.xlsx`, a PDF pair, and tiers.
+  - **Packs:** export/import round trip, the preview, refusing zip-slip and executables, ignored extras, version gating, and skill conflicts.
+  - **Outputs:** origin recording and the refresh stream.
+- `--self-test` adds `hot_folders` (debounce + ignore + fake trigger), `diff` (docx pair → redline runs) and `packs` (round trip + rejecting a `.exe`).

@@ -42,7 +42,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -84,6 +84,14 @@ class Container:
         self.scheduler = Scheduler(self.db, self.settings,
                                    lambda sch: run_skill_schedule(self.agent, self.skills, self.settings, sch),
                                    notify=self.notify, validate=self._validate_schedule)
+        from core.hot_folders import HotFolders, run_hot_folder
+        from core.packs import PackService
+
+        self.packs = PackService(self.skills, self.memory, self.settings, d / "packs", VERSION)
+
+        self.hot = HotFolders(self.db, self.settings,
+                              lambda rule, path: run_hot_folder(self.agent, self.skills, self.settings, rule, path),
+                              notify=self.notify, validate=self._validate_hot_folder)
         from core import rag
 
         self.rag = rag.RagIndex(self.db, self.settings)
@@ -108,6 +116,15 @@ class Container:
         if rec.get("workspace_id") and not any(w["id"] == rec["workspace_id"] for w in self.settings.workspaces()):
             raise ValidationFailed("Unknown workspace")
         render_skill(sk, rec.get("inputs") or {})  # every input filled (or has a default)
+
+    def _validate_hot_folder(self, rec: dict) -> None:
+        sk = self.skills.skill(rec["skill_id"]) if rec.get("skill_id") else None
+        if sk is None:
+            raise ValidationFailed("Pick a skill for the hot folder")
+        inputs = dict(rec.get("inputs") or {})
+        if sk.inputs:
+            inputs[sk.inputs[0]["name"]] = str(Path(rec["folder_path"]) / "example.pdf")
+        render_skill(sk, inputs)  # the new file fills the first input; the rest must be filled or defaulted
 
     def clean_clipboard(self, days: int = 7) -> int:
         cutoff = time.time() - days * 86400
@@ -272,6 +289,53 @@ class SchedulePatch(BaseModel):
     enabled: Optional[bool] = None
 
 
+class RefreshIn(BaseModel):
+    path: str
+
+
+class PackExportIn(BaseModel):
+    name: str
+    description: str = ""
+    role: str = ""
+    version: str = "1.0.0"
+    skill_ids: list[str] = []
+    include_brand_templates: bool = False
+    memory_workspace_id: Optional[str] = None
+    output_dir: Optional[str] = None
+
+
+class PackImportIn(BaseModel):
+    path: str
+    confirm: bool = False
+    overwrite: bool = False
+    apply_templates: bool = False
+    memory_workspace_id: Optional[str] = None
+
+
+class HotFolderIn(BaseModel):
+    name: str
+    folder_path: str
+    glob_pattern: str = "*"
+    skill_id: str
+    inputs: dict[str, Any] = {}
+    enabled: bool = True
+    debounce_seconds: float = 3
+
+
+class HotFolderPatch(BaseModel):
+    name: Optional[str] = None
+    folder_path: Optional[str] = None
+    glob_pattern: Optional[str] = None
+    skill_id: Optional[str] = None
+    inputs: Optional[dict[str, Any]] = None
+    enabled: Optional[bool] = None
+    debounce_seconds: Optional[float] = None
+
+
+class HotFolderTestIn(BaseModel):
+    path: str
+
+
 class SchedulerStateIn(BaseModel):
     paused: bool
 
@@ -356,7 +420,9 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     async def lifespan(app: FastAPI):
         c.startup()
         c.scheduler.start()
+        c.hot.start()
         yield
+        c.hot.stop()
         await c.scheduler.stop()
         c.shutdown()
 
@@ -658,6 +724,16 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
                                   pii_decision=body.pii_decision)
         return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Thread-Id": tid})
 
+    # ---------------- refreshable outputs (SPEC §23.4) ----------------
+    @app.get("/api/outputs/origin")
+    def output_origin(path: str):
+        return c.agent.output_origin(path)
+
+    @app.post("/api/outputs/refresh")
+    def output_refresh(body: RefreshIn):
+        tid, gen = c.agent.stream_refresh(body.path)
+        return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Thread-Id": tid})
+
     @app.post("/api/chat/approve")
     def chat_approve(body: ApproveIn):
         gen = c.agent.stream_approve(body.thread_id, body.approval_id, body.decision, body.edited_args, body.comment)
@@ -767,12 +843,48 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
 
     @app.get("/api/schedules/state")
     def schedules_state():
-        return {"paused": c.scheduler.paused, "presets": PRESETS, "has_enabled": c.scheduler.has_enabled()}
+        return {"paused": c.scheduler.paused, "presets": PRESETS, "has_enabled": c.scheduler.has_enabled() or c.hot.has_enabled()}
 
     @app.put("/api/schedules/state")
     def schedules_set_state(body: SchedulerStateIn):
         c.scheduler.set_paused(body.paused)
         return schedules_state()
+
+    # ---------------- role packs (SPEC §23.3) ----------------
+    @app.post("/api/packs/export")
+    def packs_export(body: PackExportIn):
+        return c.packs.export(body.model_dump())
+
+    @app.post("/api/packs/import")
+    def packs_import(body: PackImportIn):
+        if not body.confirm:
+            return c.packs.preview(body.path)
+        return c.packs.install(body.path, body.overwrite, body.apply_templates, body.memory_workspace_id)
+
+    # ---------------- hot folders (SPEC §23.1) ----------------
+    @app.get("/api/hot-folders")
+    def hot_list():
+        return c.hot.list()
+
+    @app.post("/api/hot-folders")
+    def hot_create(body: HotFolderIn):
+        return c.hot.create(body.model_dump())
+
+    @app.patch("/api/hot-folders/{hid}")
+    def hot_update(hid: str, body: HotFolderPatch):
+        return c.hot.update(hid, body.model_dump(exclude_none=True))
+
+    @app.delete("/api/hot-folders/{hid}", status_code=204)
+    def hot_delete(hid: str):
+        c.hot.delete(hid)
+        return Response(status_code=204)
+
+    @app.post("/api/hot-folders/{hid}/test", status_code=202)
+    def hot_test(hid: str, body: HotFolderTestIn):
+        rule = c.hot.get(hid)
+        p = c.sandbox.resolve(body.path, must_exist=True)
+        threading.Thread(target=c.hot._safe_run, args=(rule, str(p)), daemon=True).start()
+        return {"started": True}
 
     @app.post("/api/schedules")
     def schedules_create(body: ScheduleIn):

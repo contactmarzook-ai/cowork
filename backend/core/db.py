@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS pii_vault (
   thread_id TEXT NOT NULL, placeholder TEXT NOT NULL, category TEXT, value TEXT NOT NULL,
   PRIMARY KEY (thread_id, placeholder)
 );
+CREATE TABLE IF NOT EXISTS outputs (
+  path_key TEXT PRIMARY KEY, path TEXT NOT NULL, thread_id TEXT, prompt TEXT, display TEXT, context_json TEXT,
+  created_at TEXT
+);
 CREATE TABLE IF NOT EXISTS pii_exempt (
   thread_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (thread_id, value)
 );

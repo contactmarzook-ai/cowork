@@ -61,6 +61,9 @@ GROUP_KEYWORDS: dict[str, tuple[str, str]] = {
             r"\bfind\b|search|look up|policy|policies|clause|cite|sources?|according to|what does .* say"),
     "audio": (r"\b(audio|recordings?|recorded|voice ?notes?|voice memos?|transcri\w*|mp3|wav|m4a|ogg|podcast)\b",
               r"\bcall recording|dictation|listen"),
+    "diff": (r"\bcompare\b|\bcomparison\b|\bdiff\b|redline|red-line|what (has |have )?changed|changes between|"
+             r"track(ed)? changes|differences? between",
+             r"\bversions?\b|\brevised\b|\bold and new\b|\bv\d\b"),
     "calendar": (r"calendar|invite|appointment|meetings? (today|tomorrow|this|next)|my meetings|book a meeting|"
                  r"schedule a meeting|set up a meeting",
                  r"meeting(?!\s*(notes|minutes))|agenda|\bevents?\b|availability|free slot|this week|next week"),

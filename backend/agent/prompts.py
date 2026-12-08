@@ -35,6 +35,8 @@ GROUP_HINTS = {
            "page/slide/sheet in the answer. If nothing is indexed, use search_files.",
     "audio": "Recordings: audio_transcribe gives timestamped text (offline); then summarize, or use word_create / "
              "outlook_create_draft for minutes and follow-ups.",
+    "diff": "Two versions of a document: compare_documents returns only the changed clauses (add output_path "
+            "for a redline .docx or .xlsx changes table); summarize the changes by section.",
     "calendar": "Calendar: outlook_list_events (today/this_week/…); outlook_create_draft_invite saves an UNSENT invite.",
     "office_live": "Live Office: office_get_active_context shows what is open. Edits appear in the open file at once; "
                    "never save (office_live_save) unless the user asked.",

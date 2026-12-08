@@ -329,6 +329,62 @@ class AgentService:
         return system_prompt(self.settings.workspaces(), context, ok, reason, qwen3, groups, live, notes)
 
     # ------------------------------------------------------------------
+    # refreshable outputs (SPEC §23.4)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _path_key(path: str) -> str:
+        import os
+
+        try:
+            p = str(Path(path).expanduser().resolve())
+        except OSError:
+            p = str(path)
+        return os.path.normcase(os.path.normpath(p))
+
+    def _record_outputs(self, tid: str, outputs: list[str], state) -> None:
+        """Remember which prompt produced each output file, so the preview can offer ↻ Refresh."""
+        human = next((m for m in reversed((state.values or {}).get("messages", [])) if isinstance(m, HumanMessage)),
+                     None)
+        if human is None or not isinstance(human.content, str):
+            return
+        kw = human.additional_kwargs or {}
+        prompt = kw.get("refresh_of") or human.content
+        display = kw.get("refresh_display") or kw.get("display") or human.content
+        ctx_json = json.dumps(kw.get("context_files") or [])
+        for o in outputs:
+            self.db.execute("INSERT OR REPLACE INTO outputs(path_key,path,thread_id,prompt,display,context_json,"
+                            "created_at) VALUES (?,?,?,?,?,?,?)",
+                            (self._path_key(o), o, tid, prompt, display, ctx_json, now_iso()))
+
+    def output_origin(self, path: str) -> dict:
+        r = self.db.one("SELECT * FROM outputs WHERE path_key=?", (self._path_key(path),))
+        if not r or not self.db.one("SELECT 1 AS x FROM threads WHERE thread_id=?", (r["thread_id"],)):
+            raise NotFound("No Star Desk run is known to have created this file")
+        return {"path": r["path"], "thread_id": r["thread_id"], "display": r["display"], "created_at": r["created_at"]}
+
+    def stream_refresh(self, path: str) -> tuple[str, Iterator[str]]:
+        """Run the prompt that produced ``path`` again on its thread, against the current files.
+        Replacing the existing file is an overwrite, so it waits for Tier 3 approval as usual."""
+        r = self.db.one("SELECT * FROM outputs WHERE path_key=?", (self._path_key(path),))
+        if not r:
+            raise NotFound("No Star Desk run is known to have created this file")
+        self.sandbox.resolve(r["path"])  # still inside an approved workspace
+        tid = r["thread_id"]
+        if not self.db.one("SELECT 1 AS x FROM threads WHERE thread_id=?", (tid,)):
+            raise NotFound("The chat that created this file was deleted")
+        name = Path(r["path"]).name
+        message = (r["prompt"] + f"\n\nRefresh: do this again with the current files in the workspace and save the "
+                   f"result to {r['path']} (replace the old version).")
+        try:
+            ctx_files = [f for f in json.loads(r["context_json"] or "[]") if Path(f).exists()]
+        except ValueError:
+            ctx_files = []
+        display = f"↻ Refresh {name}"
+        gen = self.stream_chat(tid, message, ctx_files, display=display,
+                               _extra_kwargs={"refresh_of": r["prompt"], "refresh_display": r["display"]})
+        return tid, gen
+
+    # ------------------------------------------------------------------
     # PII guard (cloud mode only, SPEC §22.1)
     # ------------------------------------------------------------------
     def _vault(self, tid: str) -> pii.Vault:
@@ -402,7 +458,7 @@ class AgentService:
     def stream_chat(self, tid: str, message: str, context_files: list[str] | None = None,
                     live_office_context: dict | None = None, display: str | None = None,
                     auto_tier2: bool = False, source: str | None = None,
-                    pii_decision: str | None = None) -> Iterator[str]:
+                    pii_decision: str | None = None, _extra_kwargs: dict | None = None) -> Iterator[str]:
         """``display``: what the chat shows as the user's message (skills show '▶ <name>', SPEC §15.7).
         ``auto_tier2``: run Tier 2 without asking even if the setting says ask (scheduled runs, SPEC §20.1);
         Tier 3 always waits for the user. ``source``: chat | skill | schedule (stored on the thread).
@@ -437,6 +493,7 @@ class AgentService:
                   "tool_groups": sorted(groups) if groups else []}
         if live:
             kwargs["live_office"] = live
+        kwargs.update(_extra_kwargs or {})
         human = HumanMessage(content=text, additional_kwargs=kwargs)
         return self._run(tid, {"messages": [human], "pending": [], "iteration": 0}, groups, context,
                          repair="The user sent a new message instead of answering this request.", live=live,
@@ -602,6 +659,8 @@ class AgentService:
                 final = strip_think(m.content) if isinstance(m.content, str) else str(m.content)
                 break
         outputs = [o for o in outputs if Path(o).exists()]
+        if outputs:
+            self._record_outputs(tid, outputs, state)
         self._append_search(tid, final)
         emit("message.final", {"text": final, "outputs": outputs})
         masked_notice()

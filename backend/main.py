@@ -285,6 +285,71 @@ def self_test() -> int:
         model_dir = audio_mod.active_speech_model(settings)
         ok = len(samples) == 16000 and (model_dir is not None or (not r.ok and "Settings → Models" in r.summary))
         results["audio"] = "ok" if ok else f"failed: {len(samples)} samples / {r.summary}"
+        # Hot folders (SPEC §23.1): ignore lock/temp files, debounce, wait for unlock, trigger once
+        from core.hot_folders import HotFolders, is_ignored
+
+        hdb = Database(tmp / "hot.db")
+        hws = tmp / "hotws"
+        (hws / "In").mkdir(parents=True)
+        hsettings = Settings(tmp / "hot_config.json")
+        hsettings.add_workspace(str(hws), "hot", "local")
+        hm = HotFolders(hdb, hsettings, lambda rule, path: (None, "ok", ""))
+        fired: list = []
+        hm._start = lambda rule, path: fired.append(Path(path).name)
+        hm.lock_check = lambda p: False
+        hr = hm.create({"name": "In", "folder_path": str(hws / "In"), "glob_pattern": "*.pdf", "skill_id": "x"})
+        (hws / "In" / "a.pdf").write_bytes(b"%PDF")
+        hm.feed(hr, str(hws / "In" / "a.pdf"), now=0)
+        hm.feed(hr, str(hws / "In" / "~$a.pdf"), now=0)
+        hm.process_due(now=3.5)  # first check records the size
+        hm.process_due(now=10)
+        ok = fired == ["a.pdf"] and is_ignored("x.tmp") and is_ignored("~$x.docx")
+        results["hot_folders"] = "ok" if ok else f"failed: {fired}"
+        import watchdog.observers  # noqa: F401  (bundled file watcher)
+        # Document diff (SPEC §23.2): two .docx versions → changed clauses + redline runs
+        import docx as _docx
+
+        def _mk(p, paras):
+            dd = _docx.Document()
+            for t in paras:
+                dd.add_paragraph(t)
+            dd.save(p)
+            return p
+
+        dold = _mk(tmp / "v1.docx", ["1. Pay within 30 days.", "2. Notice is 60 days.", "3. Liability is capped at fees paid."])
+        dnew = _mk(tmp / "v2.docx", ["1. Pay within 45 days.", "2. Notice is 60 days.", "4. Either party may assign this agreement."])
+        r = execute_call(ctx, "compare_documents", {"old_path": str(dold), "new_path": str(dnew),
+                                                    "output_path": str(tmp / "redline.docx")})
+        runs = [(rr.text, bool(rr.font.strike), bool(rr.font.underline))
+                for pp in _docx.Document(str(tmp / "redline.docx")).paragraphs for rr in pp.runs] if r.ok else []
+        c = r.data["counts"] if r.ok else {}
+        ok = (r.ok and (c.get("modified"), c.get("added"), c.get("deleted")) == (1, 1, 1)
+              and any("30" in t and s and not u for t, s, u in runs) and any("45" in t and u and not s for t, s, u in runs))
+        results["diff"] = "ok" if ok else f"failed: {r.summary}"
+        # Role packs (SPEC §23.3): export → import round trip; a pack with a program inside is refused
+        import zipfile as _zip
+
+        from core.errors import ValidationFailed as _VF
+        from core.memory import MemoryStore as _Mem
+        from core.packs import PackService
+
+        psk = SkillStore(tmp / "pack_skills")
+        psk.install_builtins()
+        ps = PackService(psk, _Mem(tmp / "pack_mem"), Settings(tmp / "pack_config.json"), tmp / "packs", "1.8.0")
+        exp = ps.export({"name": "Self test", "skill_ids": ["weekly-status-deck"]})
+        psk.delete("weekly-status-deck")
+        inst = ps.install(exp["path"])
+        evil = tmp / "evil.stardesk-pack"
+        with _zip.ZipFile(evil, "w") as zf:
+            zf.writestr("manifest.json", '{"name": "x"}')
+            zf.writestr("skills/run.exe", "MZ")
+        try:
+            ps.preview(str(evil))
+            refused = False
+        except _VF:
+            refused = True
+        ok = inst["skills"] == ["weekly-status-deck"] and refused
+        results["packs"] = "ok" if ok else f"failed: {inst} refused={refused}"
         import langgraph  # noqa: F401
         import langchain_openai  # noqa: F401
         import fastembed  # noqa: F401  (v1.6 RAG: ONNX embedding runtime bundled)
