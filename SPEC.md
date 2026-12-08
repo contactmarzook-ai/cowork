@@ -1485,3 +1485,38 @@ Owner's request: a sparkle icon in the spirit of a four-pointed AI "sparkle", bu
 - Vitest `state/icon.test.ts`: `StarMark` paths and colours match `build/icon.svg` and `public/favicon.svg`; the `.ico` directory is valid, every entry is a PNG of the declared size, and 16/24/32/48/256 are present; `icon.png` 512, tray 16 and 32; `electron-builder.yml` uses `icon.ico` and ships the tray files; all three pages link the favicon; no ★ glyph left in the header or pill.
 - Electron/xvfb, light and dark: starting screen, header, pill and Quick-Prompt show the mark; the favicon loads; `nativeImage` loads `tray.png` with scale factors 1 and 2; the log shows `tray ready`; no page errors.
 - CI builds the Windows installer with the new `.ico`.
+
+
+## 26. v1.10 — Live Meeting Recorder & Auto-MoM
+
+Record a Teams desktop, Google Meet (browser) or Zoom call on this PC, then turn it into minutes, a Word document and an Outlook draft — all offline. Builds on v1.7's `audio_transcribe`, Whisper model management and the *Meeting Recording → Minutes & Outlook Draft* skill.
+
+### 26.1 Dual-channel capture — `backend/core/meeting_recorder.py`
+- `PyAudioWPatch==0.2.12.9; sys_platform == "win32"` (requirements + `backend.spec`); no virtual audio driver.
+- Two 16-bit PCM WAVs in `%APPDATA%\StarDesk\recordings\<session_id>\`: `others.wav` = WASAPI loopback of the default speakers/headset (`get_default_wasapi_loopback()`), `me.wav` = the default microphone; each at its device's own rate (≤ 2 channels). Plus `session.json` (status `recording` → `recorded`).
+- **Aligned timelines:** loopback delivers no frames while nothing plays, so each `ChannelWriter` pads silence against the wall clock (gap > 0.25 s) and both files are padded to the same length on Stop.
+- Record-to-disk only during the call (no live transcription) to keep CPU free on 8–16 GB laptops.
+- Safety: one recording at a time; ≥ 500 MB free to start; auto-stop after `meetings.max_minutes` (default 240, 5–600); app quit stops and flushes the recording first; a session left `recording` by a crash is **recovered** at the next start (WAV headers repaired from the file size).
+- `COWORK_DEMO_AUDIO=1`, or no PyAudioWPatch (non-Windows), uses a demo backend that records silence (dev, CI, screenshots).
+
+### 26.2 Transcription & speaker-labelled merge — `backend/tools/audio.py`
+- `audio_transcribe` accepts a **meeting folder** (`me.wav` / `others.wav`); no new tool, so the tool-schema budget is unchanged. The recordings folder is a read-only sandbox root.
+- Each channel is transcribed separately (faster-whisper CPU int8, `vad_filter`), progress streams as `tool.progress` ("Transcribing the meeting (Others) — 00:12:30 of 00:45:00").
+- `merge_segments`: interleave by start time, label `[Me]` / `[Others]`; join same-speaker lines < 2 s apart; drop a `Me` segment that overlaps an `Others` segment with ≥ 75 % similar words (speaker echo into the mic without headphones).
+- Writes `transcript.md` (`[hh:mm:ss] [Me] …`) in the recording folder and reuses it next time; `meetings.delete_audio_after` deletes the WAVs once transcribed.
+
+### 26.3 Desktop integration
+- **Start/stop** from the header **Record meeting** button, the global shortcut (default **Ctrl+Alt+R**, configurable — not Ctrl+Shift+R, which browsers use for hard reload), the tray menu, or right-clicking the floating pill (menu: Record meeting / Stop & Summarize / Stop without minutes / Quick-Prompt / Open Star Desk).
+- First start shows a native reminder *"Tell everyone in the meeting before you record"* with **Don't show this again** (desktop pref `meetingConsent`; Settings can show it again).
+- While recording, the pill is always visible (even with no Office file open) as a **red pulsing timer** (`● REC 04:12`); click = **Stop & Summarize**. The header and Quick-Prompt bar show the same timer with Stop & Summarize. Closing the window during a recording keeps it running in the tray.
+- **Auto-MoM:** on Stop & Summarize the main window opens and runs the minutes skill on the recording (queued if a task is still running): transcript preview in the right pane → minutes `.docx` (Brand Kit, Tier 2) in `<approved folder>\Meeting minutes\` → Classic Outlook draft with the document attached (never sent without Tier 3 approval).
+- The built-in skill gained optional inputs `recipients` (default: leave To empty) and `save_to`, and explains `[Me]` / `[Others]`. Unedited older copies are upgraded automatically (`skills_builtin/_superseded.json` lists their hashes); edited copies are left alone.
+- **Settings → Meeting recorder:** detected microphone and speaker devices, the shortcut, folder for minutes, auto-stop length, delete audio after transcription, recent recordings (Make minutes / Show in folder / Delete).
+
+### 26.4 API
+`GET /api/meetings/devices` · `POST /api/meetings/start` → `{session_id, started_at, folder, mode, channels}` · `POST /api/meetings/stop` → `{session_id, duration_sec, files, …}` · `GET /api/meetings/status` → `{state: idle|recording|transcribing, elapsed_sec, …}` · `GET /api/meetings` · `DELETE /api/meetings/{id}` · `POST /api/meetings/{id}/prepare` → the minutes skill and its inputs. Settings `meetings: {max_minutes, delete_audio_after, minutes_workspace_id}`.
+
+### 26.5 Verification
+- pytest `test_meetings.py` (15): wall-clock padding; demo start/stop/status/sessions/delete; auto-stop and shutdown flush; crash recovery; WASAPI backend with a fake `pyaudiowpatch` (two callback streams, per-device rates); unavailable devices; merge (labels, joining, echo removal); meeting-folder transcription with progress + cache; delete-audio option; no-model message; API flow + Auto-MoM hand-off; prepare without folder/skill; settings validation; built-in upgrade; self-test.
+- `--self-test`: `meeting_recorder` (demo capture → equal-length WAVs → merged transcript; `pyaudiowpatch` import on Windows).
+- Vitest `meeting.test.ts`; Electron/xvfb in light and dark with demo audio: consent once, pill timer, header timer, Settings, Stop & Summarize → minutes skill run, pill hidden after stop, no page errors.

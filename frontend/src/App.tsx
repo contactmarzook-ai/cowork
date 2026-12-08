@@ -15,6 +15,7 @@ import { SkillEditorModal, SkillRunModal } from './components/skills/SkillModals
 import { StarMark } from './components/common/StarMark';
 import { useApp } from './state/app';
 import { useChat } from './state/chat';
+import { summarizeRecording } from './state/meeting';
 import { useSchedules } from './state/schedules';
 import { useUi } from './state/ui';
 
@@ -54,6 +55,8 @@ export default function App() {
 
   // "Expand in Full App" from the Quick-Prompt bar
   useEffect(() => window.cowork?.onOpenThread?.((id) => void useChat.getState().openThread(id)), []);
+  // Auto-MoM: Stop & Summarize (pill, header, tray, hotkey) hands the recording to the minutes skill (SPEC §26.3)
+  useEffect(() => window.cowork?.meeting?.onSummarize((sid) => void summarizeRecording(sid)), []);
 
   useEffect(() => {
     const off = window.cowork?.onBackendStatus(setBackendStatus);

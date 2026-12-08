@@ -1,6 +1,7 @@
 """Skills / playbooks (SPEC §15.7): Markdown files with YAML front matter in <data>/skills/."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -158,13 +159,33 @@ class SkillStore:
     def _manifest(self) -> Path:
         return self.dir / ".installed.json"
 
+    def _superseded(self) -> dict[str, list[str]]:
+        try:
+            return json.loads((self.builtin_dir / "_superseded.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
     def install_builtins(self) -> list[str]:
-        """Copy built-ins that were never installed. Edited or deleted ones are left alone."""
+        """Copy built-ins that were never installed. Edited or deleted ones are left alone.
+
+        An installed copy that is byte-for-byte an older release of a built-in (listed by hash in
+        ``_superseded.json``) was never edited by the user, so it is replaced by the new release.
+        """
         try:
             done = set(json.loads(self._manifest().read_text(encoding="utf-8")))
         except (OSError, ValueError):
             done = set()
         added = []
+        for sid, hashes in self._superseded().items():
+            target, src = self.dir / f"{sid}.md", self.builtin_dir / f"{sid}.md"
+            if target.is_file() and src.is_file():
+                try:
+                    cur = hashlib.sha256(target.read_text(encoding="utf-8").replace("\r\n", "\n").encode()).hexdigest()
+                except OSError:
+                    continue
+                if cur in hashes:
+                    shutil.copyfile(src, target)
+                    added.append(sid)
         for sid in self._builtin_ids():
             if sid in done:
                 continue

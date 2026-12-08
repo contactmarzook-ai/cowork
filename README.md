@@ -151,6 +151,14 @@ Run any skill on a schedule from the left pane: **Every weekday at 09:00**, **Ev
 |---|---|---|
 | ![](docs/screenshots/53-audit-log.png) | ![](docs/screenshots/54-run-inspector-dark.png) | ![](docs/screenshots/55-diagnostics-dark.png) |
 
+### Record a meeting → minutes (v1.10)
+
+Click **Record meeting** in the header (or press **Ctrl+Alt+R**, use the tray menu, or right-click the floating button) during a Teams, Google Meet or Zoom call. Star Desk records your microphone and the meeting sound on this PC — no extra drivers — and the floating button turns into a red timer. Click it to **Stop & Summarize**: the call is transcribed offline with **[Me]** / **[Others]** labels, then the minutes skill writes a branded Word document (decisions, action items with owners and dates) into *Meeting minutes* in your folder and creates an Outlook draft with it attached. Nothing is sent without your approval and nothing is uploaded. Always tell participants before recording; Star Desk reminds you the first time. Settings → **Meeting recorder** shows the detected devices and recent recordings, and can delete the audio once it is transcribed.
+
+| Recording (header) | Floating button while recording | Stop & Summarize → minutes | Settings → Meeting recorder (dark) |
+|---|---|---|---|
+| ![](docs/screenshots/70-record-header.png) | ![](docs/screenshots/71-pill-recording.png) | ![](docs/screenshots/72-auto-mom.png) | ![](docs/screenshots/73-settings-meeting-recorder-dark.png) |
+
 ### New icon
 
 Star Desk now has a golden, glowing four-pointed sparkle as its icon: on the taskbar, desktop and Start-menu shortcuts, the installer, the system tray, notifications, the window header and the floating Office button. Small sizes (the 16-pixel tray icon) are drawn separately so they stay crisp.
@@ -186,7 +194,7 @@ backend/            Python 3.11 sidecar
   core/             settings, paths, db, errors · skills.py (playbooks) · memory.py (workspace notes)
                     scheduler.py · hot_folders.py (v1.8 watch folders) · packs.py (v1.8 .stardesk-pack)
   skills_builtin/   the 5 built-in skills (copied to %APPDATA%\StarDesk\skills on first start)
-  tests/            pytest suite (297 tests) + fake llama-server
+  tests/            pytest suite (312 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge
@@ -247,6 +255,7 @@ It needs `backend/.venv`, Playwright with Chromium, and FFmpeg on `PATH`. The sc
 - Settings, history index and chats: `%APPDATA%\StarDesk\` (moved automatically from `%APPDATA%\CoworkDesktop\` on the first start after the rename). Models: `%APPDATA%\StarDesk\models\`. Logs: `%APPDATA%\StarDesk\logs\`.
 - Backups for Undo live in `%APPDATA%\StarDesk\history\<workspace id>\`, outside your folders (before v1.5 they were in a hidden `.cowork_history` folder inside each workspace; those older backups can still be undone). They are kept 30 days or up to 2 GB per workspace.
 - The semantic search index lives in `cowork.db` and the embedding model in `%APPDATA%\StarDesk\embeddings\`; nothing is uploaded. Removing a folder (or its index) deletes its index entries.
+- Meeting recordings (`me.wav`, `others.wav`, `transcript.md`) are kept in `%APPDATA%\\StarDesk\\recordings\\` until you delete them in Settings → Meeting recorder (or the audio automatically after transcription, if you choose).
 - Meeting transcripts are cached in `%APPDATA%\StarDesk\transcripts\` and speech models live in `%APPDATA%\StarDesk\models\whisper\`; audio never leaves the PC.
 - In online mode the privacy guard keeps a per-chat placeholder map (`[PAN_1]` → value) in `cowork.db` so answers can show real values; it is deleted with the chat.
 - Pasted screenshots are saved in `%APPDATA%\StarDesk\clipboard_uploads\` and deleted after 7 days.

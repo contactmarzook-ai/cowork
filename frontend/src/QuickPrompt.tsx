@@ -4,6 +4,7 @@ import { api, errMsg, resolveConnection } from './api/client';
 import { clipboardImage, uploadPastedImage } from './api/paste';
 import type { ApprovalPayload } from './api/types';
 import { StarMark } from './components/common/StarMark';
+import { fmtTimer, useMeeting } from './state/meeting';
 import { APP_ICON, liveContextFrom, useOfficeActive } from './live/office';
 
 interface Step {
@@ -15,6 +16,7 @@ interface Step {
 }
 
 export function QuickPrompt() {
+  const meeting = useMeeting();
   const [connected, setConnected] = useState(false);
   const [text, setText] = useState('');
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -213,6 +215,18 @@ export function QuickPrompt() {
           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-500">
             {!connected ? 'Connecting…' : active && !active.available ? 'Live Office needs Windows + Office' : 'No Office file open'}
           </span>
+        )}
+        {meeting.state === 'recording' && (
+          <button
+            className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 font-medium text-white"
+            style={{ WebkitAppRegion: 'no-drag' } as any}
+            onClick={() => void window.cowork?.meeting?.stop(true)}
+            title="Stop the recording and make the minutes"
+            data-testid="quick-recording"
+          >
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+            <span className="tabular-nums">{fmtTimer(meeting.elapsedMs)}</span> · Stop &amp; Summarize
+          </button>
         )}
         <span className="ml-auto text-slate-400">Esc to hide</span>
       </div>

@@ -26,7 +26,51 @@ export interface CoworkBridge {
     resize(height: number): Promise<void>;
     onShown(cb: () => void): () => void;
   };
-  pill?: { click(): Promise<void>; onState(cb: (s: { label: string | null }) => void): () => void };
+  pill?: { click(): Promise<void>; menu?(): Promise<void>; onState(cb: (s: { label: string | null }) => void): () => void };
+  // live meeting recorder (SPEC §26.3)
+  meeting?: {
+    get(): Promise<MeetingState>;
+    start(): Promise<MeetingState>;
+    stop(summarize?: boolean): Promise<MeetingState>;
+    onState(cb: (s: MeetingState) => void): () => void;
+    onSummarize(cb: (sessionId: string) => void): () => void;
+  };
+}
+
+export interface MeetingState {
+  state: 'idle' | 'recording' | 'transcribing';
+  session_id: string | null;
+  started_at: string | null;
+  /** wall-clock start (ms) for the ticking timer */
+  started_ms: number | null;
+  error?: string | null;
+}
+
+export interface AudioDevice {
+  name: string;
+  rate: number;
+  channels: number;
+}
+
+export interface MeetingDevices {
+  mode: 'wasapi' | 'demo' | 'none';
+  available: boolean;
+  microphone: AudioDevice | null;
+  loopback: AudioDevice | null;
+  reason: string | null;
+}
+
+export interface MeetingSession {
+  session_id: string;
+  title?: string;
+  started_at?: string;
+  stopped_at?: string;
+  duration_sec?: number;
+  status?: 'recording' | 'recorded' | 'recovered';
+  folder: string;
+  has_transcript: boolean;
+  has_audio: boolean;
+  auto_stopped?: boolean;
 }
 
 export interface DesktopPrefs {
@@ -36,6 +80,10 @@ export interface DesktopPrefs {
   closeToTray?: boolean | null;
   trayAvailable?: boolean;
   hasSchedules?: boolean;
+  /** SPEC §26.3: start / stop a meeting recording from anywhere */
+  recordHotkey?: string;
+  meetingConsent?: boolean;
+  recordHotkeyError?: string | null;
 }
 
 export interface OfficeAppInfo {
@@ -193,6 +241,7 @@ export interface Settings {
   /** cloud-mode sensitive data guard (v1.7, SPEC §22.1) */
   pii?: { mode: PiiMode; contacts: boolean; allowed_email_domains: string[] };
   audit?: { retention_days: number };
+  meetings?: { max_minutes: number; delete_audio_after: boolean; minutes_workspace_id: string | null };
   audio?: { whisper_model: string | null };
   [k: string]: unknown;
 }

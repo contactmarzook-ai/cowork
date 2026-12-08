@@ -42,7 +42,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -62,8 +62,14 @@ class Container:
         from tools import audio as audio_mod
 
         audio_mod.TRANSCRIPTS_DIR = self.transcripts_dir
+        self.recordings_dir = d / "recordings"  # live meeting recorder (SPEC §26.1)
+        self.recordings_dir.mkdir(parents=True, exist_ok=True)
         self.sandbox = Sandbox(self.settings.workspace_roots,
-                               read_only_roots=[str(self.clipboard_dir), str(self.transcripts_dir)])
+                               read_only_roots=[str(self.clipboard_dir), str(self.transcripts_dir),
+                                                str(self.recordings_dir)])
+        from core.meeting_recorder import MeetingRecorder
+
+        self.meetings = MeetingRecorder(self.recordings_dir, self.settings)
         self.backup = BackupService(self.db, self.sandbox, history_root=d / "history",
                                     workspace_key=self._workspace_key)
         self.llama = LlamaManager(self.settings)
@@ -185,6 +191,7 @@ class Container:
             log.exception("audit prune failed")
 
     def shutdown(self) -> None:
+        self.meetings.shutdown()  # flush a recording still running when the app quits
         self.rag.stop()
         self.llama.stop()
         self.mcp.shutdown()
@@ -281,6 +288,10 @@ class SkillRunIn(BaseModel):
     context_files: list[str] = []
     live_office_context: Optional[dict[str, Any]] = None
     pii_decision: Optional[str] = None
+
+
+class MeetingStartIn(BaseModel):
+    title: Optional[str] = None
 
 
 class MemoryIn(BaseModel):
@@ -857,6 +868,53 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         gen = c.agent.stream_chat(tid, message, body.context_files, body.live_office_context,
                                   display=f"▶ {sk.name}", pii_decision=body.pii_decision)
         return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Thread-Id": tid})
+
+    # ---------------- live meeting recorder (SPEC §26) ----------------
+    MEETING_SKILL = "meeting-recording-to-minutes"
+
+    @app.get("/api/meetings/devices")
+    def meetings_devices():
+        return c.meetings.devices()
+
+    @app.get("/api/meetings/status")
+    def meetings_status():
+        return c.meetings.status()
+
+    @app.post("/api/meetings/start")
+    def meetings_start(body: MeetingStartIn | None = None):
+        return c.meetings.start((body.title if body else None))
+
+    @app.post("/api/meetings/stop")
+    def meetings_stop():
+        return c.meetings.stop()
+
+    @app.get("/api/meetings")
+    def meetings_list(limit: int = 20):
+        return {"items": c.meetings.sessions(max(1, min(limit, 200)))}
+
+    @app.delete("/api/meetings/{sid}", status_code=204)
+    def meetings_delete(sid: str):
+        c.meetings.delete(sid)
+        return Response(status_code=204)
+
+    @app.post("/api/meetings/{sid}/prepare")
+    def meetings_prepare(sid: str):
+        """Inputs for the Auto-MoM skill run: the recording folder and an approved folder for the minutes."""
+        folder = c.meetings.folder(sid)
+        try:
+            sk = c.skills.skill(MEETING_SKILL)
+        except NotFound:
+            raise NotFound("The built-in skill 'Meeting Recording → Minutes & Outlook Draft' was deleted. "
+                           "Restore it in Settings → Skills & Templates.")
+        wss = c.settings.workspaces()
+        want = (c.settings.get("meetings", {}) or {}).get("minutes_workspace_id")
+        ws = next((w for w in wss if w["id"] == want), None) or (wss[0] if wss else None)
+        if ws is None:
+            raise ValidationFailed("Add an approved folder first — the minutes are saved there.")
+        out = Path(ws["path"]) / "Meeting minutes"
+        out.mkdir(parents=True, exist_ok=True)
+        return {"skill": {"id": sk.id, "name": sk.name}, "save_to": str(out),
+                "inputs": {"recording": str(folder), "save_to": str(out)}}
 
     # ---------------- workspace memory (SPEC §15.8) ----------------
     def _ws_path(ws_id: str) -> str:

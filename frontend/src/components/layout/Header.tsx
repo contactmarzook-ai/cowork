@@ -3,6 +3,7 @@ import { useApp } from '../../state/app';
 import { useUi } from '../../state/ui';
 import { ThemeToggle } from './ThemeToggle';
 import { StarMark } from '../common/StarMark';
+import { RecordButton } from '../meeting/RecordButton';
 
 export function Header() {
   const health = useApp((s) => s.health);
@@ -47,6 +48,7 @@ export function Header() {
         <span className="text-sm font-semibold text-slate-800">Star Desk</span>
       </div>
       <div className="ml-auto flex items-center gap-2">
+        <RecordButton />
         <button
           className="flex items-center gap-2 rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 hover:bg-slate-50"
           onClick={() => setSettingsOpen(true)}

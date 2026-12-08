@@ -44,6 +44,8 @@ for pkg in (
     "faster_whisper",  # includes assets/silero_vad*.onnx used by vad_filter
     "ctranslate2",
     "av",
+    # live meeting recorder (SPEC §26.1): PortAudio with WASAPI loopback; Windows only (skipped elsewhere)
+    "pyaudiowpatch",
 ):
     try:
         d, b, h = collect_all(pkg)
@@ -75,7 +77,7 @@ hiddenimports += [
     "core.notify", "core.scheduler", "core.rag", "core.brand", "tools.batch",
     "security.pii_guard", "tools.audio", "llm.speech_models",
     "core.hot_folders", "core.packs", "tools.diff_docs",
-    "core.audit", "core.observability", "core.doctor", "core.support_bundle", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
+    "core.audit", "core.observability", "core.doctor", "core.support_bundle", "core.meeting_recorder", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
 ]
 if sys.platform == "win32":
     hiddenimports += ["win32com", "win32com.client", "pythoncom", "pywintypes", "win32timezone", "win32crypt",

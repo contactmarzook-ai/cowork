@@ -37,5 +37,7 @@ huggingface_hub==1.33.0
 faster-whisper==1.2.1
 ctranslate2==4.9.2
 av==18.1.1
+# live meeting recorder (SPEC §26.1): WASAPI loopback + microphone capture, Windows only
+PyAudioWPatch==0.2.12.9; sys_platform == "win32"
 # v1.8 hot folders (SPEC §23.1)
 watchdog==7.1.1

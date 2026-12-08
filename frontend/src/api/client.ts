@@ -6,6 +6,8 @@ import type {
   Health,
   LiveOfficeContext,
   McpOverview,
+  MeetingDevices,
+  MeetingSession,
   McpServer,
   OfficeActive,
   ModelInfo,
@@ -355,6 +357,16 @@ export const api = {
   supportBundle: () => fetchBlob('POST', '/api/diagnostics/support-bundle'),
 
   diff: (op_id: string) => request<Preview>('GET', `/api/history/${encodeURIComponent(op_id)}/diff`),
+
+  // live meeting recorder (SPEC §26)
+  meetingDevices: () => request<MeetingDevices>('GET', '/api/meetings/devices'),
+  meetings: (limit = 20) => request<{ items: MeetingSession[] }>('GET', `/api/meetings?limit=${limit}`),
+  meetingDelete: (sid: string) => request<void>('DELETE', `/api/meetings/${encodeURIComponent(sid)}`),
+  meetingPrepare: (sid: string) =>
+    request<{ skill: { id: string; name: string }; save_to: string; inputs: Record<string, string> }>(
+      'POST',
+      `/api/meetings/${encodeURIComponent(sid)}/prepare`,
+    ),
 };
 
 export type { ApprovalPayload };

@@ -1,6 +1,13 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 type BackendStatus = 'starting' | 'ready' | 'crashed' | 'stopped';
+type MeetingState = {
+  state: 'idle' | 'recording' | 'transcribing';
+  session_id: string | null;
+  started_at: string | null;
+  started_ms: number | null;
+  error?: string | null;
+};
 
 const api = {
   getBackend: (): Promise<{ baseUrl: string; token: string; status: BackendStatus }> =>
@@ -20,7 +27,13 @@ const api = {
   },
   setTheme: (pref: 'system' | 'light' | 'dark'): Promise<void> => ipcRenderer.invoke('cowork:setTheme', pref),
   getDesktopPrefs: () => ipcRenderer.invoke('cowork:getDesktopPrefs'),
-  setDesktopPrefs: (p: { hotkey?: string; pill?: boolean; closeToTray?: boolean | null }) =>
+  setDesktopPrefs: (p: {
+    hotkey?: string;
+    pill?: boolean;
+    closeToTray?: boolean | null;
+    recordHotkey?: string;
+    meetingConsent?: boolean;
+  }) =>
     ipcRenderer.invoke('cowork:setDesktopPrefs', p),
   schedulesChanged: (): Promise<void> => ipcRenderer.invoke('cowork:schedulesChanged'),
   onSchedulesChanged: (cb: () => void): (() => void) => {
@@ -45,10 +58,27 @@ const api = {
   },
   pill: {
     click: (): Promise<void> => ipcRenderer.invoke('pill:click'),
+    menu: (): Promise<void> => ipcRenderer.invoke('pill:menu'),
     onState: (cb: (s: { label: string | null }) => void): (() => void) => {
       const l = (_e: unknown, s: { label: string | null }) => cb(s);
       ipcRenderer.on('pill-state', l);
       return () => ipcRenderer.removeListener('pill-state', l);
+    },
+  },
+  // live meeting recorder (SPEC §26.3)
+  meeting: {
+    get: (): Promise<MeetingState> => ipcRenderer.invoke('meeting:get'),
+    start: (): Promise<MeetingState> => ipcRenderer.invoke('meeting:start'),
+    stop: (summarize = true): Promise<MeetingState> => ipcRenderer.invoke('meeting:stop', summarize),
+    onState: (cb: (s: MeetingState) => void): (() => void) => {
+      const l = (_e: unknown, s: MeetingState) => cb(s);
+      ipcRenderer.on('meeting-state', l);
+      return () => ipcRenderer.removeListener('meeting-state', l);
+    },
+    onSummarize: (cb: (sessionId: string) => void): (() => void) => {
+      const l = (_e: unknown, sid: string) => cb(sid);
+      ipcRenderer.on('meeting-summarize', l);
+      return () => ipcRenderer.removeListener('meeting-summarize', l);
     },
   },
   getPathForFile: (file: File): string => {

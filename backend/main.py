@@ -367,6 +367,24 @@ def self_test() -> int:
         red = _redact(r"C:\Users\jdoe\Desktop\a.xlsx jdoe@corp.com ABCPE1234F Bearer sk-abcdefghijkl")
         results["audit_redaction"] = "ok" if not any(x in red for x in ("jdoe", "corp.com", "ABCPE", "sk-abc")) \
             else f"failed: {red}"
+        # live meeting recorder (SPEC §26): demo capture → aligned WAVs → [Me]/[Others] merged transcript
+        from core.meeting_recorder import DemoBackend as _DemoAudio
+        from tools import audio as _audio
+
+        dc.meetings._factory = _DemoAudio
+        ses = dc.meetings.start("self test")
+        time.sleep(0.2)
+        stopped = dc.meetings.stop()
+        lens = sorted(Path(f).stat().st_size for f in stopped["files"])
+        merged = _audio.format_meeting(_audio.merge_segments(
+            [(0.0, 1.0, "Hello from me"), (3.0, 4.0, "Hello from the call")], [(3.0, 4.0, "Hello from the call")]))
+        dc.skills.install_builtins()
+        prep_ok = dc.skills.skill("meeting-recording-to-minutes").inputs[2]["name"] == "save_to"
+        ok = (len(stopped["files"]) == 2 and lens[0] == lens[1] and ses["mode"] == "demo" and prep_ok
+              and merged == "[00:00:00] [Me] Hello from me\n[00:00:03] [Others] Hello from the call")
+        if sys.platform == "win32":
+            import pyaudiowpatch  # noqa: F401  (WASAPI loopback bundled)
+        results["meeting_recorder"] = "ok" if ok else f"failed: {stopped} {merged!r}"
         dc.shutdown()
         dc.db.close()
         import langgraph  # noqa: F401

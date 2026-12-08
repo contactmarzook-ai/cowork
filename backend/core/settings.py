@@ -56,6 +56,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "audio": {"whisper_model": None},
     # v1.9 audit log retention (SPEC §24.1)
     "audit": {"retention_days": 90},
+    # live meeting recorder (SPEC §26): safety stop, keep/delete raw audio, workspace for the minutes
+    "meetings": {"max_minutes": 240, "delete_audio_after": False, "minutes_workspace_id": None},
     "brand": {"word_template_path": None, "ppt_template_path": None, "logo_path": None, "email_signature": None},
 }
 
@@ -134,6 +136,21 @@ class Settings:
             if not 1 <= days <= 3650:
                 raise ValidationFailed("Keep the audit log between 1 and 3650 days")
             audit["retention_days"] = days
+        meet = patch.get("meetings")
+        if isinstance(meet, dict):
+            if "max_minutes" in meet:
+                try:
+                    mins = int(meet["max_minutes"])
+                except (TypeError, ValueError):
+                    raise ValidationFailed("meetings.max_minutes must be a number of minutes")
+                if not 5 <= mins <= 600:
+                    raise ValidationFailed("Recordings can be limited to between 5 and 600 minutes")
+                meet["max_minutes"] = mins
+            if "delete_audio_after" in meet:
+                meet["delete_audio_after"] = bool(meet["delete_audio_after"])
+            wid = meet.get("minutes_workspace_id")
+            if wid and not any(w["id"] == wid for w in self.workspaces()):
+                raise ValidationFailed("Choose an approved folder for meeting minutes")
         prov = (patch.get("llm", {}) or {}).get("cloud", {}) or {}
         if isinstance(prov, dict) and prov.get("provider") not in (None, *PROVIDERS):
             raise ValidationFailed(f"Unknown provider {prov.get('provider')}")

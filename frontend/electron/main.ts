@@ -317,13 +317,17 @@ function registerIpc(): void {
     if (patch && typeof patch.pill === 'boolean') next.pill = patch.pill;
     if (patch && 'closeToTray' in patch && (patch.closeToTray === null || typeof patch.closeToTray === 'boolean'))
       next.closeToTray = patch.closeToTray;
+    if (patch && typeof patch.recordHotkey === 'string' && patch.recordHotkey.trim()) next.recordHotkey = patch.recordHotkey.trim();
+    if (patch && typeof patch.meetingConsent === 'boolean') next.meetingConsent = patch.meetingConsent;
     const hotkeyError = next.hotkey !== prefs.hotkey ? registerHotkey(next.hotkey) : null;
     if (hotkeyError) next.hotkey = prefs.hotkey; // keep the working one
+    const recordHotkeyError = next.recordHotkey !== prefs.recordHotkey ? registerRecordHotkey(next.recordHotkey) : null;
+    if (recordHotkeyError) next.recordHotkey = prefs.recordHotkey;
     prefs = next;
     savePrefs();
     updatePillPolling();
     updateTrayMenu();
-    return { ...prefs, hotkeyError, trayAvailable: !!tray, hasSchedules: schedulerState.has_enabled };
+    return { ...prefs, hotkeyError, recordHotkeyError, trayAvailable: !!tray, hasSchedules: schedulerState.has_enabled };
   });
   // Light / dark theme: the renderer's choice also drives native chrome (title bar, dialogs, scrollbars)
   ipcMain.handle('cowork:setTheme', (_e, pref: string) => {
@@ -345,7 +349,12 @@ function registerIpc(): void {
   });
   // the renderer changed schedules: re-evaluate close-to-tray and the tray's Pause item
   ipcMain.handle('cowork:schedulesChanged', () => refreshSchedulerState());
-  ipcMain.handle('pill:click', () => toggleQuick());
+  ipcMain.handle('pill:click', () => (meeting.state === 'recording' ? void stopMeeting(true) : toggleQuick()));
+  ipcMain.handle('pill:menu', () => showPillMenu());
+  // ---- live meeting recorder (SPEC §26.3) ----
+  ipcMain.handle('meeting:get', () => meeting);
+  ipcMain.handle('meeting:start', () => startMeeting());
+  ipcMain.handle('meeting:stop', (_e, summarize?: boolean) => stopMeeting(summarize !== false));
 }
 
 // ---------- v1.3 Quick-Prompt bar, global shortcut, floating pill (SPEC §18.4) ----------
@@ -356,13 +365,19 @@ interface DesktopPrefs {
   /** v1.5: null = automatic (on while any schedule is enabled) */
   closeToTray: boolean | null;
   trayNoticeShown?: boolean;
+  /** SPEC §26.3: global shortcut that starts / stops a meeting recording */
+  recordHotkey: string;
+  /** the "tell participants before recording" reminder was acknowledged with "Don't show again" */
+  meetingConsent?: boolean;
 }
 const QUICK_W = 640;
 const QUICK_MIN_H = 96;
 const QUICK_MAX_H = 460;
 const PILL_SIZE = 56;
 const PILL_POLL_MS = 4000;
-let prefs: DesktopPrefs = { hotkey: 'CommandOrControl+Shift+Space', pill: false, closeToTray: null };
+// Ctrl+Alt+R, not Ctrl+Shift+R: browsers use Ctrl+Shift+R for "hard reload" and a global shortcut would steal it
+const DEFAULT_RECORD_HOTKEY = 'CommandOrControl+Alt+R';
+let prefs: DesktopPrefs = { hotkey: 'CommandOrControl+Shift+Space', pill: false, closeToTray: null, recordHotkey: DEFAULT_RECORD_HOTKEY };
 let registeredHotkey: string | null = null;
 let quickWindow: BrowserWindow | null = null;
 let pillWindow: BrowserWindow | null = null;
@@ -379,6 +394,8 @@ function loadPrefs(): void {
     if (typeof raw.pill === 'boolean') prefs.pill = raw.pill;
     if (typeof raw.closeToTray === 'boolean') prefs.closeToTray = raw.closeToTray;
     if (raw.trayNoticeShown === true) prefs.trayNoticeShown = true;
+    if (typeof raw.recordHotkey === 'string' && raw.recordHotkey) prefs.recordHotkey = raw.recordHotkey;
+    if (raw.meetingConsent === true) prefs.meetingConsent = true;
   } catch {
     /* defaults */
   }
@@ -513,7 +530,7 @@ async function pollOffice(): Promise<void> {
       if (!pillWindow) pillWindow = createPillWindow();
       pillWindow.webContents.send('pill-state', { label: a.label ?? null });
       if (!pillWindow.isVisible()) pillWindow.showInactive();
-    } else {
+    } else if (meeting.state !== 'recording') {
       pillWindow?.hide();
     }
   } catch {
@@ -528,9 +545,182 @@ function updatePillPolling(): void {
   } else if (!prefs.pill && pillTimer) {
     clearInterval(pillTimer);
     pillTimer = null;
-    pillWindow?.destroy();
-    pillWindow = null;
+    if (meeting.state !== 'recording') {
+      pillWindow?.destroy();
+      pillWindow = null;
+    }
   }
+}
+
+// ---------- live meeting recorder (SPEC §26.3) ----------
+
+interface MeetingState {
+  state: 'idle' | 'recording' | 'transcribing';
+  session_id: string | null;
+  started_at: string | null;
+  /** wall-clock start in ms (for the renderer's ticking timer) */
+  started_ms: number | null;
+  error?: string | null;
+}
+let meeting: MeetingState = { state: 'idle', session_id: null, started_at: null, started_ms: null };
+let meetingTimer: NodeJS.Timeout | null = null;
+let registeredRecordHotkey: string | null = null;
+
+function broadcastMeeting(): void {
+  for (const w of [mainWindow, quickWindow, pillWindow]) {
+    if (w && !w.isDestroyed()) w.webContents.send('meeting-state', meeting);
+  }
+  updateTrayMenu();
+}
+
+function setMeeting(next: Partial<MeetingState>): void {
+  meeting = { ...meeting, ...next };
+  if (meeting.state === 'recording') {
+    // the pill is the always-visible recording indicator, even when no Office file is open
+    if (!pillWindow) pillWindow = createPillWindow();
+    const show = () => {
+      pillWindow?.webContents.send('meeting-state', meeting);
+      if (pillWindow && !pillWindow.isVisible()) pillWindow.showInactive();
+    };
+    if (pillWindow.webContents.isLoading()) pillWindow.webContents.once('did-finish-load', show);
+    else show();
+    // follow the backend: its safety timer may stop a forgotten recording
+    if (!meetingTimer) meetingTimer = setInterval(() => void syncMeeting(), 5000);
+  } else {
+    if (meetingTimer) clearInterval(meetingTimer);
+    meetingTimer = null;
+    if (!prefs.pill) {
+      pillWindow?.destroy();
+      pillWindow = null;
+    } else void pollOffice();
+  }
+  broadcastMeeting();
+}
+
+async function syncMeeting(): Promise<void> {
+  if (backendStatus !== 'ready') return;
+  try {
+    const st = (await (await backendFetch('/api/meetings/status')).json()) as { state: string; session_id: string | null; last?: { session_id?: string; auto_stopped?: boolean } };
+    if (meeting.state === 'recording' && st.state !== 'recording') {
+      setMeeting({ state: 'idle', session_id: null, started_at: null, started_ms: null });
+      if (st.last?.auto_stopped && st.last.session_id) {
+        notify('Recording stopped', 'The meeting reached the maximum recording length. Open Star Desk to make the minutes.');
+        void summarizeMeeting(st.last.session_id);
+      }
+    }
+  } catch {
+    /* backend busy */
+  }
+}
+
+async function askConsent(): Promise<boolean> {
+  if (prefs.meetingConsent) return true;
+  const opts = {
+    type: 'info' as const,
+    title: 'Record meeting',
+    message: 'Tell everyone in the meeting before you record.',
+    detail:
+      'Star Desk records your microphone and the meeting sound from this PC. The audio stays on this PC and is transcribed here when you stop.',
+    buttons: ['Start recording', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    checkboxLabel: "Don't show this again",
+  };
+  const r = mainWindow && mainWindow.isVisible() ? await dialog.showMessageBox(mainWindow, opts) : await dialog.showMessageBox(opts);
+  if (r.response !== 0) return false;
+  if (r.checkboxChecked) {
+    prefs.meetingConsent = true;
+    savePrefs();
+  }
+  return true;
+}
+
+async function startMeeting(): Promise<MeetingState> {
+  if (meeting.state === 'recording') return meeting;
+  if (backendStatus !== 'ready') {
+    setMeeting({ error: 'Star Desk is still starting. Try again in a moment.' });
+    return meeting;
+  }
+  if (!(await askConsent())) return meeting;
+  try {
+    const res = await backendFetch('/api/meetings/start', { method: 'POST', body: '{}' });
+    const body = (await res.json()) as { session_id?: string; started_at?: string; error?: { message?: string } };
+    if (!res.ok || !body.session_id) throw new Error(body.error?.message ?? `HTTP ${res.status}`);
+    log(`meeting recording started ${body.session_id}`);
+    setMeeting({ state: 'recording', session_id: body.session_id, started_at: body.started_at ?? null, started_ms: Date.now(), error: null });
+  } catch (err) {
+    log(`meeting start failed: ${String(err)}`);
+    setMeeting({ error: String((err as Error).message ?? err) });
+    notify('Could not start recording', String((err as Error).message ?? err));
+  }
+  return meeting;
+}
+
+async function stopMeeting(summarize: boolean): Promise<MeetingState> {
+  if (meeting.state !== 'recording') return meeting;
+  let sid: string | null = meeting.session_id;
+  try {
+    const res = await backendFetch('/api/meetings/stop', { method: 'POST', body: '{}', signal: AbortSignal.timeout(20000) });
+    const body = (await res.json()) as { session_id?: string; error?: { message?: string } };
+    if (!res.ok) throw new Error(body.error?.message ?? `HTTP ${res.status}`);
+    sid = body.session_id ?? sid;
+    log(`meeting recording stopped ${sid}`);
+  } catch (err) {
+    log(`meeting stop failed: ${String(err)}`);
+    notify('Could not stop recording cleanly', String((err as Error).message ?? err));
+  }
+  setMeeting({ state: 'idle', session_id: null, started_at: null, started_ms: null });
+  if (summarize && sid) await summarizeMeeting(sid);
+  return meeting;
+}
+
+/** Auto-MoM: open the main window and let it run the minutes skill on the recording (SPEC §26.3). */
+async function summarizeMeeting(sid: string): Promise<void> {
+  showMain();
+  const send = () => mainWindow?.webContents.send('meeting-summarize', sid);
+  if (mainWindow?.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
+  else send();
+}
+
+function toggleMeeting(): void {
+  if (meeting.state === 'recording') void stopMeeting(true);
+  else void startMeeting();
+}
+
+function registerRecordHotkey(accel: string): string | null {
+  try {
+    if (registeredRecordHotkey) globalShortcut.unregister(registeredRecordHotkey);
+    const ok = globalShortcut.register(accel, toggleMeeting);
+    if (!ok) {
+      if (registeredRecordHotkey) globalShortcut.register(registeredRecordHotkey, toggleMeeting);
+      return `${accel} is already used by another app. Pick a different shortcut.`;
+    }
+    registeredRecordHotkey = accel;
+    log(`record meeting shortcut: ${accel}`);
+    updateTrayMenu();
+    return null;
+  } catch (err) {
+    if (registeredRecordHotkey) globalShortcut.register(registeredRecordHotkey, toggleMeeting);
+    return `"${accel}" is not a valid shortcut (${String(err)})`;
+  }
+}
+
+function accelLabel(a: string | null): string {
+  return a ? a.replace('CommandOrControl', 'Ctrl') : '';
+}
+
+function showPillMenu(): void {
+  const rec = meeting.state === 'recording';
+  const menu = Menu.buildFromTemplate([
+    rec
+      ? { label: 'Stop & Summarize', click: () => void stopMeeting(true) }
+      : { label: `Record meeting\t${accelLabel(registeredRecordHotkey)}`, click: () => void startMeeting() },
+    ...(rec ? [{ label: 'Stop without minutes', click: () => void stopMeeting(false) }] : []),
+    { type: 'separator' as const },
+    { label: `Quick-Prompt\t${accelLabel(registeredHotkey)}`, click: () => toggleQuick() },
+    { label: 'Open Star Desk', click: () => showMain() },
+  ]);
+  menu.popup(pillWindow ? { window: pillWindow } : undefined);
 }
 
 // ---------- v1.5 system tray, schedules state, desktop notifications (SPEC §20.2/§20.3) ----------
@@ -541,6 +731,7 @@ let eventsAbort: AbortController | null = null;
 
 function shouldCloseToTray(): boolean {
   if (!tray) return false; // no tray (e.g. a Linux desktop without one): closing quits as before
+  if (meeting.state === 'recording') return true; // keep recording in the tray
   return prefs.closeToTray ?? schedulerState.has_enabled;
 }
 
@@ -631,6 +822,9 @@ function updateTrayMenu(): void {
     Menu.buildFromTemplate([
       { label: 'Open Star Desk', click: () => showMain() },
       { label: accel ? `Quick-Prompt\t${accel}` : 'Quick-Prompt', click: () => toggleQuick() },
+      meeting.state === 'recording'
+        ? { label: 'Stop recording & Summarize', click: () => void stopMeeting(true) }
+        : { label: `Record meeting\t${accelLabel(registeredRecordHotkey)}`, click: () => void startMeeting() },
       { type: 'separator' },
       {
         label: 'Pause Schedules',
@@ -726,6 +920,8 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     const err = registerHotkey(prefs.hotkey);
     if (err) log(`quick prompt shortcut not registered: ${err}`);
+    const recErr = registerRecordHotkey(prefs.recordHotkey);
+    if (recErr) log(`record meeting shortcut not registered: ${recErr}`);
     updatePillPolling();
     createTray();
     await startBackend();
@@ -743,7 +939,11 @@ if (!app.requestSingleInstanceLock()) {
     eventsAbort?.abort();
     tray?.destroy();
     tray = null;
-    void stopBackend().finally(() => {
+    // finish a running recording so its audio files are complete before the backend stops
+    const flush = meeting.state === 'recording'
+      ? backendFetch('/api/meetings/stop', { method: 'POST', body: '{}', signal: AbortSignal.timeout(8000) }).catch(() => undefined)
+      : Promise.resolve();
+    void flush.then(() => stopBackend()).finally(() => {
       setStatus('stopped');
       logStream?.end();
       app.exit(0);

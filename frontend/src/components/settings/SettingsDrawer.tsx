@@ -14,6 +14,7 @@ import { PrivacySettings } from './PrivacySettings';
 import { RolePacks } from './RolePacks';
 import { AuditLogSettings } from './AuditLogSettings';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
+import { MeetingSettings } from './MeetingSettings';
 import { ThemePicker } from '../layout/ThemeToggle';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -232,6 +233,10 @@ export function SettingsDrawer() {
 
               <Section title="Live Office">
                 <LiveOfficeSettings />
+              </Section>
+
+              <Section title="Meeting recorder">
+                <MeetingSettings settings={settings} patch={patch} />
               </Section>
 
               <Section title="Background & tray">
