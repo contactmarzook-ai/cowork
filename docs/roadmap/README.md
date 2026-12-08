@@ -12,7 +12,7 @@ each in its own work session. The next session is scheduled only after the previ
 | v1.9 Observability, Audit Logs & Self-Diagnostics | [v1.9.md](v1.9.md) | done (b2f6db4) |
 | Icon: golden glowing sparkle star (after v1.9) | [icon.md](icon.md) | done (b93fd00) |
 | Live Meeting Recorder & Auto-MoM (after the icon) | [meeting-recorder.md](meeting-recorder.md) | done (88c79e1) |
-| Deterministic Flows, Step-Flow Editor, HITL Checkpoints & Low-RAM (after the meeting recorder; stop with test results) | [flows.md](flows.md) | queued |
+| Deterministic Flows, Step-Flow Editor, HITL Checkpoints & Low-RAM (after the meeting recorder; stop with test results) | [flows.md](flows.md) | done (4cbaf32) |
 | Startup splash screen & slow-start handling (after Flows) | [splash.md](splash.md) | queued |
 | Minimalist app theme: whole-app restyle, functions unchanged (after the splash screen) | [theme.md](theme.md) | queued |
 | Outlook event-driven triggers: "email from X with an Excel attachment → run skill Y" (after the theme) | [outlook-triggers.md](outlook-triggers.md) | queued |
