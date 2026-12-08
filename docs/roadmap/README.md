@@ -21,6 +21,7 @@ each in its own work session. The next session is scheduled only after the previ
 | v2.2 Projects, voice dictation, first-run experience | [v2.2.md](v2.2.md) | queued |
 | v2.3 Opt-in connected features: remote MCP + Microsoft 365/Google connectors, web access, parallel helpers | [v2.3.md](v2.3.md) | queued |
 | v2.4 Enterprise deployment (MSI, Group Policy, offline updates) and the quality test set | [v2.4.md](v2.4.md) | queued |
+| Teams job reporting: every deployed PC posts job results (success / failure + reason) to a Teams channel; chats never (after v2.4) | [teams-reporting.md](teams-reporting.md) | queued |
 | Final full report (release notes for everything above) | — | queued |
 | Screenshots of every page, light and dark (last) | [screenshots.md](screenshots.md) | queued |
 
