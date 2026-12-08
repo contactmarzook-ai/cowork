@@ -1,6 +1,14 @@
 import { create } from 'zustand';
 import { api, errMsg } from '../api/client';
-import type { ApprovalPayload, LiveOfficeContext, Preview, ThreadMessage, ThreadSummary } from '../api/types';
+import type {
+  ApprovalPayload,
+  LiveOfficeContext,
+  PiiDecision,
+  PiiItem,
+  Preview,
+  ThreadMessage,
+  ThreadSummary,
+} from '../api/types';
 import { useUi } from './ui';
 
 export interface PlanStep {
@@ -30,6 +38,29 @@ export type ChatItem =
   | { kind: 'error'; id: string; message: string }
   | { kind: 'notice'; id: string; text: string };
 
+/** The request a ``pii.review`` paused, resent with the user's decision (SPEC §22.1). */
+type PendingRequest =
+  | { kind: 'chat'; text: string; contextFiles: string[]; live?: LiveOfficeContext | null }
+  | {
+      kind: 'skill';
+      skill: { id: string; name: string };
+      inputs: Record<string, string>;
+      contextFiles: string[];
+      live?: LiveOfficeContext | null;
+    };
+
+export interface PiiReview {
+  items: PiiItem[];
+  total: number;
+  request: PendingRequest;
+}
+
+export function piiNotice(items: PiiItem[]): string {
+  const total = items.reduce((n, i) => n + i.count, 0);
+  const what = items.map((i) => i.label).join(', ');
+  return `Privacy: ${total} sensitive item${total === 1 ? '' : 's'} (${what}) masked before sending to the online model.`;
+}
+
 interface ChatState {
   threads: ThreadSummary[];
   threadId: string | null;
@@ -38,24 +69,28 @@ interface ChatState {
   planOpen: boolean;
   running: boolean;
   approval: ApprovalPayload | null;
+  piiReview: PiiReview | null;
   abort: AbortController | null;
   refreshThreads(): Promise<void>;
   newThread(): void;
   openThread(id: string): Promise<void>;
-  send(text: string, contextFiles: string[], live?: LiveOfficeContext | null): Promise<void>;
+  send(text: string, contextFiles: string[], live?: LiveOfficeContext | null, piiDecision?: PiiDecision): Promise<void>;
   runSkill(
     skill: { id: string; name: string },
     inputs: Record<string, string>,
     contextFiles: string[],
     live?: LiveOfficeContext | null,
+    piiDecision?: PiiDecision,
   ): Promise<void>;
   decide(decision: 'approve' | 'reject', comment?: string, editedArgs?: Record<string, unknown>): Promise<void>;
+  resolvePii(decision: PiiDecision | 'cancel'): Promise<void>;
   stop(): Promise<void>;
   setPlanOpen(v: boolean): void;
   handleEvent(event: string, data: any): void;
 }
 
 let seq = 0;
+let lastRequest: PendingRequest | null = null;
 const nid = () => `i${Date.now().toString(36)}${(seq++).toString(36)}`;
 
 export function messagesToItems(messages: ThreadMessage[]): ChatItem[] {
@@ -143,6 +178,7 @@ export const useChat = create<ChatState>((set, get) => {
     planOpen: true,
     running: false,
     approval: null,
+    piiReview: null,
     abort: null,
 
     async refreshThreads() {
@@ -155,7 +191,7 @@ export const useChat = create<ChatState>((set, get) => {
 
     newThread() {
       get().abort?.abort();
-      set({ threadId: null, items: [], plan: [], approval: null, running: false });
+      set({ threadId: null, items: [], plan: [], approval: null, piiReview: null, running: false });
     },
 
     async openThread(id) {
@@ -169,8 +205,9 @@ export const useChat = create<ChatState>((set, get) => {
       }
     },
 
-    async send(text, contextFiles, live) {
+    async send(text, contextFiles, live, piiDecision?: PiiDecision) {
       if (!text.trim() || get().running) return;
+      lastRequest = { kind: 'chat', text, contextFiles, live };
       let threadId = get().threadId;
       if (!threadId) {
         try {
@@ -189,19 +226,27 @@ export const useChat = create<ChatState>((set, get) => {
       const tid = threadId;
       await runStream((signal) =>
         api.chatStream(
-          { thread_id: tid, message: text, context_files: contextFiles, live_office_context: live ?? undefined },
+          {
+            thread_id: tid,
+            message: text,
+            context_files: contextFiles,
+            live_office_context: live ?? undefined,
+            pii_decision: piiDecision,
+          },
           get().handleEvent,
           signal,
         ),
       );
     },
 
-    async runSkill(skill, inputs, contextFiles, live) {
+    async runSkill(skill, inputs, contextFiles, live, piiDecision?: PiiDecision) {
       if (get().running) return;
       get().abort?.abort();
+      lastRequest = { kind: 'skill', skill, inputs, contextFiles, live };
+      const keepThread = piiDecision ? get().threadId : null; // resend after a review goes to the same chat
       // a skill run always gets its own thread (titled "▶ name" by the backend)
       set({
-        threadId: null,
+        threadId: keepThread,
         approval: null,
         plan: [],
         items: [{ kind: 'user', id: nid(), text: `▶ ${skill.name}`, context: contextFiles.length ? contextFiles : undefined }],
@@ -209,7 +254,13 @@ export const useChat = create<ChatState>((set, get) => {
       await runStream((signal) =>
         api.runSkill(
           skill.id,
-          { inputs, context_files: contextFiles, live_office_context: live ?? undefined },
+          {
+            inputs,
+            context_files: contextFiles,
+            live_office_context: live ?? undefined,
+            pii_decision: piiDecision,
+            ...(keepThread ? { thread_id: keepThread } : {}),
+          },
           get().handleEvent,
           signal,
           (tid) => set({ threadId: tid }),
@@ -245,6 +296,34 @@ export const useChat = create<ChatState>((set, get) => {
           signal,
         ),
       );
+    },
+
+    async resolvePii(decision) {
+      const review = get().piiReview;
+      if (!review) return;
+      set({ piiReview: null });
+      const r = review.request;
+      // the paused message was never sent: take its bubble back out, then resend (or not)
+      const items = [...get().items];
+      for (let i = items.length - 1; i >= 0; i--) {
+        if (items[i].kind === 'user') {
+          items.splice(i, 1);
+          break;
+        }
+      }
+      set({ items });
+      if (decision === 'cancel') {
+        set({
+          items: [
+            ...get().items,
+            { kind: 'notice', id: nid(), text: 'Not sent: the message contained sensitive data. Edit it and try again.' },
+          ],
+        });
+        if (r.kind === 'chat') useUi.getState().setComposerDraft(r.text, r.contextFiles);
+        return;
+      }
+      if (r.kind === 'chat') await get().send(r.text, r.contextFiles, r.live, decision);
+      else await get().runSkill(r.skill, r.inputs, r.contextFiles, r.live, decision);
     },
 
     async stop() {
@@ -369,6 +448,12 @@ export const useChat = create<ChatState>((set, get) => {
           if (outputs.length) useUi.getState().bumpHistory();
           break;
         }
+        case 'pii.review':
+          if (lastRequest) set({ piiReview: { items: data.items ?? [], total: data.total ?? 0, request: lastRequest } });
+          break;
+        case 'pii.masked':
+          set({ items: [...items, { kind: 'notice', id: nid(), text: piiNotice(data.items ?? []) }] });
+          break;
         case 'run.completed':
           set({ plan: get().plan.map((s) => (s.status === 'running' ? { ...s, status: 'done' } : s)) });
           break;

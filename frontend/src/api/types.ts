@@ -190,7 +190,41 @@ export interface Settings {
     max_tool_iterations?: number;
   };
   hitl: { tier2_requires_approval: boolean; tier3_requires_approval: boolean };
+  /** cloud-mode sensitive data guard (v1.7, SPEC §22.1) */
+  pii?: { mode: PiiMode; contacts: boolean; allowed_email_domains: string[] };
+  audio?: { whisper_model: string | null };
   [k: string]: unknown;
+}
+
+export type PiiMode = 'warn' | 'auto_mask' | 'off';
+export type PiiDecision = 'mask' | 'send';
+export interface PiiItem {
+  category: string;
+  label: string;
+  count: number;
+}
+
+// ---- speech-to-text models (v1.7, SPEC §22.2) ----
+export interface SpeechModel {
+  id: string;
+  size_bytes: number;
+  path: string;
+  active: boolean;
+}
+export interface SpeechCatalogEntry {
+  id: string;
+  name: string;
+  repo: string;
+  size_bytes: number;
+  recommended: boolean;
+  description: string;
+  installed: boolean;
+}
+export interface SpeechModels {
+  installed: SpeechModel[];
+  catalog: SpeechCatalogEntry[];
+  engine_available: boolean;
+  dir: string;
 }
 
 export interface TestLlmResult {

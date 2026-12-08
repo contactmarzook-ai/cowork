@@ -10,6 +10,8 @@ import type {
   OfficeActive,
   ModelInfo,
   ModelsResponse,
+  PiiDecision,
+  SpeechModels,
   OnboardingDetect,
   OnboardingStatus,
   Preview,
@@ -174,6 +176,12 @@ export const api = {
   downloadModel: (catalog_id: string) => request<{ download_id: string }>('POST', '/api/models/download', { catalog_id }),
   downloadEvents: (id: string, onEvent: (event: string, data: any) => void, signal?: AbortSignal) =>
     stream('GET', `/api/models/download/${encodeURIComponent(id)}/events`, undefined, onEvent, signal),
+  speechModels: () => request<SpeechModels>('GET', '/api/models/speech'),
+  downloadSpeechModel: (catalog_id: string) =>
+    request<{ download_id: string }>('POST', '/api/models/speech/download', { catalog_id }),
+  importSpeechModel: (path: string) => request<{ id: string }>('POST', '/api/models/speech/import', { path }),
+  activateSpeechModel: (id: string) => request<{ id: string }>('POST', `/api/models/speech/${encodeURIComponent(id)}/activate`),
+  deleteSpeechModel: (id: string) => request<void>('DELETE', `/api/models/speech/${encodeURIComponent(id)}`),
   cancelDownload: (id: string) => request<void>('DELETE', `/api/models/download/${encodeURIComponent(id)}`),
   activateModel: (file: string) => request<{ state: string }>('POST', '/api/models/activate', { file }),
   deleteModel: (file: string) => request<void>('DELETE', `/api/models/${encodeURIComponent(file)}`),
@@ -186,7 +194,13 @@ export const api = {
     request<ThreadSummary>('PATCH', `/api/chat/threads/${encodeURIComponent(id)}`, patch),
   thread: (id: string) => request<ThreadDetail>('GET', `/api/chat/threads/${encodeURIComponent(id)}`),
   chatStream: (
-    body: { thread_id: string; message: string; context_files: string[]; live_office_context?: LiveOfficeContext | null },
+    body: {
+      thread_id: string;
+      message: string;
+      context_files: string[];
+      live_office_context?: LiveOfficeContext | null;
+      pii_decision?: PiiDecision;
+    },
     onEvent: (event: string, data: any) => void,
     signal?: AbortSignal,
   ) => stream('POST', '/api/chat/stream', body, onEvent, signal),
@@ -225,7 +239,13 @@ export const api = {
     request<{ id: string; text: string }>('POST', `/api/skills/from-thread/${encodeURIComponent(threadId)}`),
   runSkill: (
     id: string,
-    body: { inputs: Record<string, string>; context_files: string[]; live_office_context?: LiveOfficeContext | null },
+    body: {
+      inputs: Record<string, string>;
+      thread_id?: string;
+      context_files: string[];
+      live_office_context?: LiveOfficeContext | null;
+      pii_decision?: PiiDecision;
+    },
     onEvent: (event: string, data: any) => void,
     signal?: AbortSignal,
     onThread?: (threadId: string) => void,

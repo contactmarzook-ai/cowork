@@ -184,7 +184,7 @@ def self_test() -> int:
         sk_store = SkillStore(tmp / "skills")
         added = sk_store.install_builtins()
         msg = render(sk_store.skill("invoice-pdfs-to-excel"), {})
-        ok = len(added) == 5 and 'Run the playbook "Invoice PDFs' in msg and "1. " in msg
+        ok = len(added) == 6 and 'Run the playbook "Invoice PDFs' in msg and "1. " in msg
         results["skills"] = "ok" if ok else f"failed: {added} / {msg[:120]}"
         mem = MemoryStore(tmp / "memory")
         mem.put(str(tmp), "Sign emails as the finance team.")
@@ -246,6 +246,45 @@ def self_test() -> int:
         ok = st.state == "done" and hits and hits[0]["file"] == "policy.txt" and (emb != "hash-v1" or not need_model)
         results["rag"] = "ok" if ok else f"failed: {st.state} {hits[:1]} embedder={emb}"
         print(f"rag embedder: {emb}", file=sys.stderr)
+        # Cloud-mode PII guard (SPEC §22.1): detect → reversible mask → the cloud model only sees placeholders
+        from langchain_core.messages import HumanMessage
+
+        from security import pii_guard as pii
+
+        sample = "PAN ABCPE1234F, Aadhaar 2341 2341 2346, card 4111 1111 1111 1111, call 9876543210."
+        cats = {f.category for f in pii.detect(sample)}
+        vault = pii.Vault()
+        masked = pii.mask(sample, vault).text
+        seen: list = []
+
+        class _Cloud:
+            def invoke(self, msgs, config=None):
+                seen.append(msgs[0].content)
+                return AIMessage(content="Noted [PAN_1].")
+
+        reply = pii.GuardedModel(_Cloud(), pii.Guard(vault)).invoke([HumanMessage(sample)])
+        ok = cats == {"PAN", "AADHAAR", "CARD", "PHONE"} and "ABCPE1234F" not in masked \
+            and vault.unmask(masked) == sample and seen == [masked] and reply.content == "Noted ABCPE1234F."
+        results["pii"] = "ok" if ok else f"failed: {cats} / {masked} / {seen} / {reply.content}"
+        # Offline audio (SPEC §22.2): engine + decoder bundled; without a Whisper model the tool explains what to do
+        import wave
+
+        import faster_whisper  # noqa: F401
+        from faster_whisper.audio import decode_audio
+
+        wav = tmp / "selftest.wav"
+        with wave.open(str(wav), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * 16000)
+        samples = decode_audio(str(wav))
+        from tools import audio as audio_mod
+
+        r = execute_call(ctx, "audio_transcribe", {"path": str(wav)})
+        model_dir = audio_mod.active_speech_model(settings)
+        ok = len(samples) == 16000 and (model_dir is not None or (not r.ok and "Settings → Models" in r.summary))
+        results["audio"] = "ok" if ok else f"failed: {len(samples)} samples / {r.summary}"
         import langgraph  # noqa: F401
         import langchain_openai  # noqa: F401
         import fastembed  # noqa: F401  (v1.6 RAG: ONNX embedding runtime bundled)

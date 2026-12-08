@@ -4,11 +4,13 @@ import { useApp } from '../../state/app';
 import { useUi } from '../../state/ui';
 import { CloudConfig } from '../common/CloudConfig';
 import { ModelManager } from '../common/ModelManager';
+import { SpeechModels } from '../common/SpeechModels';
 import { LiveOfficeSettings } from './LiveOfficeSettings';
 import { TraySettings } from './TraySettings';
 import { BrandKitSettings } from './BrandKitSettings';
 import { SearchSettings } from './SearchSettings';
 import { McpSettings } from './McpSettings';
+import { PrivacySettings } from './PrivacySettings';
 import { ThemePicker } from '../layout/ThemeToggle';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -162,8 +164,15 @@ export function SettingsDrawer() {
                 </Section>
               )}
 
+              <Section title="Privacy (online mode)">
+                <PrivacySettings settings={settings} patch={patch} />
+              </Section>
+
               <Section title="Local models">
                 <ModelManager />
+                <div className="mt-4 border-t border-slate-100 pt-3">
+                  <SpeechModels />
+                </div>
                 <details className="mt-4">
                   <summary className="cursor-pointer text-xs font-medium text-slate-600">Advanced engine settings</summary>
                   <div className="mt-3 grid grid-cols-3 gap-2">

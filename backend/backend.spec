@@ -39,6 +39,11 @@ for pkg in (
     "huggingface_hub",
     "py_rust_stemmers",
     "mmh3",
+    # v1.7 offline speech-to-text (SPEC §22.2): faster-whisper + CTranslate2 (CPU int8) + PyAV decoder.
+    # The Whisper model itself is downloaded later in Settings → Models, so the installer stays lean.
+    "faster_whisper",  # includes assets/silero_vad*.onnx used by vad_filter
+    "ctranslate2",
+    "av",
 ):
     try:
         d, b, h = collect_all(pkg)
@@ -65,7 +70,8 @@ hiddenimports += [
     "security.sandbox", "security.secrets", "tools.base", "tools.excel", "tools.files", "tools.outlook",
     "tools.pdf_ocr", "tools.preview", "tools.word", "tools.ppt",
     "tools.mcp_client", "tools.office_live", "core.skills", "core.memory",
-    "core.notify", "core.scheduler", "core.rag", "core.brand", "tools.batch", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
+    "core.notify", "core.scheduler", "core.rag", "core.brand", "tools.batch",
+    "security.pii_guard", "tools.audio", "llm.speech_models", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
 ]
 if sys.platform == "win32":
     hiddenimports += ["win32com", "win32com.client", "pythoncom", "pywintypes", "win32timezone", "win32crypt",

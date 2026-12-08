@@ -20,6 +20,7 @@ from core.errors import Conflict, NotFound, ValidationFailed
 from core.paths import extra_model_search_dirs
 from core.settings import Settings
 from llm.llama_manager import LlamaManager
+from llm.speech_models import SpeechModelsMixin
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ def model_info(path: Path, active: str | None) -> dict:
             "params": (pm.group(1) + "B") if pm else None, "active": name == active, "path": str(path)}
 
 
-class ModelManager:
+class ModelManager(SpeechModelsMixin):
     def __init__(self, settings: Settings, llama: LlamaManager):
         self.settings = settings
         self.llama = llama
@@ -222,3 +223,4 @@ class ModelManager:
         except Exception as e:
             log.exception("download failed")
             st["state"], st["error"] = "error", str(e) or e.__class__.__name__
+

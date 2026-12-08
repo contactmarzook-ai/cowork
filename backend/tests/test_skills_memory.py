@@ -11,7 +11,7 @@ from tests.conftest import parse_sse
 from tools.base import load_all_tools
 
 BUILTINS = {"invoice-pdfs-to-excel", "meeting-notes-to-actions", "folder-cleanup-monthly", "excel-clean-and-summary",
-            "weekly-status-deck"}
+            "weekly-status-deck", "meeting-recording-to-minutes"}
 SIMPLE = "---\nname: Quick totals\ndescription: Sum a sheet\ntriggers: [quick totals]\nsteps:\n  - Inspect {{file}}\n" \
          "  - Total it\ninputs:\n  - name: file\n    prompt: Which file\n---\nBe brief.\n"
 

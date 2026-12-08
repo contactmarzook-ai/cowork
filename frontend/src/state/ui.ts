@@ -16,6 +16,9 @@ interface UiState {
   contextFiles: string[];
   toasts: Toast[];
   historyVersion: number;
+  /** text put back into the composer (a message held back by the privacy check, SPEC §22.1) */
+  composerDraft: { text: string; files: string[] } | null;
+  setComposerDraft(text: string | null, files?: string[]): void;
   liveOffice: boolean;
   setLiveOffice(v: boolean): void;
   setPreview(p: Preview | null, title?: string): void;
@@ -41,6 +44,8 @@ export const useUi = create<UiState>((set, get) => ({
   contextFiles: [],
   toasts: [],
   historyVersion: 0,
+  composerDraft: null,
+  setComposerDraft: (text, files) => set({ composerDraft: text === null ? null : { text, files: files ?? [] } }),
   liveOffice: typeof localStorage !== 'undefined' && localStorage.getItem('stardesk.liveOffice') === '1',
   setLiveOffice: (v) => {
     if (typeof localStorage !== 'undefined') localStorage.setItem('stardesk.liveOffice', v ? '1' : '0');

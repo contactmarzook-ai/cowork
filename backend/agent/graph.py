@@ -59,6 +59,8 @@ GROUP_KEYWORDS: dict[str, tuple[str, str]] = {
             r"where (do|did|does|is|are|was)\b.*\b(mention|say|said|talk|discuss|cover|defined)|"
             r"\bmentions?\b|indexed|knowledge base|across (all )?(my )?(files|documents|folders)",
             r"\bfind\b|search|look up|policy|policies|clause|cite|sources?|according to|what does .* say"),
+    "audio": (r"\b(audio|recordings?|recorded|voice ?notes?|voice memos?|transcri\w*|mp3|wav|m4a|ogg|podcast)\b",
+              r"\bcall recording|dictation|listen"),
     "calendar": (r"calendar|invite|appointment|meetings? (today|tomorrow|this|next)|my meetings|book a meeting|"
                  r"schedule a meeting|set up a meeting",
                  r"meeting(?!\s*(notes|minutes))|agenda|\bevents?\b|availability|free slot|this week|next week"),
@@ -70,6 +72,7 @@ EXT_GROUPS: dict[str, str] = {
     **{e: "ppt" for e in (".pptx", ".potx", ".pptm")},
     ".zip": "archive",
     **{e: "outlook" for e in (".msg", ".eml")},
+    **{e: "audio" for e in (".mp3", ".wav", ".m4a", ".ogg")},
 }
 # v1.3 Live Office: phrases that mean "the file I have open right now"
 LIVE_PATTERN = (r"\b(open|opened|current|active|this|my)\s+(excel\s+)?(work\s?book|sheet|spreadsheet|slide|deck|"

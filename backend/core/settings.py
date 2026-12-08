@@ -50,6 +50,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # v1.6 (SPEC §21)
     "rag": {"workspaces": [], "embedder": "auto"},
     "batch": {"max_chars_per_file": 6000},
+    # cloud-mode sensitive data guard (SPEC §22.1): warn | auto_mask | off
+    "pii": {"mode": "warn", "contacts": True, "allowed_email_domains": []},
+    # offline speech-to-text (SPEC §22.2): installed Whisper model folder name under <models>/whisper
+    "audio": {"whisper_model": None},
     "brand": {"word_template_path": None, "ppt_template_path": None, "logo_path": None, "email_signature": None},
 }
 
@@ -116,6 +120,9 @@ class Settings:
         mode = patch.get("llm", {}).get("mode") if isinstance(patch.get("llm"), dict) else None
         if mode is not None and mode not in ("local", "cloud"):
             raise ValidationFailed("llm.mode must be 'local' or 'cloud'")
+        pii = patch.get("pii")
+        if isinstance(pii, dict) and pii.get("mode") not in (None, "warn", "auto_mask", "off"):
+            raise ValidationFailed("pii.mode must be 'warn', 'auto_mask' or 'off'")
         prov = (patch.get("llm", {}) or {}).get("cloud", {}) or {}
         if isinstance(prov, dict) and prov.get("provider") not in (None, *PROVIDERS):
             raise ValidationFailed(f"Unknown provider {prov.get('provider')}")

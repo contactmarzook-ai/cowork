@@ -6,6 +6,7 @@ import { useUi } from '../../state/ui';
 import { Spinner } from '../common/Spinner';
 import { basename, fileIcon, TIER_CLASS, TIER_LABEL } from '../common/util';
 import { ApprovalModal } from './ApprovalModal';
+import { PiiReviewModal } from './PiiReviewModal';
 import { Markdown } from '../common/Markdown';
 import { APP_ICON, liveContextFrom, useOfficeActive } from '../../live/office';
 import { matchSkills, useSkills } from '../../state/skills';
@@ -234,6 +235,16 @@ export function ChatView() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
+  const draft = useUi((s) => s.composerDraft);
+  const setDraft = useUi((s) => s.setComposerDraft);
+  useEffect(() => {
+    if (!draft) return;
+    setText(draft.text);
+    if (draft.files.length) addContext(draft.files);
+    setDraft(null);
+    taRef.current?.focus();
+  }, [draft, setDraft, addContext]);
+
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -391,6 +402,7 @@ export function ChatView() {
         </div>
       </div>
       <ApprovalModal />
+      <PiiReviewModal />
     </div>
   );
 }

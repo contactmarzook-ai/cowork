@@ -33,6 +33,8 @@ GROUP_HINTS = {
              ".xlsx/.csv table — use it instead of reading the files one by one.",
     "rag": "Search by meaning: semantic_search finds passages in the user's indexed folders; cite file name and "
            "page/slide/sheet in the answer. If nothing is indexed, use search_files.",
+    "audio": "Recordings: audio_transcribe gives timestamped text (offline); then summarize, or use word_create / "
+             "outlook_create_draft for minutes and follow-ups.",
     "calendar": "Calendar: outlook_list_events (today/this_week/…); outlook_create_draft_invite saves an UNSENT invite.",
     "office_live": "Live Office: office_get_active_context shows what is open. Edits appear in the open file at once; "
                    "never save (office_live_save) unless the user asked.",

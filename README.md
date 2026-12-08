@@ -113,6 +113,15 @@ Run any skill on a schedule from the left pane: **Every weekday at 09:00**, **Ev
 |---|---|---|
 | ![](docs/screenshots/41-left-pane-indexed.png) | ![](docs/screenshots/42-settings-search.png) | ![](docs/screenshots/43-settings-brand-kit.png) |
 
+### Privacy guard for online models and meeting recordings (v1.7)
+
+- **Sensitive data guard (online mode only):** before anything goes to OpenAI, Anthropic or OpenRouter, Star Desk checks your message, attached-file summaries and every tool result on this PC. It looks for PAN, Aadhaar (Verhoeff-checked), passport, card (Luhn-checked), IFSC and bank account numbers, and optionally personal e-mail addresses and phone numbers. **Ask me** (the default) pauses with a small dialog: **Mask & Send**, **Send Anyway** or **Cancel**. **Mask automatically** swaps values for placeholders like `[PAN_1]`. The online model only sees the placeholder; your answer, and any file or draft it writes, still shows the real value. Offline mode needs none of this and skips it.
+- **Meeting recordings → minutes:** "Transcribe standup.m4a and list the action items". `.mp3`, `.wav`, `.m4a` and `.ogg` files are transcribed **on this PC** with a small Whisper model, with timestamps and a progress bar. Download the model once (about 145 MB) in Settings → Local models → Speech-to-text, or import its folder from a USB stick. The new built-in skill **Meeting Recording → Minutes & Outlook Draft** goes from recording to branded minutes (.docx) and an unsent follow-up email in one go.
+
+| Sensitive data found (online mode) | Settings → Privacy | Settings → Speech-to-text |
+|---|---|---|
+| ![](docs/screenshots/44-pii-review.png) | ![](docs/screenshots/45-settings-privacy.png) | ![](docs/screenshots/46-settings-speech.png) |
+
 ## How it works
 
 ```
@@ -200,6 +209,8 @@ It needs `backend/.venv`, Playwright with Chromium, and FFmpeg on `PATH`. The sc
 - Settings, history index and chats: `%APPDATA%\StarDesk\` (moved automatically from `%APPDATA%\CoworkDesktop\` on the first start after the rename). Models: `%APPDATA%\StarDesk\models\`. Logs: `%APPDATA%\StarDesk\logs\`.
 - Backups for Undo live in `%APPDATA%\StarDesk\history\<workspace id>\`, outside your folders (before v1.5 they were in a hidden `.cowork_history` folder inside each workspace; those older backups can still be undone). They are kept 30 days or up to 2 GB per workspace.
 - The semantic search index lives in `cowork.db` and the embedding model in `%APPDATA%\StarDesk\embeddings\`; nothing is uploaded. Removing a folder (or its index) deletes its index entries.
+- Meeting transcripts are cached in `%APPDATA%\StarDesk\transcripts\` and speech models live in `%APPDATA%\StarDesk\models\whisper\`; audio never leaves the PC.
+- In online mode the privacy guard keeps a per-chat placeholder map (`[PAN_1]` → value) in `cowork.db` so answers can show real values; it is deleted with the chat.
 - Pasted screenshots are saved in `%APPDATA%\StarDesk\clipboard_uploads\` and deleted after 7 days.
 - API keys are encrypted with Windows DPAPI for your user account.
 - In offline mode nothing leaves the PC. There is no telemetry.

@@ -23,6 +23,7 @@ from core.settings import Settings
 from llm import router
 from llm.llama_manager import LlamaManager
 from llm.router import strip_think
+from security import pii_guard as pii
 from security.backup import BackupService, now_iso
 from security.sandbox import Sandbox
 from tools import outlook as outlook_mod
@@ -152,6 +153,8 @@ class AgentService:
 
     def delete_thread(self, tid: str) -> None:
         self.db.execute("DELETE FROM threads WHERE thread_id=?", (tid,))
+        self.db.execute("DELETE FROM pii_vault WHERE thread_id=?", (tid,))
+        self.db.execute("DELETE FROM pii_exempt WHERE thread_id=?", (tid,))
         try:
             self.checkpointer.delete_thread(tid)
         except Exception:
@@ -200,11 +203,11 @@ class AgentService:
     # dependencies per run
     # ------------------------------------------------------------------
     def _deps(self, handle: RunHandle | None, groups: set[str] | None, prompt: str = "",
-              gate_tier2: bool | None = None) -> AgentDeps:
+              gate_tier2: bool | None = None, guard: pii.Guard | None = None) -> AgentDeps:
         def llm():
-            if self.llm_override:
-                return self.llm_override()
-            return router.get_chat_model(self.settings, self.llama)
+            model = self.llm_override() if self.llm_override else router.get_chat_model(self.settings, self.llama)
+            # cloud mode: mask sensitive values before anything leaves the PC (SPEC §22.1)
+            return pii.GuardedModel(model, guard) if guard is not None else model
 
         def make_ctx(call_id: str | None) -> ToolContext:
             # extras["llm"]: tools that need the model themselves (batch_process_folder, SPEC §21.1)
@@ -326,6 +329,41 @@ class AgentService:
         return system_prompt(self.settings.workspaces(), context, ok, reason, qwen3, groups, live, notes)
 
     # ------------------------------------------------------------------
+    # PII guard (cloud mode only, SPEC §22.1)
+    # ------------------------------------------------------------------
+    def _vault(self, tid: str) -> pii.Vault:
+        entries = {r["placeholder"]: (r["category"], r["value"])
+                   for r in self.db.query("SELECT placeholder, category, value FROM pii_vault WHERE thread_id=?",
+                                          (tid,))}
+        exempt = [r["value"] for r in self.db.query("SELECT value FROM pii_exempt WHERE thread_id=?", (tid,))]
+
+        def persist(ph: str, cat: str, value: str) -> None:
+            self.db.execute("INSERT OR REPLACE INTO pii_vault(thread_id,placeholder,category,value) VALUES (?,?,?,?)",
+                            (tid, ph, cat, value))
+
+        def persist_exempt(value: str) -> None:
+            self.db.execute("INSERT OR IGNORE INTO pii_exempt(thread_id,value) VALUES (?,?)", (tid, value))
+
+        return pii.Vault(entries, exempt, persist, persist_exempt)
+
+    def _guard(self, tid: str) -> pii.Guard | None:
+        if not pii.active(self.settings):
+            return None
+        cfg = pii.settings_of(self.settings)
+        return pii.Guard(self._vault(tid), cfg["contacts"], cfg["allowed_email_domains"])
+
+    def pii_scan(self, text: str) -> list[pii.Finding]:
+        cfg = pii.settings_of(self.settings)
+        return pii.detect(text, cfg["contacts"], cfg["allowed_email_domains"])
+
+    def _pii_review(self, tid: str, findings: list[pii.Finding]) -> Iterator[str]:
+        """Warn mode: stop before anything is sent and let the user choose Mask & Send / Send Anyway / Cancel."""
+        c = pii.counts(findings)
+        data = {"run_id": None, "thread_id": tid, "seq": 1, "items": pii.labels(c), "total": sum(c.values())}
+        yield sse("pii.review", data)
+        yield sse("run.completed", {"run_id": None, "thread_id": tid, "seq": 2, "pii_review": True})
+
+    # ------------------------------------------------------------------
     # approvals
     # ------------------------------------------------------------------
     def _approval_id(self, state) -> str:
@@ -363,15 +401,28 @@ class AgentService:
 
     def stream_chat(self, tid: str, message: str, context_files: list[str] | None = None,
                     live_office_context: dict | None = None, display: str | None = None,
-                    auto_tier2: bool = False, source: str | None = None) -> Iterator[str]:
+                    auto_tier2: bool = False, source: str | None = None,
+                    pii_decision: str | None = None) -> Iterator[str]:
         """``display``: what the chat shows as the user's message (skills show '▶ <name>', SPEC §15.7).
         ``auto_tier2``: run Tier 2 without asking even if the setting says ask (scheduled runs, SPEC §20.1);
-        Tier 3 always waits for the user. ``source``: chat | skill | schedule (stored on the thread)."""
+        Tier 3 always waits for the user. ``source``: chat | skill | schedule (stored on the thread).
+        ``pii_decision``: the answer to a ``pii.review`` event — mask | send (cloud mode, SPEC §22.1)."""
         if not message or not message.strip():
             raise ValidationFailed("Message is empty")
+        if pii_decision not in (None, "mask", "send"):
+            raise ValidationFailed("pii_decision must be 'mask' or 'send'")
         self._check_idle(tid)
         context = self._context_info(context_files or [])
         router.endpoint(self.settings, self.llama) if not self.llm_override else None  # fail fast if no model
+        if pii.active(self.settings):
+            scan = "\n".join([message] + [f"{c['path']} {c['info']}" for c in context])
+            findings = self.pii_scan(scan)
+            if findings:
+                warn = pii.settings_of(self.settings)["mode"] == "warn"
+                if warn and pii_decision is None and not auto_tier2:  # scheduled runs: nobody to ask, so mask
+                    return self._pii_review(tid, findings)
+                if warn and pii_decision == "send":
+                    self._vault(tid).allow(f.value for f in findings)
         self._ensure_thread(tid, display or message)
         if source:
             self.db.execute("UPDATE threads SET source=coalesce(source, ?) WHERE thread_id=?", (source, tid))
@@ -476,7 +527,8 @@ class AgentService:
         tid = handle.thread_id
         desc = router.describe(self.settings, self.llama)
         emit("run.started", {"model": desc.get("model"), "mode": desc.get("mode")})
-        deps = self._deps(handle, groups, self._prompt(context, groups, live), gate_tier2)
+        guard = self._guard(tid)
+        deps = self._deps(handle, groups, self._prompt(context, groups, live), gate_tier2, guard)
         graph = self._graph(deps)
         config = self._config(tid, approved=approved, overrides=overrides)
         if graph_input is not None and repair:
@@ -495,6 +547,7 @@ class AgentService:
                                  "preview": None, "op_id": None, "outputs": []})
             emit("step.updated", {"step_id": r["call_id"], "status": "skipped"})
         dfilter = _DeltaFilter()
+        unmasker = pii.StreamUnmasker(guard.vault) if guard else None
         cancelled = False
         for mode, chunk in graph.stream(graph_input, config, stream_mode=["messages", "custom"]):
             if handle.cancel.is_set():
@@ -506,6 +559,8 @@ class AgentService:
                     continue
                 if isinstance(msg, (AIMessageChunk, AIMessage)) and isinstance(msg.content, str) and msg.content:
                     out = dfilter.push(meta.get("langgraph_step"), msg.content)
+                    if out and unmasker:
+                        out = unmasker.push(out)
                     if out:
                         emit("message.delta", {"text": out})
             elif mode == "custom" and isinstance(chunk, dict):
@@ -526,12 +581,18 @@ class AgentService:
                         if o not in outputs:
                             outputs.append(o)
         state = graph.get_state(self._config(tid))
+        def masked_notice() -> None:  # sent after the answer so the streamed bubble stays one bubble
+            if guard and guard.masked:
+                emit("pii.masked", {"items": pii.labels(guard.masked), "total": sum(guard.masked.values())})
+
         if cancelled:
             self._repair(graph, self._config(tid), "Cancelled by user.")
             emit("message.final", {"text": "Stopped.", "outputs": outputs, "cancelled": True})
+            masked_notice()
             emit("run.completed", {"cancelled": True})
             return
         if state.next and GATED in state.next:
+            masked_notice()
             emit("approval.required", self._approval_payload(tid, state))
             emit("run.paused", {"reason": "approval"})
             return
@@ -543,6 +604,7 @@ class AgentService:
         outputs = [o for o in outputs if Path(o).exists()]
         self._append_search(tid, final)
         emit("message.final", {"text": final, "outputs": outputs})
+        masked_notice()
         emit("run.completed", {})
 
 

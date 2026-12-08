@@ -42,7 +42,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -55,7 +55,13 @@ class Container:
         self.db = Database(d / "cowork.db")
         self.clipboard_dir = d / "clipboard_uploads"
         self.clipboard_dir.mkdir(parents=True, exist_ok=True)
-        self.sandbox = Sandbox(self.settings.workspace_roots, read_only_roots=[str(self.clipboard_dir)])
+        self.transcripts_dir = d / "transcripts"  # audio_transcribe cache (SPEC §22.2)
+        self.transcripts_dir.mkdir(parents=True, exist_ok=True)
+        from tools import audio as audio_mod
+
+        audio_mod.TRANSCRIPTS_DIR = self.transcripts_dir
+        self.sandbox = Sandbox(self.settings.workspace_roots,
+                               read_only_roots=[str(self.clipboard_dir), str(self.transcripts_dir)])
         self.backup = BackupService(self.db, self.sandbox, history_root=d / "history",
                                     workspace_key=self._workspace_key)
         self.llama = LlamaManager(self.settings)
@@ -207,6 +213,7 @@ class ChatIn(BaseModel):
     message: str
     context_files: list[str] = []
     live_office_context: Optional[dict[str, Any]] = None
+    pii_decision: Optional[str] = None  # answer to a pii.review event: mask | send (SPEC §22.1)
 
 
 class ApproveIn(BaseModel):
@@ -235,6 +242,7 @@ class SkillRunIn(BaseModel):
     thread_id: Optional[str] = None
     context_files: list[str] = []
     live_office_context: Optional[dict[str, Any]] = None
+    pii_decision: Optional[str] = None
 
 
 class MemoryIn(BaseModel):
@@ -588,6 +596,28 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         c.models.cancel_download(did)
         return Response(status_code=204)
 
+    # speech-to-text models for audio_transcribe (SPEC §22.2); downloads share the events route above
+    @app.get("/api/models/speech")
+    def speech_models():
+        return c.models.speech_overview()
+
+    @app.post("/api/models/speech/download")
+    def speech_download(body: DownloadIn):
+        return {"download_id": c.models.start_speech_download(body.catalog_id)}
+
+    @app.post("/api/models/speech/import")
+    def speech_import(body: ImportIn):
+        return c.models.import_speech(body.path)
+
+    @app.post("/api/models/speech/{model_id}/activate")
+    def speech_activate(model_id: str):
+        return c.models.activate_speech(model_id)
+
+    @app.delete("/api/models/speech/{model_id}", status_code=204)
+    def speech_delete(model_id: str):
+        c.models.delete_speech(model_id)
+        return Response(status_code=204)
+
     @app.post("/api/models/activate")
     def models_activate(body: ActivateIn):
         if c.settings.get("llm.mode") != "local":
@@ -624,7 +654,8 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     @app.post("/api/chat/stream")
     def chat_stream(body: ChatIn):
         tid = body.thread_id or c.agent.create_thread()["thread_id"]
-        gen = c.agent.stream_chat(tid, body.message, body.context_files, body.live_office_context)
+        gen = c.agent.stream_chat(tid, body.message, body.context_files, body.live_office_context,
+                                  pii_decision=body.pii_decision)
         return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Thread-Id": tid})
 
     @app.post("/api/chat/approve")
@@ -672,7 +703,7 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         message = render_skill(sk, body.inputs)
         tid = body.thread_id or c.agent.create_thread(f"▶ {sk.name}")["thread_id"]
         gen = c.agent.stream_chat(tid, message, body.context_files, body.live_office_context,
-                                  display=f"▶ {sk.name}")
+                                  display=f"▶ {sk.name}", pii_decision=body.pii_decision)
         return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Thread-Id": tid})
 
     # ---------------- workspace memory (SPEC §15.8) ----------------

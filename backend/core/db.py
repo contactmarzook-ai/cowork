@@ -26,6 +26,13 @@ CREATE TABLE IF NOT EXISTS schedules (
   inputs_json TEXT NOT NULL DEFAULT '{}', cron_or_preset TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
   last_run_at TEXT, next_run_at TEXT, last_status TEXT, last_thread_id TEXT, created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS pii_vault (
+  thread_id TEXT NOT NULL, placeholder TEXT NOT NULL, category TEXT, value TEXT NOT NULL,
+  PRIMARY KEY (thread_id, placeholder)
+);
+CREATE TABLE IF NOT EXISTS pii_exempt (
+  thread_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (thread_id, value)
+);
 """
 
 # columns added after v1.0 (table, column, DDL) — applied with ALTER TABLE when missing

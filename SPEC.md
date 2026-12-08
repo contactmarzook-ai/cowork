@@ -1047,3 +1047,122 @@ A missing brand file is skipped with a note in the result (`brand_note`), never 
 - **Brand Kit:** validation, the Word/PPT template fallback and its override, the logo on the PDF, the signature on drafts (preview included), a missing file noted rather than raised, and `use_brand_kit=false`.
 
 `--self-test` adds `batch` (fake LLM over two files) and `rag` (index + search; requires the bundled model when `STARDESK_REQUIRE_EMBED_MODEL=1`).
+
+## 22. v1.7 — Trust & Audio
+
+Request: `docs/roadmap/v1.7.md`. Two features: a guard that keeps sensitive values on the PC when an online model is used, and offline transcription of meeting recordings.
+
+### 22.1 Cloud-mode PII / sensitive data guard — `backend/security/pii_guard.py`
+
+**Scope.** The guard is active only when `llm.mode == "cloud"` and `pii.mode != "off"`. In Offline mode it is skipped completely, since nothing leaves the PC. All checks are local regex plus checksums, with no network calls.
+
+**Detection** (`detect(text, contacts, allowed_domains)` returns findings with category, value and span, earliest first, no overlaps):
+
+| Category | Pattern | Validation / context |
+|---|---|---|
+| `PAN` | `AAAPA9999A` | 4th letter must be a valid holder type (P, C, H, F, A, T, B, L, J, G, K) |
+| `AADHAAR` | 12 digits, first 2–9, optional consistent space/dash groups of 4 | **Verhoeff** checksum |
+| `PASSPORT` | letter + 7 digits (Indian format) | only within 60 chars of the word "passport" |
+| `CARD` | 13–19 digits, spaces/dashes allowed, network prefix 3–6 | **Luhn** checksum |
+| `IFSC` | `AAAA0XXXXXX` | — |
+| `BANK_ACCOUNT` | 9–18 digits | only next to an account keyword (A/c, account, acct, bank) |
+| `EMAIL` | address | if `pii.contacts`; domains in `pii.allowed_email_domains` (and their subdomains) are allowed |
+| `PHONE` | Indian mobile (+91/0 prefix optional) or an international `+CC …` number with ≥ 10 digits | if `pii.contacts` |
+
+**Reversible masking.** `Vault` maps placeholders to values for one chat, e.g. `[PAN_1]` and `[PHONE_2]`. The same value always gets the same placeholder. The map is stored in `cowork.db` (`pii_vault`), so later turns, approvals and restarts reuse it. Values the user approved with *Send Anyway* are stored in `pii_exempt`. Both tables are cleared when the chat is deleted.
+
+**Where it applies.** When the guard is active, the run's chat-model factory (`AgentService._deps().llm`) wraps the provider model in `GuardedModel`. Every message sent to the API is masked first: the system prompt (including attached-file summaries), user messages, earlier assistant tool-call arguments and tool results. `batch_process_folder` uses the same factory, so its per-file calls are masked too. The reply is unmasked before it enters the graph state. That covers the message text and the **tool-call arguments**, so files, drafts and tables are written with the real values. Streamed `message.delta` text passes through `StreamUnmasker`, which holds back a half-received `[PLACEHOLDER` until it is complete. The chat, stored history and `message.final` therefore show real values. Once a run has masked anything, a `pii.masked` event (`items: [{category, label, count}]`, `total`) is sent before `message.final`. It counts distinct values in that run.
+
+**Modes** (Settings → Privacy, `config.json` → `pii: {mode, contacts, allowed_email_domains}`):
+- `warn` (default). At the start of a turn, the new message and attached-file summaries are scanned. If anything is found and the request has no `pii_decision`, the stream returns only `pii.review` (`items`, `total`) and `run.completed {pii_review: true}`. Nothing is sent to the model and nothing is stored in the thread. The UI shows a compact modal with category chips and **Mask & Send**, **Send Anyway** and **Cancel**:
+  - **Mask & Send** resends with `pii_decision: "mask"`.
+  - **Send Anyway** resends with `pii_decision: "send"`, which exempts exactly the values found in that message, for this chat.
+  - **Cancel** sends nothing and puts the text and attachments back in the composer.
+
+  Tool results that arrive later are masked without asking, since the run cannot pause mid-tool. Scheduled runs (`auto_tier2`) have nobody to ask, so they mask.
+- `auto_mask`: always mask, never ask.
+- `off`: no checks.
+
+`POST /api/chat/stream` and `POST /api/skills/{id}/run` accept `pii_decision` (`mask` | `send`; any other value → 422). `PUT /api/settings` rejects an unknown `pii.mode`.
+
+### 22.2 Offline meeting audio — `backend/tools/audio.py`
+
+**Tool** `audio_transcribe` (Tier 1, `read`, group `audio`). Args: `path` (`.mp3 .wav .m4a .ogg`), optional `language` (`en`, `hi`, …; default auto). It uses faster-whisper (CTranslate2, CPU, `int8`, `beam_size=1`, `vad_filter=True` so long silences are skipped) with the active speech model. One model is kept in memory. `tool.progress` reports "Transcribing x.m4a — 00:12:30 of 01:02:05" with pct = segment end / duration, capped at 0.99. The result is a timestamped transcript (`[hh:mm:ss] text` per segment):
+- `data.text`, up to 12 000 chars for the model;
+- `data.transcript_file`, the full text;
+- a Right Pane text preview with `source: "audio"`.
+
+Transcripts are cached in `%APPDATA%\StarDesk\transcripts\<name>_<hash>.txt`. The key is the path, size, mtime, model and language, so asking again is instant. The folder is a **read-only sandbox root**, so `read_text_file` can open the full transcript. The run's cancel flag is checked between segments. A cancelled run caches nothing.
+
+**Graceful when missing.** With no speech model installed, the tool returns `ok=false` with "No speech model is installed yet. Open Settings → Models → Speech-to-text and download 'Whisper base.en' (about 145 MB)…" and `data.needs_model`. If the engine is missing from a build, it says so. Corrupt or unreadable audio gives "Could not transcribe x: …". The transcriber is a module-level backend (`TRANSCRIBER`) that tests replace with a fake.
+
+**Speech models** (`backend/llm/speech_models.py`, mixed into `ModelManager`). They live in `<models>\whisper\<id>\`, a faster-whisper folder with `config.json`, `model.bin`, `tokenizer.json` and `vocabulary.txt`, next to the `.gguf` chat models. The catalog:
+- `whisper-base.en` (~145 MB, recommended);
+- `whisper-small.en` (~484 MB, more accurate);
+- `whisper-base` (multilingual).
+
+They come from `Systran/faster-whisper-*` through the same `hf_endpoint` and proxy handling as chat models. Files are fetched into `<id>.part\` and renamed when complete, after a config/size check. `audio.whisper_model` selects the active model; the first installed model is used if none is selected.
+
+API:
+- `GET /api/models/speech` returns `{installed, catalog, engine_available, dir}`.
+- `POST /api/models/speech/download {catalog_id}`; progress comes from the existing `/api/models/download/{id}/events`.
+- `POST /api/models/speech/import {path}` imports a model folder for air-gapped PCs.
+- `POST /api/models/speech/{id}/activate`.
+- `DELETE /api/models/speech/{id}` moves it to the Recycle Bin.
+
+The installer bundles only the engine (faster-whisper, ctranslate2 and PyAV). Models are an optional download, so the base `.exe` stays lean.
+
+**Tool selection.** The `audio` group is picked by keywords (audio, recording, transcribe, voice note, mp3/wav/m4a/ogg, …) or by an attached audio file. The prompt hint is: "audio_transcribe gives timestamped text (offline); then summarize, or use word_create / outlook_create_draft". The schema budget stays within 3 600 tokens for audio + word + outlook + files.
+
+**6th built-in skill:** `skills_builtin/meeting-recording-to-minutes.md`, **Meeting Recording → Minutes & Outlook Draft**. Inputs are `recording` and `recipients`. The steps:
+1. Transcribe the recording.
+2. Extract the title, decisions and action items with owners and due dates.
+3. Create `<recording> - minutes.docx` with `word_create`; the Brand Kit template and logo are applied automatically.
+4. Draft an unsent Outlook follow-up with the minutes attached.
+
+Uncertain names and numbers are marked "(check)".
+
+### 22.3 UI
+
+- **Settings → Privacy (online mode):**
+  - mode radio: *Ask me* / *Mask automatically* / *Off*;
+  - "Also protect e-mail addresses and phone numbers" toggle;
+  - allowed work e-mail domains.
+  The text explains that Offline mode needs no checks.
+- **PII review modal:** title "Sensitive data in your message", category chips (e.g. "PAN × 1", "Phone × 2"), and Cancel / Send Anyway / **Mask & Send** (default; Esc = Cancel).
+- **Chat notice** after a masked run: "Privacy: 3 sensitive items (PAN, Phone) masked before sending to the online model."
+- **Settings → Local models → Speech-to-text (optional):**
+  - installed models with Use / Delete;
+  - catalog with Download, a progress bar and Cancel;
+  - **Import model folder…**.
+
+### 22.4 Packaging & tests
+
+- `requirements.txt` adds `faster-whisper==1.2.1`, `ctranslate2==4.9.2` and `av==18.1.1`.
+- `backend.spec` collects `faster_whisper` (including the Silero VAD ONNX asset), `ctranslate2` and `av`, plus the new modules.
+- `--self-test` adds two checks:
+  - `pii`: detection of PAN, Aadhaar, card and phone; a mask/unmask round trip; a `GuardedModel` whose fake cloud model sees only placeholders while the reply is unmasked.
+  - `audio`: faster-whisper imports and PyAV decodes a generated WAV; with no model installed, `audio_transcribe` returns the friendly "Settings → Models" message.
+- The `skills` check expects 6 built-ins.
+
+`tests/test_v17.py` covers:
+- **Checksums:** Verhoeff and Luhn.
+- **Per-category detection:** positive and negative cases, including a failed checksum, missing context, the contacts toggle and allowed domains.
+- **Vault:** reversible masking with stable placeholders, exemptions and reload, and stream unmasking across split chunks.
+- **`GuardedModel`:** messages, tool-call args and tool results.
+- **Agent runs:**
+  - local-mode bypass and cloud `off`;
+  - `auto_mask` end to end: the model never sees the values, tools write real values, deltas and the final text are unmasked, `pii.masked` is sent, and the vault is persisted and then cleared on delete;
+  - `warn` review → mask, and Send Anyway (only those values are exempt, while tool output stays masked);
+  - scheduled runs mask instead of asking;
+  - API validation.
+- **`audio_transcribe` with a mocked backend:**
+  - no model → graceful message;
+  - timestamps, progress, preview and the cached second call;
+  - language pass-through;
+  - unsupported file, backend error, cancel (nothing cached);
+  - an agent turn that selects the audio group, with the transcript readable through the sandbox.
+- **Speech models:** download from a local HF mirror, import, activate, delete and fallback.
+- **The 6th skill:** it renders and selects audio + word + outlook within the budget.
+
+Frontend: `src/state/pii.test.ts` covers review → Mask & Send, Send Anyway, Cancel restoring the composer, and the notice text.
