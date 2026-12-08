@@ -11,5 +11,6 @@ each in its own work session. The next session is scheduled only after the previ
 | v1.8 Hot Folders, Document Diff, Role Packs & Prompt Gallery | [v1.8.md](v1.8.md) | queued |
 | v1.9 Observability, Audit Logs & Self-Diagnostics | [v1.9.md](v1.9.md) | queued |
 | Icon: golden glowing sparkle star (after v1.9) | [icon.md](icon.md) | queued |
+| Live Meeting Recorder & Auto-MoM (after the icon) | [meeting-recorder.md](meeting-recorder.md) | queued |
 
 When a version ships, its row becomes `done (<commit>)`.
