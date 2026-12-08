@@ -7,7 +7,7 @@ each in its own work session. The next session is scheduled only after the previ
 |---|---|---|
 | v1.5 Core Completeness | [v1.5.md](v1.5.md) | done (bfdba8a) |
 | v1.6 Heavy Document Scale & Brand Polish | [v1.6.md](v1.6.md) | done (5706174) |
-| v1.7 Trust & Audio | [v1.7.md](v1.7.md) | queued |
+| v1.7 Trust & Audio | [v1.7.md](v1.7.md) | done (fed713e) |
 | v1.8 Hot Folders, Document Diff, Role Packs & Prompt Gallery | [v1.8.md](v1.8.md) | queued |
 | v1.9 Observability, Audit Logs & Self-Diagnostics | [v1.9.md](v1.9.md) | queued |
 | Icon: golden glowing sparkle star (after v1.9) | [icon.md](icon.md) | queued |
