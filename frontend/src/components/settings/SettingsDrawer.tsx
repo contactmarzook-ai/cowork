@@ -25,11 +25,26 @@ export function SettingsDrawer() {
   const refreshHealth = useApp((s) => s.refreshHealth);
   const [local, setLocal] = useState({ ctx_size: 8192, threads: 0, gpu_layers: 0 });
   const [test, setTest] = useState<string | null>(null);
+  const [outlook, setOutlook] = useState<{ available: boolean; reason?: string | null; profile?: string | null } | null>(null);
+  const [checkingOutlook, setCheckingOutlook] = useState(false);
+
+  const loadOutlook = async (probe = false) => {
+    setCheckingOutlook(true);
+    try {
+      const r = probe ? (await api.onboardingDetect()).outlook : (await api.systemInfo()).outlook;
+      setOutlook(r);
+    } catch {
+      setOutlook(null);
+    } finally {
+      setCheckingOutlook(false);
+    }
+  };
 
   useEffect(() => {
     if (open) {
       void refreshSettings();
       void refreshWorkspaces();
+      void loadOutlook();
       setTest(null);
     }
   }, [open, refreshSettings, refreshWorkspaces]);
@@ -176,6 +191,38 @@ export function SettingsDrawer() {
                 <button className="btn-secondary !py-1 text-xs" onClick={addFolder}>
                   + Add folder…
                 </button>
+              </Section>
+
+              <Section title="Email (Classic Outlook)">
+                <label className="flex items-center justify-between gap-3 py-1 text-sm">
+                  <span>
+                    Let the assistant use Outlook
+                    <span className="block text-xs text-slate-500">
+                      Search mail, save attachments, create drafts. Sending always asks you first.
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-indigo-600"
+                    checked={Boolean((settings as any).outlook?.enabled)}
+                    onChange={async (e) => {
+                      await patch({ outlook: { enabled: e.target.checked } }, e.target.checked ? 'Outlook turned on' : 'Outlook turned off');
+                      await loadOutlook(e.target.checked);
+                    }}
+                  />
+                </label>
+                <div className="mt-1 flex items-center justify-between gap-2 text-xs">
+                  <span className={outlook?.available ? 'text-emerald-700' : 'text-slate-500'}>
+                    {checkingOutlook
+                      ? 'Checking…'
+                      : outlook?.available
+                        ? `Connected${outlook.profile ? ` (profile ${outlook.profile})` : ''}`
+                        : outlook?.reason ?? 'Not connected'}
+                  </span>
+                  <button className="btn-secondary !py-1 text-xs" onClick={() => void loadOutlook(true)} disabled={checkingOutlook}>
+                    Check again
+                  </button>
+                </div>
               </Section>
 
               <Section title="Safety">

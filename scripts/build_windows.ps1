@@ -72,13 +72,19 @@ Step "Preparing llama.cpp ($Variant)"
 New-Item -ItemType Directory -Force -Path $Bin | Out-Null
 $llamaExe = Join-Path $Bin "llama-server.exe"
 if ($ForceLlama -or -not (Test-Path $llamaExe)) {
-  $api = if ($LlamaTag -eq "latest") { "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest" }
-         else { "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/$LlamaTag" }
   $headers = @{ "User-Agent" = "cowork-desktop-build" }
   if ($env:GITHUB_TOKEN) { $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN" }
-  $rel = Invoke-RestMethod -Uri $api -Headers $headers
-  $asset = $rel.assets | Where-Object { $_.name -match "bin-win-$Variant-x64\.zip$" } | Select-Object -First 1
-  if (-not $asset) { Fail "No win-$Variant-x64 asset in llama.cpp release $($rel.tag_name)" }
+  $pattern = "bin-win-$Variant-x64\.zip$"
+  if ($LlamaTag -eq "latest") {
+    # Not every release carries Windows binaries (e.g. package-only tags): take the newest one that does.
+    $rels = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=40" -Headers $headers
+    $rel = $rels | Where-Object { -not $_.draft -and -not $_.prerelease -and ($_.assets | Where-Object { $_.name -match $pattern }) } | Select-Object -First 1
+    if (-not $rel) { Fail "No recent llama.cpp release has a win-$Variant-x64 asset" }
+  } else {
+    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/$LlamaTag" -Headers $headers
+  }
+  $asset = $rel.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+  if (-not $asset) { Fail "No win-$Variant-x64 asset in llama.cpp release $($rel.tag_name). Assets: $(($rel.assets.name) -join ', ')" }
   $zip = Join-Path $env:TEMP $asset.name
   Write-Host "Downloading $($asset.name) ($([math]::Round($asset.size/1MB,1)) MB) from release $($rel.tag_name)"
   Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -Headers $headers
