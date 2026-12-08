@@ -1,0 +1,42 @@
+[
+  {
+    "id": "qwen2.5-3b",
+    "name": "Qwen 2.5 3B Instruct (Q4_K_M)",
+    "repo": "Qwen/Qwen2.5-3B-Instruct-GGUF",
+    "file": "qwen2.5-3b-instruct-q4_k_m.gguf",
+    "size_bytes": 2104932768,
+    "min_ram_gb": 8,
+    "recommended": true,
+    "description": "Default. Fast on laptop CPUs, reliable tool calling."
+  },
+  {
+    "id": "qwen3-4b",
+    "name": "Qwen 3 4B (Q4_K_M)",
+    "repo": "Qwen/Qwen3-4B-GGUF",
+    "file": "Qwen3-4B-Q4_K_M.gguf",
+    "size_bytes": 2497280256,
+    "min_ram_gb": 8,
+    "recommended": false,
+    "description": "Stronger reasoning, slightly slower."
+  },
+  {
+    "id": "qwen2.5-7b",
+    "name": "Qwen 2.5 7B Instruct (Q4_K_M)",
+    "repo": "bartowski/Qwen2.5-7B-Instruct-GGUF",
+    "file": "Qwen2.5-7B-Instruct-Q4_K_M.gguf",
+    "size_bytes": 4683073536,
+    "min_ram_gb": 16,
+    "recommended": false,
+    "description": "Best quality. Needs 16 GB RAM."
+  },
+  {
+    "id": "qwen2.5-1.5b",
+    "name": "Qwen 2.5 1.5B Instruct (Q4_K_M)",
+    "repo": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+    "file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+    "size_bytes": 1117320480,
+    "min_ram_gb": 4,
+    "recommended": false,
+    "description": "Very fast, for older PCs. Simple tasks only."
+  }
+]

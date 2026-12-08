@@ -1,0 +1,227 @@
+import { readSse } from './sse';
+import type {
+  ApprovalPayload,
+  BackendStatus,
+  HistoryEntry,
+  Health,
+  ModelInfo,
+  ModelsResponse,
+  OnboardingDetect,
+  OnboardingStatus,
+  Preview,
+  Provider,
+  Settings,
+  TestLlmResult,
+  ThreadDetail,
+  ThreadSummary,
+  TreeNode,
+  Workspace,
+} from './types';
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+    public details?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+interface Conn {
+  baseUrl: string;
+  token: string;
+}
+
+let conn: Conn | null = null;
+
+export const isElectron = (): boolean => typeof window !== 'undefined' && !!window.cowork;
+
+export async function resolveConnection(): Promise<Conn & { status: BackendStatus }> {
+  if (window.cowork) {
+    const b = await window.cowork.getBackend();
+    conn = { baseUrl: b.baseUrl, token: b.token };
+    return b;
+  }
+  conn = {
+    baseUrl: (import.meta.env.VITE_BACKEND_URL as string | undefined) ?? 'http://127.0.0.1:8765',
+    token: (import.meta.env.VITE_COWORK_TOKEN as string | undefined) ?? 'dev-token',
+  };
+  return { ...conn, status: 'starting' };
+}
+
+function c(): Conn {
+  if (!conn) throw new ApiError(0, 'NOT_CONNECTED', 'Backend connection not initialised');
+  return conn;
+}
+
+async function toError(res: Response): Promise<ApiError> {
+  let code = `HTTP_${res.status}`;
+  let message = res.statusText || 'Request failed';
+  let details: unknown;
+  try {
+    const body = await res.json();
+    if (body?.error) {
+      code = body.error.code ?? code;
+      message = body.error.message ?? message;
+      details = body.error.details;
+    } else if (body?.detail) {
+      message = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail);
+    }
+  } catch {
+    /* non-JSON */
+  }
+  return new ApiError(res.status, code, message, details);
+}
+
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const { baseUrl, token } = c();
+  let res: Response;
+  try {
+    res = await fetch(baseUrl + path, {
+      method,
+      headers: {
+        'X-Cowork-Token': token,
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    });
+  } catch (err) {
+    throw new ApiError(0, 'NETWORK', `Cannot reach the local engine (${String((err as Error).message ?? err)})`);
+  }
+  if (!res.ok) throw await toError(res);
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+async function stream(
+  method: string,
+  path: string,
+  body: unknown,
+  onEvent: (event: string, data: any) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const { baseUrl, token } = c();
+  const res = await fetch(baseUrl + path, {
+    method,
+    headers: {
+      'X-Cowork-Token': token,
+      Accept: 'text/event-stream',
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
+  });
+  if (!res.ok) throw await toError(res);
+  await readSse(res, onEvent, signal);
+}
+
+const q = (params: Record<string, string | number | undefined | null>): string => {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') sp.set(k, String(v));
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+};
+
+export const api = {
+  // system
+  health: () => request<Health>('GET', '/health'),
+  systemInfo: () => request<any>('GET', '/api/system/info'),
+
+  // onboarding
+  onboardingStatus: () => request<OnboardingStatus>('GET', '/api/onboarding/status'),
+  onboardingDetect: () => request<OnboardingDetect>('GET', '/api/onboarding/detect'),
+  onboardingComplete: (workspaces: string[], outlook: 'connected' | 'skipped') =>
+    request<{ completed: boolean }>('POST', '/api/onboarding/complete', { workspaces, outlook }),
+
+  // workspaces
+  workspaces: () => request<Workspace[]>('GET', '/api/workspaces'),
+  addWorkspace: (path: string, label?: string) => request<Workspace>('POST', '/api/workspaces', { path, label }),
+  removeWorkspace: (id: string) => request<void>('DELETE', `/api/workspaces/${encodeURIComponent(id)}`),
+  tree: (id: string, path = '', depth = 1) =>
+    request<TreeNode[]>('GET', `/api/workspaces/${encodeURIComponent(id)}/tree${q({ path, depth })}`),
+  preview: (path: string) => request<Preview>('GET', `/api/files/preview${q({ path })}`),
+
+  // settings
+  settings: () => request<Settings>('GET', '/api/settings'),
+  patchSettings: (patch: unknown) => request<Settings>('PATCH', '/api/settings', patch),
+  setApiKey: (provider: Provider, api_key: string) =>
+    request<{ provider: string; has_key: boolean }>('PUT', `/api/settings/api-keys/${provider}`, { api_key }),
+  clearApiKey: (provider: Provider) => request<void>('DELETE', `/api/settings/api-keys/${provider}`),
+  testLlm: () => request<TestLlmResult>('POST', '/api/settings/test-llm'),
+
+  // models
+  models: () => request<ModelsResponse>('GET', '/api/models'),
+  importModel: (path: string, mode: 'copy' | 'move' = 'copy') =>
+    request<ModelInfo>('POST', '/api/models/import', { path, mode }),
+  downloadModel: (catalog_id: string) => request<{ download_id: string }>('POST', '/api/models/download', { catalog_id }),
+  downloadEvents: (id: string, onEvent: (event: string, data: any) => void, signal?: AbortSignal) =>
+    stream('GET', `/api/models/download/${encodeURIComponent(id)}/events`, undefined, onEvent, signal),
+  cancelDownload: (id: string) => request<void>('DELETE', `/api/models/download/${encodeURIComponent(id)}`),
+  activateModel: (file: string) => request<{ state: string }>('POST', '/api/models/activate', { file }),
+  deleteModel: (file: string) => request<void>('DELETE', `/api/models/${encodeURIComponent(file)}`),
+
+  // chat
+  createThread: (title?: string) => request<{ thread_id: string }>('POST', '/api/chat/threads', { title }),
+  threads: () => request<ThreadSummary[]>('GET', '/api/chat/threads'),
+  thread: (id: string) => request<ThreadDetail>('GET', `/api/chat/threads/${encodeURIComponent(id)}`),
+  chatStream: (
+    body: { thread_id: string; message: string; context_files: string[] },
+    onEvent: (event: string, data: any) => void,
+    signal?: AbortSignal,
+  ) => stream('POST', '/api/chat/stream', body, onEvent, signal),
+  approve: (
+    body: {
+      thread_id: string;
+      approval_id: string;
+      decision: 'approve' | 'reject';
+      edited_args?: Record<string, unknown>;
+      comment?: string;
+    },
+    onEvent: (event: string, data: any) => void,
+    signal?: AbortSignal,
+  ) => stream('POST', '/api/chat/approve', body, onEvent, signal),
+  cancel: (thread_id: string) => request<void>('POST', '/api/chat/cancel', { thread_id }),
+
+  // history
+  history: (workspace_id?: string, limit = 50, offset = 0) =>
+    request<HistoryEntry[]>('GET', `/api/history${q({ workspace_id, limit, offset })}`),
+  undo: (op_id: string) =>
+    request<{ restored: string[]; conflicts: string[] }>('POST', `/api/history/${encodeURIComponent(op_id)}/undo`),
+  diff: (op_id: string) => request<Preview>('GET', `/api/history/${encodeURIComponent(op_id)}/diff`),
+};
+
+export type { ApprovalPayload };
+
+// ---- native helpers with browser fallbacks ----
+export const native = {
+  async pickFolder(): Promise<string[]> {
+    if (window.cowork) return window.cowork.pickFolder();
+    const p = window.prompt('Folder path:');
+    return p ? [p] : [];
+  },
+  async pickFiles(filters?: { name: string; extensions: string[] }[]): Promise<string[]> {
+    if (window.cowork) return window.cowork.pickFiles(filters);
+    const p = window.prompt('File path:');
+    return p ? [p] : [];
+  },
+  openPath(p: string) {
+    void window.cowork?.openPath(p);
+  },
+  reveal(p: string) {
+    void window.cowork?.revealInExplorer(p);
+  },
+  pathForFile(f: File): string {
+    if (window.cowork) return window.cowork.getPathForFile(f);
+    return (f as File & { path?: string }).path ?? '';
+  },
+};
+
+export function errMsg(e: unknown): string {
+  if (e instanceof ApiError) return e.message;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}

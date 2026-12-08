@@ -1,0 +1,300 @@
+import { useEffect, useRef, useState } from 'react';
+import { api, errMsg, native } from '../../api/client';
+import { useApp } from '../../state/app';
+import { useChat, type ChatItem, type PlanStep } from '../../state/chat';
+import { useUi } from '../../state/ui';
+import { Spinner } from '../common/Spinner';
+import { basename, fileIcon, TIER_CLASS, TIER_LABEL } from '../common/util';
+import { ApprovalModal } from './ApprovalModal';
+
+const EXAMPLES = [
+  'Clean this Excel sheet: trim spaces, remove duplicate rows and save a cleaned copy.',
+  'Extract the invoice totals from these PDFs (including scanned ones) into a new Excel table.',
+  'Draft an Outlook email to my manager summarizing the totals, with the report attached.',
+  'Organize my Downloads folder into subfolders by file type (show me the plan first).',
+];
+
+function PlanPanel({ plan }: { plan: PlanStep[] }) {
+  const open = useChat((s) => s.planOpen);
+  const setOpen = useChat((s) => s.setPlanOpen);
+  if (!plan.length) return null;
+  const done = plan.filter((p) => p.status === 'done').length;
+  const icon = (s: string) =>
+    s === 'done' ? '✅' : s === 'running' ? <Spinner className="h-3.5 w-3.5" /> : s === 'failed' ? '❌' : s === 'skipped' ? '⏭️' : '⚪';
+  return (
+    <div className="card mx-auto mb-3 w-full max-w-3xl">
+      <button className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm" onClick={() => setOpen(!open)}>
+        <span className="font-semibold text-slate-700">Plan</span>
+        <span className="text-xs text-slate-400">
+          {done}/{plan.length} steps
+        </span>
+        <span className="ml-auto text-slate-400">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <ol className="space-y-1 border-t border-slate-100 px-3 py-2">
+          {plan.map((s, i) => (
+            <li key={s.id} className="flex items-center gap-2 text-sm">
+              <span className="flex w-4 justify-center text-xs">{icon(s.status)}</span>
+              <span className="text-xs text-slate-400">{i + 1}.</span>
+              <span className={s.status === 'done' ? 'text-slate-500' : 'text-slate-800'}>{s.title}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+function OutputChip({ path }: { path: string }) {
+  const setPreview = useUi((s) => s.setPreview);
+  const setLoading = useUi((s) => s.setPreviewLoading);
+  const toast = useUi((s) => s.toast);
+  const open = async () => {
+    setLoading(true);
+    try {
+      setPreview(await api.preview(path), basename(path));
+    } catch (e) {
+      setLoading(false);
+      toast('error', errMsg(e));
+    }
+  };
+  return (
+    <button
+      className="inline-flex max-w-xs items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs text-indigo-700 hover:bg-indigo-100"
+      title={`${path}\nClick to preview · double-click to open`}
+      onClick={open}
+      onDoubleClick={() => native.openPath(path)}
+    >
+      <span>{fileIcon(path)}</span>
+      <span className="truncate">{basename(path)}</span>
+    </button>
+  );
+}
+
+function ToolBadge({ it }: { it: Extract<ChatItem, { kind: 'tool' }> }) {
+  const [open, setOpen] = useState(false);
+  const setPreview = useUi((s) => s.setPreview);
+  const statusIcon =
+    it.status === 'running' ? (
+      <Spinner className="h-3.5 w-3.5" />
+    ) : it.status === 'ok' ? (
+      <span className="text-emerald-600">✓</span>
+    ) : it.status === 'failed' ? (
+      <span className="text-red-600">✗</span>
+    ) : it.status === 'rejected' ? (
+      <span className="text-slate-400">⊘</span>
+    ) : (
+      <span className="text-amber-600">⏸</span>
+    );
+  return (
+    <div className="mx-auto w-full max-w-3xl">
+      <div className="rounded-md border border-slate-200 bg-white text-xs">
+        <button className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left" onClick={() => setOpen(!open)}>
+          <span className="flex w-4 justify-center">{statusIcon}</span>
+          <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${TIER_CLASS[it.tier] ?? TIER_CLASS[1]}`}>
+            {TIER_LABEL[it.tier] ?? `T${it.tier}`}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-slate-700">
+            {it.status === 'awaiting' ? 'Waiting for your approval — ' : ''}
+            {it.resultSummary && it.status !== 'running' ? it.resultSummary : it.summary}
+          </span>
+          {it.progress && it.status === 'running' && <span className="shrink-0 text-slate-400">{it.progress}</span>}
+          {it.preview && (
+            <span
+              role="button"
+              className="shrink-0 text-indigo-600 hover:underline"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPreview(it.preview!, it.resultSummary ?? it.summary);
+              }}
+            >
+              Preview
+            </span>
+          )}
+          <span className="shrink-0 text-slate-300">{open ? '▾' : '▸'}</span>
+        </button>
+        {it.status === 'running' && typeof it.pct === 'number' && (
+          <div className="mx-2.5 mb-1.5 h-1 overflow-hidden rounded bg-slate-100">
+            <div className="h-full bg-indigo-500 transition-all" style={{ width: `${Math.min(100, it.pct)}%` }} />
+          </div>
+        )}
+        {open && (
+          <div className="border-t border-slate-100 px-2.5 py-2 font-mono text-[11px] text-slate-600">
+            <div className="mb-1 text-slate-400">{it.tool}</div>
+            <pre className="whitespace-pre-wrap break-all">{JSON.stringify(it.args ?? {}, null, 2)}</pre>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Message({ it }: { it: ChatItem }) {
+  switch (it.kind) {
+    case 'user':
+      return (
+        <div className="mx-auto flex w-full max-w-3xl justify-end">
+          <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-indigo-600 px-4 py-2 text-sm text-white shadow-sm">
+            <div className="whitespace-pre-wrap">{it.text}</div>
+            {it.context && (
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {it.context.map((c) => (
+                  <span key={c} className="rounded bg-indigo-500/60 px-1.5 py-0.5 text-[11px]" title={c}>
+                    {fileIcon(c)} {basename(c)}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    case 'assistant':
+      return (
+        <div className="mx-auto w-full max-w-3xl">
+          <div className="max-w-[90%] whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+            {it.text}
+            {it.streaming && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-indigo-400 align-middle" />}
+          </div>
+          {it.outputs && it.outputs.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {it.outputs.map((p) => (
+                <OutputChip key={p} path={p} />
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    case 'tool':
+      return <ToolBadge it={it} />;
+    case 'error':
+      return (
+        <div className="mx-auto w-full max-w-3xl rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {it.message}
+        </div>
+      );
+    case 'notice':
+      return <div className="mx-auto w-full max-w-3xl text-center text-xs text-slate-400">{it.text}</div>;
+  }
+}
+
+export function ChatView() {
+  const items = useChat((s) => s.items);
+  const plan = useChat((s) => s.plan);
+  const running = useChat((s) => s.running);
+  const send = useChat((s) => s.send);
+  const stop = useChat((s) => s.stop);
+  const contextFiles = useUi((s) => s.contextFiles);
+  const removeContext = useUi((s) => s.removeContext);
+  const clearContext = useUi((s) => s.clearContext);
+  const addContext = useUi((s) => s.addContext);
+  const health = useApp((s) => s.health);
+  const [text, setText] = useState('');
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [items, plan]);
+
+  const submit = () => {
+    const t = text.trim();
+    if (!t || running) return;
+    setText('');
+    void send(t, contextFiles);
+    clearContext();
+  };
+
+  const attach = async () => addContext(await native.pickFiles());
+
+  const llmReady = health && ['ready', 'mock'].includes(health.llm.state);
+
+  return (
+    <div className="flex h-full min-w-0 flex-col">
+      <div ref={scrollRef} className="flex-1 space-y-3 overflow-auto px-6 py-5">
+        {items.length === 0 ? (
+          <div className="mx-auto mt-12 max-w-2xl text-center">
+            <div className="text-3xl">🤝</div>
+            <h1 className="mt-2 text-xl font-semibold text-slate-800">What should we get done?</h1>
+            <p className="mt-1 text-sm text-slate-500">
+              I work on your approved folders, Excel files, PDFs and Outlook — all on this PC. Anything risky waits for your
+              approval, and every edit can be undone.
+            </p>
+            <div className="mt-6 grid gap-2 text-left sm:grid-cols-2">
+              {EXAMPLES.map((ex) => (
+                <button
+                  key={ex}
+                  className="card px-3 py-2.5 text-left text-sm text-slate-700 shadow-sm transition hover:border-indigo-300 hover:bg-indigo-50/40"
+                  onClick={() => {
+                    setText(ex);
+                    taRef.current?.focus();
+                  }}
+                >
+                  {ex}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <>
+            {items.map((it) => (
+              <Message key={it.id} it={it} />
+            ))}
+          </>
+        )}
+        <PlanPanel plan={plan} />
+      </div>
+
+      <div className="border-t border-slate-200 bg-white px-6 py-3">
+        <div className="mx-auto max-w-3xl">
+          {contextFiles.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {contextFiles.map((p) => (
+                <span
+                  key={p}
+                  className="inline-flex max-w-xs items-center gap-1 rounded-full bg-slate-100 py-0.5 pl-2 pr-1 text-xs text-slate-700"
+                  title={p}
+                >
+                  {fileIcon(p)} <span className="truncate">{basename(p)}</span>
+                  <button className="rounded-full px-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700" onClick={() => removeContext(p)} aria-label={`Remove ${basename(p)}`}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="flex items-end gap-2 rounded-xl border border-slate-300 bg-white p-2 shadow-sm focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500">
+            <button className="btn-ghost !px-2" title="Attach files as context" onClick={attach}>
+              📎
+            </button>
+            <textarea
+              ref={taRef}
+              rows={Math.min(8, Math.max(1, text.split('\n').length))}
+              className="max-h-48 flex-1 resize-none border-0 bg-transparent py-1.5 text-sm outline-none placeholder:text-slate-400"
+              placeholder={llmReady === false ? 'Set up a model in Settings to start…' : 'Ask me to work on your files, Excel, PDFs or Outlook…'}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+            />
+            {running ? (
+              <button className="btn-secondary" onClick={() => void stop()}>
+                ■ Stop
+              </button>
+            ) : (
+              <button className="btn-primary" onClick={submit} disabled={!text.trim()}>
+                Send
+              </button>
+            )}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-400">Enter to send · Shift+Enter for a new line · drop files anywhere to add context</div>
+        </div>
+      </div>
+      <ApprovalModal />
+    </div>
+  );
+}

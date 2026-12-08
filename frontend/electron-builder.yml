@@ -1,0 +1,39 @@
+# SPEC §11.3 — Windows packaging. Run after the PyInstaller backend is built
+# (../backend/dist/cowork-backend) and llama.cpp is in ../resources/bin.
+appId: com.coworkdesktop.app
+productName: CoworkDesktop
+copyright: Copyright © 2026 CoworkDesktop
+directories:
+  output: ../release
+  buildResources: build
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+extraResources:
+  - from: ../backend/dist/cowork-backend
+    to: backend
+  - from: ../resources/bin
+    to: bin
+    filter:
+      - "**/*"
+      - "!.gitkeep"
+      - "!README.md"
+asar: true
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: dir
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: CoworkDesktop
+  deleteAppDataOnUninstall: false
+  include: build/installer.nsh
+  artifactName: CoworkDesktop-Setup-${version}.${ext}

@@ -1,0 +1,192 @@
+"""Persistent JSON configuration (SPEC §4.4)."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import threading
+import uuid
+from pathlib import Path
+from typing import Any
+
+from core.errors import ValidationFailed
+from core.paths import data_dir, default_models_dir
+from security import secrets
+
+PROVIDERS = ("openai", "anthropic", "openrouter")
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "schema_version": 1,
+    "onboarding_completed": False,
+    "outlook_choice": "pending",
+    "workspaces": [],
+    "llm": {
+        "mode": "local",
+        "local": {"model_file": None, "ctx_size": 16384, "threads": 0, "gpu_layers": 0, "extra_args": []},
+        "cloud": {
+            "provider": "openai",
+            "models": {
+                "openai": "gpt-4.1-mini",
+                "anthropic": "claude-sonnet-5-5",
+                "openrouter": "qwen/qwen-2.5-72b-instruct",
+            },
+            "base_urls": {
+                "openai": "https://api.openai.com/v1",
+                "anthropic": "https://api.anthropic.com/v1/",
+                "openrouter": "https://openrouter.ai/api/v1",
+            },
+        },
+        "temperature": 0.2,
+        "max_tool_iterations": 15,
+    },
+    "hitl": {"tier2_requires_approval": False, "tier3_requires_approval": True},
+    "models_dir": None,
+    "outlook": {"enabled": True},
+    "ocr": {"min_chars_per_page": 25, "dpi": 250},
+    "secrets": {},
+    "telemetry": False,
+}
+
+
+def _deep_merge(base: dict, patch: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+class Settings:
+    """Thread-safe accessor around ``config.json``."""
+
+    def __init__(self, path: Path | None = None):
+        self.path = path or (data_dir() / "config.json")
+        self._lock = threading.RLock()
+        self._data = self._load()
+
+    # ---- persistence -------------------------------------------------
+    def _load(self) -> dict[str, Any]:
+        if self.path.exists():
+            try:
+                stored = json.loads(self.path.read_text(encoding="utf-8"))
+                return _deep_merge(DEFAULT_CONFIG, stored)
+            except (OSError, json.JSONDecodeError):
+                backup = self.path.with_suffix(".corrupt.json")
+                try:
+                    os.replace(self.path, backup)
+                except OSError:
+                    pass
+        return copy.deepcopy(DEFAULT_CONFIG)
+
+    def save(self) -> None:
+        with self._lock:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self._data, indent=2), encoding="utf-8")
+            os.replace(tmp, self.path)
+
+    # ---- generic access ----------------------------------------------
+    @property
+    def data(self) -> dict[str, Any]:
+        with self._lock:
+            return copy.deepcopy(self._data)
+
+    def get(self, dotted: str, default: Any = None) -> Any:
+        cur: Any = self._data
+        for part in dotted.split("."):
+            if not isinstance(cur, dict) or part not in cur:
+                return default
+            cur = cur[part]
+        return copy.deepcopy(cur)
+
+    def update(self, patch: dict[str, Any]) -> dict[str, Any]:
+        patch = copy.deepcopy(patch)
+        for forbidden in ("secrets", "schema_version", "workspaces"):
+            patch.pop(forbidden, None)
+        hitl = patch.get("hitl")
+        if isinstance(hitl, dict) and hitl.get("tier3_requires_approval") is False:
+            raise ValidationFailed("Tier 3 approval cannot be disabled")
+        mode = patch.get("llm", {}).get("mode") if isinstance(patch.get("llm"), dict) else None
+        if mode is not None and mode not in ("local", "cloud"):
+            raise ValidationFailed("llm.mode must be 'local' or 'cloud'")
+        prov = (patch.get("llm", {}) or {}).get("cloud", {}) or {}
+        if isinstance(prov, dict) and prov.get("provider") not in (None, *PROVIDERS):
+            raise ValidationFailed(f"Unknown provider {prov.get('provider')}")
+        with self._lock:
+            self._data = _deep_merge(self._data, patch)
+            self.save()
+            return self.data
+
+    def public(self) -> dict[str, Any]:
+        """Config with secrets masked (safe to return to the UI)."""
+        d = self.data
+        stored = d.pop("secrets", {})
+        keys = {}
+        for p in PROVIDERS:
+            val = None
+            try:
+                val = secrets.unprotect(stored.get(p))
+            except Exception:
+                val = None
+            keys[p] = {"has_key": bool(val), "masked": secrets.mask(val)}
+        d["llm"]["cloud"]["keys"] = keys
+        d["models_dir"] = str(self.models_dir())
+        return d
+
+    # ---- secrets -------------------------------------------------------
+    def set_api_key(self, provider: str, key: str) -> None:
+        if provider not in PROVIDERS:
+            raise ValidationFailed(f"Unknown provider {provider}")
+        if not key or not key.strip():
+            raise ValidationFailed("API key is empty")
+        with self._lock:
+            self._data.setdefault("secrets", {})[provider] = secrets.protect(key.strip())
+            self.save()
+
+    def delete_api_key(self, provider: str) -> None:
+        with self._lock:
+            self._data.setdefault("secrets", {}).pop(provider, None)
+            self.save()
+
+    def api_key(self, provider: str) -> str | None:
+        try:
+            return secrets.unprotect(self._data.get("secrets", {}).get(provider))
+        except Exception:
+            return None
+
+    # ---- workspaces ----------------------------------------------------
+    def workspaces(self) -> list[dict[str, Any]]:
+        return self.get("workspaces", [])
+
+    def add_workspace(self, path: str, label: str | None, kind: str) -> dict[str, Any]:
+        with self._lock:
+            for ws in self._data["workspaces"]:
+                if os.path.normcase(ws["path"]) == os.path.normcase(path):
+                    return copy.deepcopy(ws)
+            ws = {"id": "ws_" + uuid.uuid4().hex[:8], "path": path, "label": label or Path(path).name or path,
+                  "kind": kind}
+            self._data["workspaces"].append(ws)
+            self.save()
+            return copy.deepcopy(ws)
+
+    def remove_workspace(self, ws_id: str) -> bool:
+        with self._lock:
+            before = len(self._data["workspaces"])
+            self._data["workspaces"] = [w for w in self._data["workspaces"] if w["id"] != ws_id]
+            changed = len(self._data["workspaces"]) != before
+            if changed:
+                self.save()
+            return changed
+
+    def workspace_roots(self) -> list[str]:
+        return [w["path"] for w in self.workspaces()]
+
+    # ---- misc ----------------------------------------------------------
+    def models_dir(self) -> Path:
+        custom = self.get("models_dir")
+        if custom:
+            p = Path(custom)
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+        return default_models_dir()

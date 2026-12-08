@@ -1,0 +1,459 @@
+"""FastAPI application: wiring, auth, error handling, routes (SPEC §4)."""
+from __future__ import annotations
+
+import logging
+import os
+import platform
+import secrets as pysecrets
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Optional
+
+import psutil
+from fastapi import FastAPI, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel
+
+from agent.service import AgentService, sse
+from core.db import Database
+from core.errors import CoworkError, NotFound, ValidationFailed
+from core.paths import IS_WINDOWS, data_dir
+from core.settings import PROVIDERS, Settings
+from llm import router as llm_router
+from llm.llama_manager import LlamaManager
+from llm.models import ModelManager
+from security.backup import BackupService
+from security.sandbox import Sandbox, _norm
+from tools import outlook as outlook_mod
+from tools.base import load_all_tools
+from tools.files import entry, is_hidden, onedrive_locations
+from tools.preview import build_preview
+
+log = logging.getLogger(__name__)
+VERSION = "1.0.0"
+SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+
+class Container:
+    """Everything a request may need. One per process."""
+
+    def __init__(self, data: Path | None = None, start_llama: bool = True):
+        d = data or data_dir()
+        self.settings = Settings(d / "config.json")
+        self.db = Database(d / "cowork.db")
+        self.sandbox = Sandbox(self.settings.workspace_roots)
+        self.backup = BackupService(self.db, self.sandbox)
+        self.llama = LlamaManager(self.settings)
+        self.models = ModelManager(self.settings, self.llama)
+        load_all_tools()
+        outlook_mod.BRIDGE.enabled = bool(self.settings.get("outlook.enabled", True)) and \
+            self.settings.get("outlook_choice") != "skipped"
+        self.backup.register_undo_handler("outlook_draft_created", outlook_mod.undo_draft)
+        self.backup.register_undo_handler("outlook_moved", outlook_mod.undo_move)
+        self.agent = AgentService(self.settings, self.sandbox, self.backup, self.llama, self.db,
+                                  d / "checkpoints.db")
+        self.start_llama = start_llama
+        self.server = None  # uvicorn.Server, set by main.py
+
+    def startup(self) -> None:
+        try:
+            self.backup.prune()
+        except Exception:
+            log.exception("history prune failed")
+        if self.start_llama:
+            self.llama.start_async()
+        else:
+            self.llama.state = "mock"
+
+    def shutdown(self) -> None:
+        self.llama.stop()
+
+
+# ---------------------------------------------------------------------------
+# request bodies
+# ---------------------------------------------------------------------------
+class WorkspaceIn(BaseModel):
+    path: str
+    label: Optional[str] = None
+
+
+class OnboardingIn(BaseModel):
+    workspaces: list[str] = []
+    outlook: str = "skipped"
+
+
+class ApiKeyIn(BaseModel):
+    api_key: str
+
+
+class ImportIn(BaseModel):
+    path: str
+    mode: str = "copy"
+
+
+class DownloadIn(BaseModel):
+    catalog_id: str
+
+
+class ActivateIn(BaseModel):
+    file: str
+
+
+class ThreadIn(BaseModel):
+    title: Optional[str] = None
+
+
+class ChatIn(BaseModel):
+    thread_id: Optional[str] = None
+    message: str
+    context_files: list[str] = []
+
+
+class ApproveIn(BaseModel):
+    thread_id: str
+    approval_id: str
+    decision: str
+    edited_args: Optional[dict[str, Any]] = None
+    comment: Optional[str] = None
+
+
+class CancelIn(BaseModel):
+    thread_id: str
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+def _forbidden_workspace(p: Path) -> str | None:
+    s = _norm(p)
+    if p.parent == p:
+        return "A whole drive cannot be a workspace. Pick a folder."
+    forbidden = [data_dir()]
+    if IS_WINDOWS:
+        for var in ("WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"):
+            v = os.environ.get(var)
+            if v:
+                forbidden.append(Path(v))
+    else:
+        forbidden += [Path(x) for x in ("/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/sbin", "/sys", "/usr")]
+    for f in forbidden:
+        fn = _norm(f.resolve())
+        if s == fn or s.startswith(fn + os.sep):
+            return f"{f} is a system or app folder and cannot be a workspace."
+    if s == _norm(Path.home().resolve()):
+        return "Your whole user folder is too broad. Pick Documents, Desktop, or a specific folder."
+    return None
+
+
+def _workspace_kind(p: Path) -> str:
+    n = _norm(p)
+    for od in onedrive_locations():
+        on = _norm(od["path"])
+        if n == on or n.startswith(on + os.sep):
+            return "onedrive"
+    return "local"
+
+
+def _suggested_folders() -> list[str]:
+    home = Path.home()
+    cands = [home / "Documents", home / "Desktop", home / "Downloads"]
+    for od in onedrive_locations():
+        cands += [Path(od["path"]) / "Documents", Path(od["path"]) / "Desktop", Path(od["path"])]
+    seen, out = set(), []
+    for c in cands:
+        if c.is_dir() and _norm(c) not in seen:
+            seen.add(_norm(c))
+            out.append(str(c))
+    return out
+
+
+def _outlook_status(c: Container, refresh: bool = False) -> dict:
+    bridge = outlook_mod.BRIDGE
+    if not bridge.enabled and not refresh:
+        return {"available": False, "reason": "Outlook features are turned off", "enabled": False}
+    st = dict(bridge.status(refresh=refresh))
+    st["enabled"] = bridge.enabled
+    return st
+
+
+# ---------------------------------------------------------------------------
+# app factory
+# ---------------------------------------------------------------------------
+def create_app(container: Container | None = None, token: str | None = None) -> FastAPI:
+    c = container or Container()
+    tok = token or os.environ.get("COWORK_TOKEN") or ("dev-token" if os.environ.get("COWORK_DEV") == "1"
+                                                      else pysecrets.token_hex(16))
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        c.startup()
+        yield
+        c.shutdown()
+
+    app = FastAPI(title="Cowork Desktop backend", version=VERSION, lifespan=lifespan)
+    app.state.c = c
+    app.state.token = tok
+    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
+                       allow_credentials=False)
+
+    @app.middleware("http")
+    async def auth(request: Request, call_next):
+        if request.method == "OPTIONS" or request.url.path in ("/health", "/docs", "/openapi.json"):
+            return await call_next(request)
+        given = request.headers.get("x-cowork-token") or request.query_params.get("token")
+        if not given or not pysecrets.compare_digest(given, tok):
+            return JSONResponse({"error": {"code": "UNAUTHORIZED", "message": "Missing or invalid token",
+                                           "details": {}}}, status_code=401)
+        return await call_next(request)
+
+    @app.exception_handler(CoworkError)
+    async def cowork_error(_req: Request, e: CoworkError):
+        return JSONResponse(e.to_dict(), status_code=e.status)
+
+
+    # ---------------- system ----------------
+    @app.get("/health")
+    def health():
+        return {"status": "ok", "version": VERSION, "llm": llm_router.describe(c.settings, c.llama)}
+
+    @app.get("/api/system/info")
+    def system_info():
+        return {"platform": "win32" if IS_WINDOWS else platform.system().lower(), "version": VERSION,
+                "data_dir": str(data_dir()), "models_dir": str(c.settings.models_dir()),
+                "onedrive": onedrive_locations(), "outlook": _outlook_status(c),
+                "cpu_threads": psutil.cpu_count() or 1,
+                "ram_gb": round(psutil.virtual_memory().total / 1024 ** 3, 1), "llama": c.llama.status()}
+
+    @app.post("/api/system/shutdown", status_code=202)
+    def shutdown():
+        def later():
+            time.sleep(0.2)
+            c.llama.stop()
+            if c.server is not None:
+                c.server.should_exit = True
+            else:
+                os._exit(0)
+
+        threading.Thread(target=later, daemon=True).start()
+        return {"ok": True}
+
+    # ---------------- onboarding ----------------
+    @app.get("/api/onboarding/status")
+    def onboarding_status():
+        models_ok = bool(c.models.installed()) or (
+            c.settings.get("llm.mode") == "cloud" and bool(c.settings.api_key(c.settings.get("llm.cloud.provider"))))
+        return {"completed": bool(c.settings.get("onboarding_completed")),
+                "steps": {"workspaces": bool(c.settings.workspaces()), "outlook": c.settings.get("outlook_choice"),
+                          "model": models_ok}}
+
+    @app.get("/api/onboarding/detect")
+    def onboarding_detect():
+        return {"onedrive": onedrive_locations(), "outlook": _outlook_status(c, refresh=True),
+                "models": c.models.installed(), "importable_models": c.models.importable(),
+                "suggested_workspaces": _suggested_folders(), "llama": c.llama.status()}
+
+    @app.post("/api/onboarding/complete")
+    def onboarding_complete(body: OnboardingIn):
+        for p in body.workspaces:
+            add_workspace(WorkspaceIn(path=p))
+        choice = "connected" if body.outlook == "connected" else "skipped"
+        c.settings.update({"onboarding_completed": True, "outlook_choice": choice,
+                           "outlook": {"enabled": choice == "connected"}})
+        outlook_mod.BRIDGE.enabled = choice == "connected"
+        return {"completed": True}
+
+    # ---------------- workspaces & files ----------------
+    @app.get("/api/workspaces")
+    def list_workspaces():
+        return [{**w, "exists": Path(w["path"]).is_dir()} for w in c.settings.workspaces()]
+
+    @app.post("/api/workspaces")
+    def add_workspace(body: WorkspaceIn):
+        p = Path(os.path.expandvars(body.path)).expanduser()
+        if not p.is_dir():
+            raise ValidationFailed(f"Folder not found: {body.path}")
+        p = p.resolve()
+        why = _forbidden_workspace(p)
+        if why:
+            raise ValidationFailed(why)
+        ws = c.settings.add_workspace(str(p), body.label, _workspace_kind(p))
+        return {**ws, "exists": True}
+
+    @app.delete("/api/workspaces/{ws_id}", status_code=204)
+    def remove_workspace(ws_id: str):
+        if not c.settings.remove_workspace(ws_id):
+            raise NotFound("Workspace not found")
+        return Response(status_code=204)
+
+    @app.get("/api/workspaces/{ws_id}/tree")
+    def workspace_tree(ws_id: str, path: str = "", depth: int = 1):
+        ws = next((w for w in c.settings.workspaces() if w["id"] == ws_id), None)
+        if not ws:
+            raise NotFound("Workspace not found")
+        root = Path(ws["path"]).resolve()
+        target = c.sandbox.resolve(str(root / path) if path else str(root), must_exist=True)
+        out = []
+        try:
+            items = sorted(target.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
+        except OSError as e:
+            raise ValidationFailed(f"Cannot open folder: {e}")
+        for p in items[:2000]:
+            if is_hidden(p):
+                continue
+            out.append(entry(p, root))
+        return out
+
+    @app.get("/api/files/preview")
+    def file_preview(path: str, sheet: Optional[str] = None):
+        p = c.sandbox.resolve(path, must_exist=True)
+        return build_preview(p, sheet)
+
+    # ---------------- settings ----------------
+    @app.get("/api/settings")
+    def get_settings():
+        return c.settings.public()
+
+    @app.patch("/api/settings")
+    def patch_settings(patch: dict[str, Any]):
+        before_local = c.settings.get("llm.local")
+        before_mode = c.settings.get("llm.mode")
+        c.settings.update(patch)
+        if "outlook" in patch and isinstance(patch["outlook"], dict) and "enabled" in patch["outlook"]:
+            outlook_mod.BRIDGE.enabled = bool(patch["outlook"]["enabled"])
+            if patch["outlook"]["enabled"]:
+                c.settings.update({"outlook_choice": "connected"})
+        after_local = c.settings.get("llm.local")
+        if (before_local != after_local and c.settings.get("llm.mode") == "local") or \
+                (before_mode != "local" and c.settings.get("llm.mode") == "local" and c.llama.state in ("stopped", "error")):
+            c.llama.restart_async()
+        return c.settings.public()
+
+    @app.put("/api/settings/api-keys/{provider}")
+    def set_key(provider: str, body: ApiKeyIn):
+        c.settings.set_api_key(provider, body.api_key)
+        return {"provider": provider, "has_key": True}
+
+    @app.delete("/api/settings/api-keys/{provider}", status_code=204)
+    def delete_key(provider: str):
+        if provider not in PROVIDERS:
+            raise ValidationFailed("Unknown provider")
+        c.settings.delete_api_key(provider)
+        return Response(status_code=204)
+
+    @app.post("/api/settings/test-llm")
+    def test_llm():
+        return llm_router.test_connection(c.settings, c.llama)
+
+    # ---------------- models ----------------
+    @app.get("/api/models")
+    def models_overview():
+        ov = c.models.overview()
+        ov["catalog"] = [{**e, "catalog_id": e["id"], "title": e["name"], "notes": e["description"],
+                          "size_gb": round(e["size_bytes"] / 1024 ** 3, 1)} for e in ov["catalog"]]
+        return ov
+
+    @app.post("/api/models/import")
+    def models_import(body: ImportIn):
+        return c.models.import_file(body.path, body.mode)
+
+    @app.post("/api/models/download")
+    def models_download(body: DownloadIn):
+        return {"download_id": c.models.start_download(body.catalog_id)}
+
+    @app.get("/api/models/download/{did}/events")
+    def download_events(did: str):
+        c.models.download_status(did)  # 404 early
+
+        def gen():
+            last = None
+            while True:
+                st = c.models.download_status(did)
+                key = (st["state"], st["bytes"])
+                if key != last:
+                    last = key
+                    if st["state"] == "downloading":
+                        yield sse("progress", {"bytes": st["bytes"], "total": st["total"], "speed_bps": st["speed_bps"]})
+                    elif st["state"] == "verifying":
+                        yield sse("verifying", {})
+                    elif st["state"] == "done":
+                        yield sse("done", {"model": st.get("model")})
+                        return
+                    elif st["state"] in ("error", "cancelled"):
+                        yield sse("error", {"message": st.get("error") or "Download cancelled"})
+                        return
+                time.sleep(0.5)
+
+        return StreamingResponse(gen(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+    @app.delete("/api/models/download/{did}", status_code=204)
+    def download_cancel(did: str):
+        c.models.cancel_download(did)
+        return Response(status_code=204)
+
+    @app.post("/api/models/activate")
+    def models_activate(body: ActivateIn):
+        if c.settings.get("llm.mode") != "local":
+            c.settings.update({"llm": {"mode": "local"}})
+        return c.models.activate(body.file)
+
+    @app.delete("/api/models/{file}", status_code=204)
+    def models_delete(file: str):
+        c.models.delete(file)
+        return Response(status_code=204)
+
+    # ---------------- chat ----------------
+    @app.post("/api/chat/threads")
+    def new_thread(body: ThreadIn | None = None):
+        return c.agent.create_thread(body.title if body else None)
+
+    @app.get("/api/chat/threads")
+    def threads():
+        return c.agent.list_threads()
+
+    @app.get("/api/chat/threads/{tid}")
+    def thread(tid: str):
+        return c.agent.get_thread(tid)
+
+    @app.delete("/api/chat/threads/{tid}", status_code=204)
+    def delete_thread(tid: str):
+        c.agent.delete_thread(tid)
+        return Response(status_code=204)
+
+    @app.post("/api/chat/stream")
+    def chat_stream(body: ChatIn):
+        tid = body.thread_id or c.agent.create_thread()["thread_id"]
+        gen = c.agent.stream_chat(tid, body.message, body.context_files)
+        return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Thread-Id": tid})
+
+    @app.post("/api/chat/approve")
+    def chat_approve(body: ApproveIn):
+        gen = c.agent.stream_approve(body.thread_id, body.approval_id, body.decision, body.edited_args, body.comment)
+        return StreamingResponse(gen, media_type="text/event-stream", headers=SSE_HEADERS)
+
+    @app.post("/api/chat/cancel", status_code=202)
+    def chat_cancel(body: CancelIn):
+        return {"cancelled": c.agent.cancel(body.thread_id)}
+
+    # ---------------- history ----------------
+    @app.get("/api/history")
+    def history(workspace_id: Optional[str] = None, limit: int = Query(50, le=500), offset: int = 0):
+        ws_path = None
+        if workspace_id:
+            ws = next((w for w in c.settings.workspaces() if w["id"] == workspace_id), None)
+            if not ws:
+                raise NotFound("Workspace not found")
+            ws_path = str(Path(ws["path"]).resolve())
+        return c.backup.history(ws_path, limit, offset)
+
+    @app.post("/api/history/{op_id}/undo")
+    def undo(op_id: str):
+        return c.backup.undo(op_id)
+
+    @app.get("/api/history/{op_id}/diff")
+    def diff(op_id: str):
+        return c.backup.diff(op_id)
+
+    return app

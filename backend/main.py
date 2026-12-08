@@ -1,0 +1,151 @@
+"""Cowork Desktop backend entry point.
+
+    python main.py --port 8765          # dev (set COWORK_DEV=1 to use <repo>/.devdata)
+    cowork-backend.exe --port 51234     # packaged sidecar (started by Electron)
+    cowork-backend.exe --self-test      # verify the frozen bundle (SPEC §11.1)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import logging.handlers
+import os
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+# make top-level packages importable when run as a script
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from core.paths import logs_dir  # noqa: E402
+from security.secrets import RedactFilter  # noqa: E402
+
+
+def setup_logging(verbose: bool = False) -> None:
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG if verbose else logging.INFO)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    fh = logging.handlers.RotatingFileHandler(logs_dir() / "backend.log", maxBytes=5 * 1024 * 1024, backupCount=5,
+                                              encoding="utf-8")
+    fh.setFormatter(fmt)
+    fh.addFilter(RedactFilter())
+    root.addHandler(fh)
+    if sys.stderr is not None:
+        sh = logging.StreamHandler()
+        sh.setFormatter(fmt)
+        sh.addFilter(RedactFilter())
+        root.addHandler(sh)
+    for noisy in ("httpx", "httpcore", "openai", "pdfminer", "RapidOCR"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def watch_parent(container) -> None:
+    """Exit when the Electron parent process disappears (no orphaned sidecars)."""
+    pid = os.environ.get("COWORK_PARENT_PID")
+    if not pid:
+        return
+    import psutil
+
+    def loop():
+        while True:
+            time.sleep(2)
+            if not psutil.pid_exists(int(pid)):
+                logging.getLogger(__name__).warning("Parent process %s gone — shutting down", pid)
+                try:
+                    container.llama.stop()
+                finally:
+                    os._exit(0)
+
+    threading.Thread(target=loop, name="parent-watch", daemon=True).start()
+
+
+def self_test() -> int:
+    """Exercise every heavy dependency inside the (frozen) bundle."""
+    results: dict[str, str] = {}
+    tmp = Path(tempfile.mkdtemp(prefix="cowork-selftest-"))
+    try:
+        from core.db import Database
+        from core.settings import Settings
+        from security.backup import BackupService
+        from security.sandbox import Sandbox
+        from tools.base import ToolContext, execute_call, load_all_tools
+
+        load_all_tools()
+        settings = Settings(tmp / "config.json")
+        sandbox = Sandbox([str(tmp)])
+        ctx = ToolContext(sandbox=sandbox, backup=BackupService(Database(tmp / "t.db"), sandbox), settings=settings)
+
+        r = execute_call(ctx, "excel_write_table", {"path": str(tmp / "t.xlsx"), "columns": ["Item", "Amount"],
+                                                    "rows": [["A", 1.5], ["B", 2]]})
+        results["excel"] = "ok" if r.ok else r.summary
+        r = execute_call(ctx, "excel_transform", {"path": str(tmp / "t.xlsx"), "ops": [{"op": "total_row"}]})
+        results["pandas"] = "ok" if r.ok else r.summary
+        r = execute_call(ctx, "pdf_create_report", {"output_path": str(tmp / "r.pdf"), "title": "Self test",
+                                                    "content": "# Totals\n\nINVOICE TOTAL 1234\n\n| a | b |\n|---|---|\n| 1 | 2 |"})
+        results["reportlab"] = "ok" if r.ok else r.summary
+        r = execute_call(ctx, "pdf_extract_tables", {"path": str(tmp / "r.pdf")})
+        results["pdfplumber"] = "ok" if r.ok else r.summary
+        # OCR: render the PDF to an image and read it back
+        import pymupdf
+
+        with pymupdf.open(tmp / "r.pdf") as d:
+            d[0].get_pixmap(dpi=150).save(str(tmp / "page.png"))
+        r = execute_call(ctx, "pdf_extract_text", {"path": str(tmp / "page.png")})
+        results["ocr"] = "ok" if r.ok and "1234" in (r.data or {}).get("text", "") else f"failed: {r.summary}"
+        import langgraph  # noqa: F401
+        import langchain_openai  # noqa: F401
+        import send2trash  # noqa: F401
+        import uvicorn  # noqa: F401
+
+        results["imports"] = "ok"
+        if sys.platform == "win32":
+            import pythoncom  # noqa: F401
+            import win32com.client  # noqa: F401
+
+            results["pywin32"] = "ok"
+    except Exception as e:  # pragma: no cover
+        import traceback
+
+        results["error"] = f"{e.__class__.__name__}: {e}\n{traceback.format_exc()}"
+    print(json.dumps(results, indent=2))
+    return 0 if all(v == "ok" for v in results.values()) else 1
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Cowork Desktop backend")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--no-llama", action="store_true", help="Do not start llama-server (mock LLM)")
+    ap.add_argument("--verbose", action="store_true")
+    args = ap.parse_args()
+
+    if args.self_test:
+        return self_test()
+    if args.host not in ("127.0.0.1", "localhost"):
+        print("Refusing to bind to a non-loopback address", file=sys.stderr)
+        return 2
+
+    setup_logging(args.verbose)
+    import uvicorn
+
+    from api.app import Container, create_app
+
+    container = Container(start_llama=not args.no_llama)
+    app = create_app(container)
+    config = uvicorn.Config(app, host=args.host, port=args.port, log_level="warning", access_log=False,
+                            log_config=None)
+    server = uvicorn.Server(config)
+    container.server = server
+    watch_parent(container)
+    logging.getLogger(__name__).info("Cowork backend listening on http://%s:%s", args.host, args.port)
+    server.run()
+    container.llama.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

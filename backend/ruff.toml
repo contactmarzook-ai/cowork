@@ -1,0 +1,7 @@
+line-length = 130
+target-version = "py311"
+extend-exclude = [".venv", "build", "dist"]
+
+[lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E501", "B008", "B023", "E731", "B905", "B904"]

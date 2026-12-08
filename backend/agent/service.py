@@ -1,0 +1,408 @@
+"""Agent runs, SSE event translation, approvals, threads (SPEC §4.6, §5)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import queue
+import sqlite3
+import threading
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langgraph.checkpoint.sqlite import SqliteSaver
+
+from agent.graph import GATED, AgentDeps, build_graph
+from agent.prompts import select_groups, system_prompt
+from core.db import Database
+from core.errors import Conflict, CoworkError, NotFound, ValidationFailed
+from core.settings import Settings
+from llm import router
+from llm.llama_manager import LlamaManager
+from llm.router import strip_think
+from security.backup import BackupService, now_iso
+from security.sandbox import Sandbox
+from tools import outlook as outlook_mod
+from tools.base import Classified, ToolContext, available_specs, describe_call
+
+log = logging.getLogger(__name__)
+HEARTBEAT_S = 15
+
+
+def sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, default=str, ensure_ascii=False)}\n\n"
+
+
+@dataclass
+class RunHandle:
+    run_id: str
+    thread_id: str
+    cancel: threading.Event = field(default_factory=threading.Event)
+
+
+class _DeltaFilter:
+    """Streams visible assistant text, hiding <think> blocks and text-form tool calls."""
+
+    def __init__(self) -> None:
+        self.buf = ""
+        self.sent = 0
+        self.step = None
+
+    def push(self, step: Any, text: str) -> str:
+        if step != self.step:
+            self.step, self.buf, self.sent = step, "", 0
+        self.buf += text
+        vis = self.buf
+        if "<think>" in vis:
+            head, _, tail = vis.partition("<think>")
+            vis = head + (tail.split("</think>", 1)[1] if "</think>" in tail else "")
+        for marker in ("<tool_call>", "```json", '{"name"'):
+            if marker in vis:
+                vis = vis[:vis.index(marker)]
+        if vis.lstrip().startswith("{"):
+            vis = ""
+        # hold back a possible partial marker at the end
+        hold = 0
+        for marker in ("<tool_call>", "<think>", "```json", '{"name"'):
+            for k in range(1, len(marker)):
+                if vis.endswith(marker[:k]):
+                    hold = max(hold, k)
+        vis = vis[:len(vis) - hold] if hold else vis
+        if len(vis) <= self.sent:
+            return ""
+        out = vis[self.sent:]
+        self.sent = len(vis)
+        return out
+
+
+class AgentService:
+    def __init__(self, settings: Settings, sandbox: Sandbox, backup: BackupService, llama: LlamaManager,
+                 db: Database, checkpoint_path: Path):
+        self.settings, self.sandbox, self.backup, self.llama, self.db = settings, sandbox, backup, llama, db
+        self._cp_conn = sqlite3.connect(str(checkpoint_path), check_same_thread=False)
+        self.checkpointer = SqliteSaver(self._cp_conn)
+        self.checkpointer.setup()
+        self.active: dict[str, RunHandle] = {}
+        self._lock = threading.Lock()
+        self.llm_override: Callable[[], Any] | None = None  # tests
+
+    # ------------------------------------------------------------------
+    # threads
+    # ------------------------------------------------------------------
+    def create_thread(self, title: str | None = None) -> dict:
+        tid = "th_" + uuid.uuid4().hex[:12]
+        now = now_iso()
+        self.db.execute("INSERT INTO threads(thread_id,title,created_at,updated_at) VALUES (?,?,?,?)",
+                        (tid, title or "New chat", now, now))
+        return {"thread_id": tid, "title": title or "New chat", "updated_at": now}
+
+    def list_threads(self) -> list[dict]:
+        return self.db.query("SELECT thread_id,title,created_at,updated_at FROM threads ORDER BY updated_at DESC")
+
+    def delete_thread(self, tid: str) -> None:
+        self.db.execute("DELETE FROM threads WHERE thread_id=?", (tid,))
+        try:
+            self.checkpointer.delete_thread(tid)
+        except Exception:
+            log.exception("could not delete checkpoints for %s", tid)
+
+    def _ensure_thread(self, tid: str, first_message: str) -> None:
+        row = self.db.one("SELECT title FROM threads WHERE thread_id=?", (tid,))
+        title = first_message.strip().splitlines()[0][:60] if first_message.strip() else "New chat"
+        if not row:
+            now = now_iso()
+            self.db.execute("INSERT INTO threads(thread_id,title,created_at,updated_at) VALUES (?,?,?,?)",
+                            (tid, title, now, now))
+        elif row["title"] in ("New chat", None, ""):
+            self.db.execute("UPDATE threads SET title=?, updated_at=? WHERE thread_id=?", (title, now_iso(), tid))
+        else:
+            self.db.execute("UPDATE threads SET updated_at=? WHERE thread_id=?", (now_iso(), tid))
+
+    def _config(self, tid: str, **extra) -> dict:
+        return {"configurable": {"thread_id": tid, **extra}, "recursion_limit": 200}
+
+    def _graph(self, deps: AgentDeps | None = None):
+        return build_graph(deps or self._deps(None, set()), self.checkpointer)
+
+    def get_thread(self, tid: str) -> dict:
+        row = self.db.one("SELECT * FROM threads WHERE thread_id=?", (tid,))
+        if not row:
+            raise NotFound(f"Thread {tid} not found")
+        state = self._graph().get_state(self._config(tid))
+        msgs = []
+        for m in (state.values or {}).get("messages", []):
+            if isinstance(m, HumanMessage):
+                msgs.append({"role": "user", "content": m.additional_kwargs.get("display", m.content),
+                             "context_files": m.additional_kwargs.get("context_files", [])})
+            elif isinstance(m, AIMessage):
+                msgs.append({"role": "assistant", "content": strip_think(m.content) if isinstance(m.content, str)
+                             else m.content, "tool_calls": [{"id": c["id"], "name": c["name"], "args": c["args"]}
+                                                            for c in m.tool_calls]})
+            elif isinstance(m, ToolMessage):
+                msgs.append({"role": "tool", "content": m.content, "tool_call_id": m.tool_call_id, "name": m.name})
+        pending = None
+        if state.next and GATED in state.next:
+            pending = self._approval_payload(tid, state)
+        return {**row, "messages": msgs, "pending_approval": pending}
+
+    # ------------------------------------------------------------------
+    # dependencies per run
+    # ------------------------------------------------------------------
+    def _deps(self, handle: RunHandle | None, groups: set[str] | None, prompt: str = "") -> AgentDeps:
+        def make_ctx(call_id: str | None) -> ToolContext:
+            return ToolContext(sandbox=self.sandbox, backup=self.backup, settings=self.settings,
+                               run_id=handle.run_id if handle else None, thread_id=handle.thread_id if handle else None,
+                               call_id=call_id, cancel=handle.cancel if handle else None,
+                               progress_cb=self._progress_cb(call_id))
+
+        def llm():
+            if self.llm_override:
+                return self.llm_override()
+            return router.get_chat_model(self.settings, self.llama)
+
+        return AgentDeps(llm=llm, tools=available_specs(groups), make_ctx=make_ctx, system_prompt=prompt,
+                         max_iterations=int(self.settings.get("llm.max_tool_iterations", 15)),
+                         gate_tier2=bool(self.settings.get("hitl.tier2_requires_approval")),
+                         is_cancelled=(lambda: handle.cancel.is_set()) if handle else (lambda: False))
+
+    def _progress_cb(self, call_id):
+        def cb(message: str, pct: float | None) -> None:
+            try:
+                from langgraph.config import get_stream_writer
+
+                get_stream_writer()({"type": "tool.progress", "call_id": call_id, "message": message, "pct": pct})
+            except Exception:
+                pass
+
+        return cb
+
+    def _context_info(self, files: list[str]) -> list[dict]:
+        out = []
+        for f in files[:20]:
+            p = self.sandbox.resolve(f, must_exist=True)
+            info = ""
+            try:
+                ext = p.suffix.lower()
+                if p.is_dir():
+                    info = "folder"
+                elif ext in (".xlsx", ".xlsm"):
+                    from tools.excel import sheet_names
+
+                    info = f"Excel, sheets: {', '.join(sheet_names(p)[:8])}"
+                elif ext == ".pdf":
+                    import pymupdf
+
+                    with pymupdf.open(p) as d:
+                        info = f"PDF, {d.page_count} page(s)"
+                else:
+                    info = f"{p.stat().st_size:,} bytes"
+            except Exception:
+                pass
+            out.append({"path": str(p), "info": info})
+        return out
+
+    def _prompt(self, context: list[dict]) -> str:
+        bridge = outlook_mod.BRIDGE
+        ok = bridge.available()
+        reason = None if ok else (bridge.status().get("reason") if bridge.enabled else "disabled by user")
+        model = (self.llama.model_file or "").lower()
+        qwen3 = self.settings.get("llm.mode") == "local" and "qwen3" in model
+        return system_prompt(self.settings.workspaces(), context, ok, reason, qwen3)
+
+    # ------------------------------------------------------------------
+    # approvals
+    # ------------------------------------------------------------------
+    def _approval_id(self, state) -> str:
+        cp = (state.config or {}).get("configurable", {}).get("checkpoint_id", "")
+        return "ap_" + hashlib.sha1(cp.encode()).hexdigest()[:12]
+
+    def _approval_payload(self, tid: str, state) -> dict:
+        ctx = ToolContext(sandbox=self.sandbox, backup=self.backup, settings=self.settings, thread_id=tid)
+        actions = []
+        for p in (state.values or {}).get("pending", []):
+            c = Classified(p["id"], p["name"], p["args"], p["tier"], p["risk"], p.get("error"))
+            actions.append(describe_call(ctx, c))
+        tier = max((a["tier"] for a in actions), default=3)
+        return {"approval_id": self._approval_id(state), "thread_id": tid, "tier": tier, "actions": actions}
+
+    # ------------------------------------------------------------------
+    # running
+    # ------------------------------------------------------------------
+    def _check_idle(self, tid: str) -> None:
+        with self._lock:
+            if tid in self.active:
+                raise Conflict("This chat is still working. Wait for it to finish or press Stop.")
+
+    def _repair(self, graph, config: dict, reason: str) -> None:
+        """Close dangling tool calls (pending approval or cancelled run) so a new message can be processed."""
+        state = graph.get_state(config)
+        if not state.next:
+            return
+        pending = (state.values or {}).get("pending") or []
+        msgs = [ToolMessage(content=json.dumps({"ok": False, "summary": reason}), tool_call_id=p["id"], name=p["name"],
+                            status="error") for p in pending]
+        node = state.next[0] if state.next[0] != "agent" else None
+        if node:
+            graph.update_state(config, {"messages": msgs, "pending": []}, as_node=node)
+
+    def stream_chat(self, tid: str, message: str, context_files: list[str] | None = None) -> Iterator[str]:
+        if not message or not message.strip():
+            raise ValidationFailed("Message is empty")
+        self._check_idle(tid)
+        context = self._context_info(context_files or [])
+        router.endpoint(self.settings, self.llama) if not self.llm_override else None  # fail fast if no model
+        self._ensure_thread(tid, message)
+        text = message
+        if context:
+            text = message + "\n\n(Attached files: " + "; ".join(c["path"] for c in context) + ")"
+        human = HumanMessage(content=text, additional_kwargs={"display": message,
+                                                               "context_files": [c["path"] for c in context]})
+        groups = select_groups(message + " " + " ".join(c["path"] for c in context),
+                               all_groups=self.settings.get("llm.mode") == "cloud")
+        return self._run(tid, {"messages": [human], "pending": [], "iteration": 0}, groups, context,
+                         repair="The user sent a new message instead of answering this request.")
+
+    def stream_approve(self, tid: str, approval_id: str, decision: str, edited_args: dict | None = None,
+                       comment: str | None = None) -> Iterator[str]:
+        self._check_idle(tid)
+        graph = self._graph()
+        config = self._config(tid)
+        state = graph.get_state(config)
+        if not (state.next and GATED in state.next):
+            raise Conflict("There is no pending approval for this chat")
+        if approval_id != self._approval_id(state):
+            raise Conflict("This approval is out of date. Reload the chat.")
+        pending = state.values.get("pending") or []
+        if decision == "approve":
+            ids = {p["id"] for p in pending}
+            overrides = {k: v for k, v in (edited_args or {}).items() if k in ids and isinstance(v, dict)}
+            return self._run(tid, None, None, [], approved=True, overrides=overrides)
+        if decision != "reject":
+            raise ValidationFailed("decision must be 'approve' or 'reject'")
+        note = "User rejected this action" + (f": {comment}" if comment else "") + \
+               ". Do not retry it. Continue with any remaining steps or ask the user how to proceed."
+        msgs = [ToolMessage(content=json.dumps({"ok": False, "summary": note}), tool_call_id=p["id"], name=p["name"],
+                            status="error") for p in pending]
+        graph.update_state(config, {"messages": msgs, "pending": []}, as_node=GATED)
+        rejected = [{"call_id": p["id"], "tool": p["name"]} for p in pending]
+        return self._run(tid, None, None, [], rejected=rejected)
+
+    def cancel(self, tid: str) -> bool:
+        h = self.active.get(tid)
+        if h:
+            h.cancel.set()
+            return True
+        return False
+
+    def _run(self, tid: str, graph_input: dict | None, groups: set[str] | None, context: list[dict], *,
+             approved: bool = False, overrides: dict | None = None, rejected: list[dict] | None = None,
+             repair: str | None = None) -> Iterator[str]:
+        handle = RunHandle("run_" + uuid.uuid4().hex[:10], tid)
+        with self._lock:
+            if tid in self.active:
+                raise Conflict("This chat is still working.")
+            self.active[tid] = handle
+        q: queue.Queue = queue.Queue()
+        seq = [0]
+
+        def emit(event: str, data: dict) -> None:
+            seq[0] += 1
+            q.put(sse(event, {"run_id": handle.run_id, "thread_id": tid, "seq": seq[0], **data}))
+
+        def worker() -> None:
+            try:
+                self._work(handle, graph_input, groups, context, approved, overrides or {}, rejected or [], repair,
+                           emit)
+            except CoworkError as e:
+                emit("error", {"code": e.code, "message": e.message, "recoverable": True})
+            except Exception as e:  # LLM/network errors etc.
+                log.exception("run failed")
+                err = router.wrap_llm_error(e)
+                emit("error", {"code": err.code, "message": err.message, "recoverable": True})
+            finally:
+                with self._lock:
+                    self.active.pop(tid, None)
+                q.put(None)
+
+        threading.Thread(target=worker, name=f"agent-{handle.run_id}", daemon=True).start()
+
+        def gen() -> Iterator[str]:
+            while True:
+                try:
+                    item = q.get(timeout=HEARTBEAT_S)
+                except queue.Empty:
+                    yield ": ping\n\n"
+                    continue
+                if item is None:
+                    return
+                yield item
+
+        return gen()
+
+    def _work(self, handle: RunHandle, graph_input, groups, context, approved, overrides, rejected, repair, emit):
+        tid = handle.thread_id
+        desc = router.describe(self.settings, self.llama)
+        emit("run.started", {"model": desc.get("model"), "mode": desc.get("mode")})
+        deps = self._deps(handle, groups, self._prompt(context))
+        graph = self._graph(deps)
+        config = self._config(tid, approved=approved, overrides=overrides)
+        if graph_input is not None and repair:
+            self._repair(graph, self._config(tid), repair)
+        plan: list[dict] = []
+        outputs: list[str] = []
+        for r in rejected:
+            emit("tool.result", {"call_id": r["call_id"], "tool": r["tool"], "ok": False, "summary": "Rejected by you",
+                                 "preview": None, "op_id": None, "outputs": []})
+            emit("step.updated", {"step_id": r["call_id"], "status": "skipped"})
+        dfilter = _DeltaFilter()
+        cancelled = False
+        for mode, chunk in graph.stream(graph_input, config, stream_mode=["messages", "custom"]):
+            if handle.cancel.is_set():
+                cancelled = True
+                break
+            if mode == "messages":
+                msg, meta = chunk
+                if meta.get("langgraph_node") != "agent":
+                    continue
+                if isinstance(msg, (AIMessageChunk, AIMessage)) and isinstance(msg.content, str) and msg.content:
+                    out = dfilter.push(meta.get("langgraph_step"), msg.content)
+                    if out:
+                        emit("message.delta", {"text": out})
+            elif mode == "custom" and isinstance(chunk, dict):
+                kind = chunk.get("type")
+                if kind == "plan_add":
+                    for s in chunk["steps"]:
+                        plan.append({**s, "status": "pending"})
+                    emit("plan", {"steps": plan})
+                elif kind == "tool.call":
+                    emit("tool.call", {k: v for k, v in chunk.items() if k != "type"})
+                    emit("step.updated", {"step_id": chunk["call_id"], "status": "running"})
+                elif kind == "tool.progress":
+                    emit("tool.progress", {k: v for k, v in chunk.items() if k != "type"})
+                elif kind == "tool.result":
+                    emit("tool.result", {k: v for k, v in chunk.items() if k != "type"})
+                    emit("step.updated", {"step_id": chunk["call_id"], "status": "done" if chunk["ok"] else "failed"})
+                    for o in chunk.get("outputs") or []:
+                        if o not in outputs:
+                            outputs.append(o)
+        state = graph.get_state(self._config(tid))
+        if cancelled:
+            self._repair(graph, self._config(tid), "Cancelled by user.")
+            emit("message.final", {"text": "Stopped.", "outputs": outputs, "cancelled": True})
+            emit("run.completed", {"cancelled": True})
+            return
+        if state.next and GATED in state.next:
+            emit("approval.required", self._approval_payload(tid, state))
+            emit("run.paused", {"reason": "approval"})
+            return
+        final = ""
+        for m in reversed(state.values.get("messages", [])):
+            if isinstance(m, AIMessage):
+                final = strip_think(m.content) if isinstance(m.content, str) else str(m.content)
+                break
+        outputs = [o for o in outputs if Path(o).exists()]
+        emit("message.final", {"text": final, "outputs": outputs})
+        emit("run.completed", {})

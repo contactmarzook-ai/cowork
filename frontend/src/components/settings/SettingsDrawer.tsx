@@ -1,0 +1,208 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { api, errMsg, native } from '../../api/client';
+import { useApp } from '../../state/app';
+import { useUi } from '../../state/ui';
+import { CloudConfig } from '../common/CloudConfig';
+import { ModelManager } from '../common/ModelManager';
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="border-b border-slate-100 px-5 py-4">
+      <h3 className="mb-3 text-sm font-semibold text-slate-800">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+export function SettingsDrawer() {
+  const open = useUi((s) => s.settingsOpen);
+  const setOpen = useUi((s) => s.setSettingsOpen);
+  const toast = useUi((s) => s.toast);
+  const settings = useApp((s) => s.settings);
+  const workspaces = useApp((s) => s.workspaces);
+  const refreshSettings = useApp((s) => s.refreshSettings);
+  const refreshWorkspaces = useApp((s) => s.refreshWorkspaces);
+  const refreshHealth = useApp((s) => s.refreshHealth);
+  const [local, setLocal] = useState({ ctx_size: 8192, threads: 0, gpu_layers: 0 });
+  const [test, setTest] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      void refreshSettings();
+      void refreshWorkspaces();
+      setTest(null);
+    }
+  }, [open, refreshSettings, refreshWorkspaces]);
+
+  useEffect(() => {
+    if (settings) {
+      const l = settings.llm.local;
+      setLocal({ ctx_size: l.ctx_size, threads: l.threads, gpu_layers: l.gpu_layers });
+    }
+  }, [settings]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [setOpen]);
+
+  if (!open) return null;
+
+  const patch = async (p: unknown, msg?: string) => {
+    try {
+      await api.patchSettings(p);
+      await refreshSettings();
+      if (msg) toast('success', msg);
+      setTimeout(() => void refreshHealth(), 1000);
+    } catch (e) {
+      toast('error', errMsg(e));
+    }
+  };
+
+  const addFolder = async () => {
+    for (const p of await native.pickFolder()) {
+      try {
+        await api.addWorkspace(p);
+      } catch (e) {
+        toast('error', `${p}: ${errMsg(e)}`);
+      }
+    }
+    await refreshWorkspaces();
+  };
+
+  const removeFolder = async (id: string) => {
+    try {
+      await api.removeWorkspace(id);
+      await refreshWorkspaces();
+    } catch (e) {
+      toast('error', errMsg(e));
+    }
+  };
+
+  const runTest = async () => {
+    setTest('Testing…');
+    try {
+      const r = await api.testLlm();
+      setTest(r.ok ? `✓ ${r.model ?? 'Model'} responded in ${r.latency_ms ?? '?'} ms${r.supports_tools === false ? ' (no tool calling)' : ''}` : `✗ ${r.error ?? 'Failed'}`);
+    } catch (e) {
+      setTest(`✗ ${errMsg(e)}`);
+    }
+  };
+
+  const mode = settings?.llm.mode ?? 'local';
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/30" onClick={() => setOpen(false)}>
+      <aside className="flex h-full w-[480px] max-w-full flex-col bg-white shadow-2xl" onClick={(e) => e.stopPropagation()} aria-label="Settings">
+        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
+          <h2 className="text-base font-semibold">Settings</h2>
+          <button className="btn-ghost !px-2" onClick={() => setOpen(false)} aria-label="Close settings">
+            ✕
+          </button>
+        </div>
+        <div className="flex-1 overflow-auto">
+          {!settings ? (
+            <div className="p-5 text-sm text-slate-500">Loading…</div>
+          ) : (
+            <>
+              <Section title="AI mode">
+                <div className="flex gap-2">
+                  {(['local', 'cloud'] as const).map((m) => (
+                    <label
+                      key={m}
+                      className={`flex flex-1 cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm ${
+                        mode === m ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200'
+                      }`}
+                    >
+                      <input type="radio" name="mode" className="accent-indigo-600" checked={mode === m} onChange={() => patch({ llm: { mode: m } }, `Switched to ${m === 'local' ? 'Offline' : 'Online'} mode`)} />
+                      {m === 'local' ? '🔒 Offline (local model)' : '🌐 Online API'}
+                    </label>
+                  ))}
+                </div>
+                <div className="mt-3 flex items-center gap-2">
+                  <button className="btn-secondary !py-1 text-xs" onClick={runTest}>
+                    Test connection
+                  </button>
+                  {test && <span className={`text-xs ${test.startsWith('✓') ? 'text-emerald-600' : test.startsWith('✗') ? 'text-red-600' : 'text-slate-400'}`}>{test}</span>}
+                </div>
+              </Section>
+
+              {mode === 'cloud' && (
+                <Section title="Online API">
+                  <CloudConfig />
+                </Section>
+              )}
+
+              <Section title="Local models">
+                <ModelManager />
+                <details className="mt-4">
+                  <summary className="cursor-pointer text-xs font-medium text-slate-600">Advanced engine settings</summary>
+                  <div className="mt-3 grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="label">Context</label>
+                      <input className="input" type="number" min={2048} step={1024} value={local.ctx_size} onChange={(e) => setLocal({ ...local, ctx_size: Number(e.target.value) })} />
+                    </div>
+                    <div>
+                      <label className="label">Threads</label>
+                      <input className="input" type="number" min={0} value={local.threads} onChange={(e) => setLocal({ ...local, threads: Number(e.target.value) })} />
+                    </div>
+                    <div>
+                      <label className="label">GPU layers</label>
+                      <input className="input" type="number" min={0} value={local.gpu_layers} onChange={(e) => setLocal({ ...local, gpu_layers: Number(e.target.value) })} />
+                    </div>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-400">Threads 0 = automatic. GPU layers 0 = CPU only. Saving restarts the engine.</p>
+                  <button className="btn-secondary mt-2 !py-1 text-xs" onClick={() => patch({ llm: { local } }, 'Engine settings saved — restarting engine')}>
+                    Save engine settings
+                  </button>
+                </details>
+              </Section>
+
+              <Section title="Approved folders">
+                <ul className="mb-2 space-y-1">
+                  {workspaces.map((w) => (
+                    <li key={w.id} className="flex items-center gap-2 rounded-md border border-slate-200 px-2.5 py-1.5 text-sm">
+                      <span>{w.kind === 'onedrive' ? '☁️' : '🗂️'}</span>
+                      <span className="min-w-0 flex-1 truncate" title={w.path}>
+                        {w.path}
+                      </span>
+                      <button className="btn-ghost !px-1.5 !py-0.5 text-xs text-red-600" onClick={() => removeFolder(w.id)}>
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <button className="btn-secondary !py-1 text-xs" onClick={addFolder}>
+                  + Add folder…
+                </button>
+              </Section>
+
+              <Section title="Safety">
+                <label className="flex items-center justify-between gap-3 py-1 text-sm">
+                  <span>
+                    Ask before creating or editing files <span className="text-xs text-slate-400">(Tier 2)</span>
+                    <span className="block text-xs text-slate-500">Off: edits run automatically but are always backed up for Undo.</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-indigo-600"
+                    checked={settings.hitl.tier2_requires_approval}
+                    onChange={(e) => patch({ hitl: { tier2_requires_approval: e.target.checked } })}
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-3 py-1 text-sm text-slate-500">
+                  <span>
+                    Ask before deleting, overwriting or sending <span className="text-xs">(Tier 3)</span>
+                    <span className="block text-xs">Always on.</span>
+                  </span>
+                  <input type="checkbox" className="h-4 w-4" checked disabled />
+                </label>
+              </Section>
+            </>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}

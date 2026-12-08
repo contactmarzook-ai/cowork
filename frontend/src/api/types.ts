@@ -1,0 +1,197 @@
+// Types mirror SPEC.md §4–§5.
+
+export type BackendStatus = 'starting' | 'ready' | 'crashed' | 'stopped';
+
+export interface CoworkBridge {
+  getBackend(): Promise<{ baseUrl: string; token: string; status: BackendStatus }>;
+  pickFolder(): Promise<string[]>;
+  pickFiles(filters?: { name: string; extensions: string[] }[]): Promise<string[]>;
+  revealInExplorer(p: string): Promise<void>;
+  openPath(p: string): Promise<void>;
+  getAppInfo(): Promise<{ version: string; isPackaged: boolean; userDataDir: string }>;
+  restartBackend(): Promise<void>;
+  onBackendStatus(cb: (s: BackendStatus) => void): () => void;
+  getPathForFile(file: File): string;
+}
+
+declare global {
+  interface Window {
+    cowork?: CoworkBridge;
+  }
+}
+
+export interface Health {
+  status: string;
+  version: string;
+  llm: { mode: string; state: 'ready' | 'starting' | 'stopped' | 'error' | 'mock' | string; model: string | null };
+}
+
+export interface OutlookStatus {
+  available: boolean;
+  reason?: string | null;
+  profile?: string | null;
+}
+
+export interface OneDriveLocation {
+  kind: string;
+  path: string;
+}
+
+export interface ModelInfo {
+  file: string;
+  size_bytes: number;
+  quant?: string | null;
+  params?: string | null;
+  active: boolean;
+}
+
+export interface CatalogEntry {
+  catalog_id: string;
+  repo?: string;
+  file: string;
+  size_bytes?: number;
+  size_gb?: number;
+  min_ram_gb?: number;
+  notes?: string;
+  title?: string;
+  installed?: boolean;
+}
+
+export interface ModelsResponse {
+  active: string | null;
+  models_dir: string;
+  installed: ModelInfo[];
+  catalog: CatalogEntry[];
+}
+
+export interface OnboardingStatus {
+  completed: boolean;
+  steps: { workspaces: boolean; outlook: string; model: boolean };
+}
+
+export interface OnboardingDetect {
+  onedrive: OneDriveLocation[];
+  outlook: OutlookStatus;
+  models: ModelInfo[];
+  suggested_workspaces: string[];
+}
+
+export interface Workspace {
+  id: string;
+  path: string;
+  label: string;
+  kind: 'local' | 'onedrive' | string;
+  exists: boolean;
+}
+
+export interface TreeNode {
+  name: string;
+  rel_path: string;
+  type: 'file' | 'dir';
+  size?: number | null;
+  modified?: string | number | null;
+}
+
+export type Provider = 'openai' | 'anthropic' | 'openrouter';
+
+export interface Settings {
+  schema_version?: number;
+  onboarding_completed?: boolean;
+  workspaces?: Workspace[];
+  llm: {
+    mode: 'local' | 'cloud';
+    local: { model_file: string | null; ctx_size: number; threads: number; gpu_layers: number; extra_args?: string[] };
+    cloud: {
+      provider: Provider;
+      models: Partial<Record<Provider, string>>;
+      base_urls?: Partial<Record<Provider, string>>;
+      keys?: Partial<Record<Provider, { has_key: boolean; masked?: string | null }>>;
+    };
+    temperature?: number;
+    max_tool_iterations?: number;
+  };
+  hitl: { tier2_requires_approval: boolean; tier3_requires_approval: boolean };
+  [k: string]: unknown;
+}
+
+export interface TestLlmResult {
+  ok: boolean;
+  latency_ms?: number;
+  model?: string;
+  supports_tools?: boolean;
+  error?: string;
+}
+
+// ---- previews (§4.8) ----
+export type Preview =
+  | { kind: 'table'; path?: string; sheets?: string[]; sheet?: string; columns: string[]; rows: unknown[][]; total_rows?: number; truncated?: boolean }
+  | { kind: 'text'; path?: string; text: string; source?: string; pages?: number; truncated?: boolean }
+  | { kind: 'pdf'; path?: string; pages: number; thumbnails: string[] }
+  | { kind: 'image'; path?: string; data_url: string }
+  | { kind: 'email'; subject: string; to: string[]; cc?: string[]; body_html?: string; body?: string; attachments?: string[] }
+  | { kind: 'diff'; format: 'unified' | 'table'; before?: unknown; after?: unknown; unified?: string; path?: string }
+  | { kind: 'binary'; path?: string; size_bytes: number };
+
+// ---- history (§4.7) ----
+export interface HistoryFile {
+  path: string;
+  action: 'modified' | 'created' | 'deleted' | 'moved' | 'overwritten' | string;
+  backup_path?: string | null;
+  moved_to?: string | null;
+}
+export interface HistoryEntry {
+  op_id: string;
+  run_id?: string;
+  thread_id?: string;
+  tool: string;
+  tier: number;
+  created_at: string;
+  summary: string;
+  files: HistoryFile[];
+  undone: boolean;
+  undoable: boolean;
+}
+
+// ---- chat (§4.6, §5) ----
+export interface ThreadSummary {
+  thread_id: string;
+  title: string;
+  updated_at: string;
+}
+
+export interface ApprovalAction {
+  call_id: string;
+  tool: string;
+  title: string;
+  risk: string;
+  details: Record<string, unknown>;
+  preview?: Preview | null;
+  editable_fields?: string[];
+}
+
+export interface ApprovalPayload {
+  approval_id: string;
+  tier: number;
+  actions: ApprovalAction[];
+  run_id?: string;
+  thread_id?: string;
+}
+
+export interface ThreadMessage {
+  role: 'user' | 'assistant' | 'tool' | 'system' | string;
+  content: string;
+  tool_calls?: { id?: string; name: string; args?: unknown }[];
+  name?: string;
+  tool_call_id?: string;
+}
+
+export interface ThreadDetail {
+  thread_id: string;
+  title?: string;
+  messages: ThreadMessage[];
+  pending_approval: ApprovalPayload | null;
+}
+
+export interface ApiErrorBody {
+  error: { code: string; message: string; details?: unknown };
+}

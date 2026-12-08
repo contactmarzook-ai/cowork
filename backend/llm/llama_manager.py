@@ -1,0 +1,238 @@
+"""llama-server.exe sidecar lifecycle (SPEC §7.4)."""
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import httpx
+import psutil
+
+from core.paths import IS_WINDOWS, REPO_ROOT, data_dir, logs_dir, resources_dir
+from core.settings import Settings
+
+log = logging.getLogger(__name__)
+
+READY_TIMEOUT_S = 180
+BIN_NAME = "llama-server.exe" if IS_WINDOWS else "llama-server"
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def find_binary() -> Path | None:
+    env = os.environ.get("COWORK_LLAMA_BIN")
+    cands = [Path(env)] if env else []
+    cands += [resources_dir() / "bin" / BIN_NAME, REPO_ROOT / "resources" / "bin" / BIN_NAME]
+    for c in cands:
+        if c.is_file():
+            return c
+    found = shutil.which("llama-server")
+    return Path(found) if found else None
+
+
+def auto_threads() -> int:
+    phys = psutil.cpu_count(logical=False) or psutil.cpu_count() or 4
+    return max(2, phys - 1) if phys > 4 else max(1, phys)
+
+
+class _JobObject:
+    """Windows Job Object that kills its processes when the backend dies (SPEC §2.1)."""
+
+    def __init__(self) -> None:
+        self.handle = None
+        if not IS_WINDOWS:
+            return
+        try:  # pragma: no cover - windows only
+            import win32job  # type: ignore
+
+            self.handle = win32job.CreateJobObject(None, "")
+            info = win32job.QueryInformationJobObject(self.handle, win32job.JobObjectExtendedLimitInformation)
+            info["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            win32job.SetInformationJobObject(self.handle, win32job.JobObjectExtendedLimitInformation, info)
+        except Exception:
+            log.exception("Could not create job object")
+            self.handle = None
+
+    def assign(self, pid: int) -> None:
+        if not self.handle:
+            return
+        try:  # pragma: no cover - windows only
+            import win32api  # type: ignore
+            import win32con  # type: ignore
+            import win32job  # type: ignore
+
+            h = win32api.OpenProcess(win32con.PROCESS_SET_QUOTA | win32con.PROCESS_TERMINATE, False, pid)
+            win32job.AssignProcessToJobObject(self.handle, h)
+        except Exception:
+            log.exception("Could not assign llama-server to job object")
+
+
+class LlamaManager:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self.state = "stopped"  # stopped|starting|ready|error|mock|no_model
+        self.error: str | None = None
+        self.port: int | None = None
+        self.model_file: str | None = None
+        self.proc: subprocess.Popen | None = None
+        self._lock = threading.RLock()
+        self._job = _JobObject()
+        self._log_fh = None
+        self._help_text: str | None = None
+        self._gen = 0  # increments on each start; stale startup threads bail out
+
+    # ---- info ----------------------------------------------------------
+    @property
+    def base_url(self) -> str | None:
+        return f"http://127.0.0.1:{self.port}/v1" if self.port else None
+
+    def status(self) -> dict:
+        return {"state": self.state, "model": self.model_file, "port": self.port, "error": self.error,
+                "binary": str(find_binary()) if find_binary() else None}
+
+    # ---- model selection ---------------------------------------------
+    def _pick_model(self) -> Path | None:
+        models_dir = self.settings.models_dir()
+        chosen = self.settings.get("llm.local.model_file")
+        if chosen and (models_dir / chosen).is_file():
+            return models_dir / chosen
+        ggufs = sorted(models_dir.glob("*.gguf"), key=lambda p: p.stat().st_size)
+        if ggufs:
+            self.settings.update({"llm": {"local": {"model_file": ggufs[0].name}}})
+            return ggufs[0]
+        return None
+
+    # ---- lifecycle -----------------------------------------------------
+    def start_async(self) -> None:
+        threading.Thread(target=self.start, name="llama-start", daemon=True).start()
+
+    def start(self) -> None:
+        with self._lock:
+            self.stop()
+            self._gen += 1
+            gen = self._gen
+            self.error = None
+            binary = find_binary()
+            model = self._pick_model()
+            self.model_file = model.name if model else None
+            if binary is None:
+                self.state = "mock"
+                log.warning("llama-server binary not found — running in mock LLM mode")
+                return
+            if model is None:
+                self.state = "no_model"
+                return
+            self._kill_stale()
+            self.port = free_port()
+            cmd = self._build_cmd(binary, model)
+            log.info("Starting llama-server: %s", " ".join(cmd))
+            self._log_fh = open(logs_dir() / "llama.log", "ab")
+            flags = 0x08000000 if IS_WINDOWS else 0  # CREATE_NO_WINDOW
+            try:
+                self.proc = subprocess.Popen(cmd, stdout=self._log_fh, stderr=subprocess.STDOUT,
+                                             stdin=subprocess.DEVNULL, cwd=str(binary.parent), creationflags=flags)
+            except OSError as e:
+                self.state, self.error = "error", f"Could not start llama-server: {e}"
+                return
+            self._job.assign(self.proc.pid)
+            (data_dir() / "llama.pid").write_text(f"{self.proc.pid}\n{binary}")
+            self.state = "starting"
+        self._wait_ready(gen)
+
+    def _build_cmd(self, binary: Path, model: Path) -> list[str]:
+        local = self.settings.get("llm.local", {})
+        threads = int(local.get("threads") or 0) or auto_threads()
+        cmd = [str(binary), "--host", "127.0.0.1", "--port", str(self.port), "-m", str(model),
+               "--alias", "local", "--jinja", "-c", str(int(local.get("ctx_size") or 16384)),
+               "-t", str(threads), "-ngl", str(int(local.get("gpu_layers") or 0))]
+        if "--no-webui" in self._help(binary):
+            cmd.append("--no-webui")
+        cmd += [str(a) for a in (local.get("extra_args") or [])]
+        return cmd
+
+    def _help(self, binary: Path) -> str:
+        if self._help_text is None:
+            try:
+                flags = 0x08000000 if IS_WINDOWS else 0
+                out = subprocess.run([str(binary), "--help"], capture_output=True, timeout=20, creationflags=flags)
+                self._help_text = (out.stdout + out.stderr).decode(errors="replace")
+            except Exception:
+                self._help_text = ""
+        return self._help_text
+
+    def _wait_ready(self, gen: int) -> None:
+        deadline = time.time() + READY_TIMEOUT_S
+        url = f"http://127.0.0.1:{self.port}/health"
+        while time.time() < deadline:
+            if gen != self._gen:
+                return
+            proc = self.proc
+            if proc is None or proc.poll() is not None:
+                self.state = "error"
+                self.error = "llama-server exited during startup. " + self._log_tail()
+                return
+            try:
+                r = httpx.get(url, timeout=2)
+                if r.status_code == 200:
+                    self.state = "ready"
+                    log.info("llama-server ready on port %s with %s", self.port, self.model_file)
+                    return
+            except httpx.HTTPError:
+                pass
+            time.sleep(0.5)
+        self.state, self.error = "error", "llama-server did not become ready in time. " + self._log_tail()
+
+    def _log_tail(self, n: int = 1500) -> str:
+        try:
+            data = (logs_dir() / "llama.log").read_bytes()[-n:]
+            return data.decode(errors="replace")
+        except OSError:
+            return ""
+
+    def stop(self) -> None:
+        with self._lock:
+            proc, self.proc = self.proc, None
+            if proc and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            if self._log_fh:
+                self._log_fh.close()
+                self._log_fh = None
+            try:
+                (data_dir() / "llama.pid").unlink(missing_ok=True)
+            except OSError:
+                pass
+            if self.state not in ("mock", "no_model"):
+                self.state = "stopped"
+            self.port = None
+
+    def restart_async(self) -> None:
+        self.state = "starting"
+        self.start_async()
+
+    def _kill_stale(self) -> None:
+        pid_file = data_dir() / "llama.pid"
+        if not pid_file.exists():
+            return
+        try:
+            pid_s, _, exe = pid_file.read_text().partition("\n")
+            p = psutil.Process(int(pid_s))
+            if "llama-server" in p.name().lower() and (not exe or os.path.normcase(p.exe()) == os.path.normcase(exe)):
+                log.warning("Killing stale llama-server pid %s", pid_s)
+                p.kill()
+        except (ValueError, psutil.Error, OSError):
+            pass
+        pid_file.unlink(missing_ok=True)
