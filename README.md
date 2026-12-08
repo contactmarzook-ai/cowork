@@ -173,6 +173,14 @@ When a chat has done something you will need again, click **⛓️ Save as flow*
 |---|---|---|---|
 | ![](docs/screenshots/80-flow-editor.png) | ![](docs/screenshots/81-flow-approval.png) | ![](docs/screenshots/82-flow-finished-dark.png) | ![](docs/screenshots/83-settings-idle-unload-dark.png) |
 
+### Startup screen (v1.11)
+
+Star Desk now opens with a small startup screen straight away instead of an empty window. It shows the gold star, the version and a progress bar with what is happening (starting the engine, loading tools, opening your folders, starting schedules), then the main window appears when everything is ready. The first start after installing or updating can be slow while Windows checks the files; the screen says so, and you can keep waiting. If the engine cannot start, it says why and offers **Try again**, **Open log** and **Quit**. Starting with Windows (in the tray) shows no startup screen.
+
+| Starting | Starting (dark) | Slow first start | Could not start (dark) |
+|---|---|---|---|
+| ![](docs/screenshots/90-splash.png) | ![](docs/screenshots/90-splash-dark.png) | ![](docs/screenshots/91-splash-slow.png) | ![](docs/screenshots/92-splash-error-dark.png) |
+
 ### New icon
 
 Star Desk now has a golden, glowing four-pointed sparkle as its icon: on the taskbar, desktop and Start-menu shortcuts, the installer, the system tray, notifications, the window header and the floating Office button. Small sizes (the 16-pixel tray icon) are drawn separately so they stay crisp.
@@ -208,7 +216,7 @@ backend/            Python 3.11 sidecar
   core/             settings, paths, db, errors · skills.py (playbooks) · memory.py (workspace notes)
                     scheduler.py · hot_folders.py (v1.8 watch folders) · packs.py (v1.8 .stardesk-pack)
   skills_builtin/   the 5 built-in skills (copied to %APPDATA%\StarDesk\skills on first start)
-  tests/            pytest suite (331 tests) + fake llama-server
+  tests/            pytest suite (335 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge

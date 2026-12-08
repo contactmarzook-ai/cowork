@@ -21,7 +21,8 @@ import path from 'node:path';
 
 type BackendStatus = 'starting' | 'ready' | 'crashed' | 'stopped';
 
-const HEALTH_TIMEOUT_MS = 180_000; // first launch: Windows Defender scans the frozen Python bundle
+// first launch: Windows Defender scans the frozen Python bundle (COWORK_HEALTH_TIMEOUT_MS: tests only)
+const HEALTH_TIMEOUT_MS = Number(process.env.COWORK_HEALTH_TIMEOUT_MS) || 180_000;
 const MAX_RESTARTS = 3;
 
 let mainWindow: BrowserWindow | null = null;
@@ -32,6 +33,19 @@ let backendStatus: BackendStatus = 'starting';
 let restarts = 0;
 let quitting = false;
 let logStream: fs.WriteStream | null = null;
+
+// ---------- startup splash (SPEC §28) ----------
+type SplashPhase = 'starting' | 'restarting' | 'ready' | 'error';
+type StartupStep = 'launch' | 'boot' | 'imports' | 'data' | 'services' | 'ready';
+const launchedAt = Date.now();
+const SPLASH_MIN_MS = 700;
+let splashWindow: BrowserWindow | null = null;
+let splashShownAt = 0;
+let splashPhase: SplashPhase = 'starting';
+let splashStep: StartupStep = 'launch';
+let splashError: string | null = null;
+let mainReadyToShow = false;
+let splashFinishing = false;
 
 const isDev = !app.isPackaged;
 
@@ -88,6 +102,89 @@ function freePort(): Promise<number> {
   });
 }
 
+function splashSnapshot() {
+  return {
+    phase: splashPhase,
+    step: splashStep,
+    elapsedMs: Date.now() - launchedAt,
+    attempt: restarts,
+    maxAttempts: MAX_RESTARTS,
+    version: app.getVersion(),
+    error: splashError,
+  };
+}
+
+function sendSplash(patch: { phase?: SplashPhase; step?: StartupStep; error?: string | null }): void {
+  if (patch.phase) splashPhase = patch.phase;
+  if (patch.step) splashStep = patch.step;
+  if (patch.error !== undefined) splashError = patch.error;
+  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.webContents.send('splash-state', splashSnapshot());
+}
+
+function createSplash(): void {
+  splashWindow = new BrowserWindow({
+    width: 440,
+    height: 330,
+    frame: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: false,
+    center: true,
+    show: false,
+    title: 'Star Desk',
+    icon: appIconPath(),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f172a' : '#ffffff',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  splashWindow.setMenuBarVisibility(false);
+  splashWindow.once('ready-to-show', () => {
+    splashShownAt = Date.now();
+    splashWindow?.show();
+  });
+  splashWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  splashWindow.webContents.on('will-navigate', (e) => e.preventDefault());
+  // closing the splash (Alt+F4) before the app is ready quits, like closing the main window
+  splashWindow.on('close', () => {
+    if (!splashFinishing && !quitting && !mainWindow?.isVisible()) app.quit();
+  });
+  splashWindow.on('closed', () => {
+    splashWindow = null;
+  });
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) void splashWindow.loadURL(new URL('splash.html', devUrl).toString());
+  else void splashWindow.loadFile(path.join(__dirname, '..', 'dist', 'splash.html'));
+}
+
+/** Backend ready: show the main window once it has painted, then close the splash. */
+function finishSplash(): void {
+  sendSplash({ phase: 'ready', step: 'ready', error: null });
+  const tryShow = () => {
+    if (!mainReadyToShow) return;
+    const wait = splashWindow ? Math.max(0, SPLASH_MIN_MS - (Date.now() - splashShownAt)) : 0;
+    setTimeout(() => {
+      if (!process.argv.includes('--hidden')) mainWindow?.show();
+      splashFinishing = true;
+      const sw = splashWindow;
+      setTimeout(() => sw?.destroy(), 150);
+    }, wait);
+  };
+  if (mainReadyToShow) tryShow();
+  else mainWindow?.once('ready-to-show', tryShow);
+}
+
+function onBackendLine(line: string): void {
+  const m = /^@@startup (boot|imports|data|services)\s*$/.exec(line.trim());
+  if (m && splashPhase !== 'ready') sendSplash({ phase: 'starting', step: m[1] as StartupStep });
+}
+
 function setStatus(s: BackendStatus): void {
   backendStatus = s;
   log(`backend status: ${s}`);
@@ -142,6 +239,7 @@ async function startBackend(): Promise<void> {
   const { cmd, args, cwd, env } = backendCommand();
   log(`starting backend: ${cmd} ${args.join(' ')}`);
   setStatus('starting');
+  if (splashPhase !== 'ready') sendSplash({ phase: restarts > 0 ? 'restarting' : 'starting', step: 'launch', error: null });
   try {
     backend = spawn(cmd, args, { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (err) {
@@ -149,7 +247,11 @@ async function startBackend(): Promise<void> {
     setStatus('crashed');
     return;
   }
-  backend.stdout?.on('data', (d: Buffer) => log(`[backend] ${d.toString().trimEnd()}`));
+  backend.stdout?.on('data', (d: Buffer) => {
+    const text = d.toString();
+    log(`[backend] ${text.trimEnd()}`);
+    for (const line of text.split(/\r?\n/)) onBackendLine(line);
+  });
   backend.stderr?.on('data', (d: Buffer) => log(`[backend] ${d.toString().trimEnd()}`));
   backend.on('error', (err) => log(`backend process error: ${String(err)}`));
   const proc = backend;
@@ -162,7 +264,10 @@ async function startBackend(): Promise<void> {
     if (restarts < MAX_RESTARTS) {
       restarts += 1;
       log(`restarting backend (attempt ${restarts}/${MAX_RESTARTS})`);
+      if (splashPhase !== 'ready') sendSplash({ phase: 'restarting' });
       setTimeout(() => void startBackend(), 1000);
+    } else if (splashPhase !== 'ready') {
+      sendSplash({ phase: 'error', error: `The local engine stopped (exit code ${code ?? signal}). Try again; if it keeps happening, open the log and send it to your IT team.` });
     }
   });
 
@@ -170,9 +275,12 @@ async function startBackend(): Promise<void> {
   if (proc !== backend) return;
   if (ok) {
     setStatus('ready');
+    if (splashPhase !== 'ready') finishSplash();
   } else {
     log('backend did not become healthy in time');
     setStatus('crashed');
+    if (splashPhase !== 'ready' && backend && backend.exitCode === null)
+      sendSplash({ phase: 'error', error: `The local engine did not answer within ${Math.round(HEALTH_TIMEOUT_MS / 1000)} seconds. Try again, or restart the PC if it is very busy.` });
   }
 }
 
@@ -236,7 +344,9 @@ function createWindow(): void {
   });
   mainWindow.setMenuBarVisibility(false);
   mainWindow.once('ready-to-show', () => {
-    if (!process.argv.includes('--hidden')) mainWindow?.show();
+    mainReadyToShow = true;
+    // while the splash is up, the main window waits for the engine (finishSplash shows it)
+    if (!splashWindow && !process.argv.includes('--hidden')) mainWindow?.show();
   });
   // v1.5: closing the window keeps Star Desk in the system tray so schedules keep running
   mainWindow.on('close', (e) => {
@@ -303,6 +413,17 @@ function registerIpc(): void {
     isPackaged: app.isPackaged,
     userDataDir: app.getPath('userData'),
   }));
+  ipcMain.handle('splash:ready', () => sendSplash({}));
+  ipcMain.handle('splash:action', async (_e, a: string) => {
+    if (a === 'quit') app.quit();
+    else if (a === 'log') void shell.openPath(path.join(app.getPath('userData'), 'logs', 'electron-backend.log'));
+    else if (a === 'retry') {
+      restarts = 0;
+      sendSplash({ phase: 'starting', step: 'launch', error: null });
+      await stopBackend();
+      await startBackend();
+    }
+  });
   ipcMain.handle('cowork:restartBackend', async () => {
     restarts = 0;
     await stopBackend();
@@ -332,6 +453,11 @@ function registerIpc(): void {
   // Light / dark theme: the renderer's choice also drives native chrome (title bar, dialogs, scrollbars)
   ipcMain.handle('cowork:setTheme', (_e, pref: string) => {
     nativeTheme.themeSource = pref === 'light' || pref === 'dark' ? pref : 'system';
+    const t = pref === 'light' || pref === 'dark' ? pref : 'system';
+    if (prefs.theme !== t) {
+      prefs.theme = t;
+      savePrefs();
+    }
     mainWindow?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#0b1222' : '#f8fafc');
   });
   ipcMain.handle('quick:hide', () => quickWindow?.hide());
@@ -369,6 +495,8 @@ interface DesktopPrefs {
   recordHotkey: string;
   /** the "tell participants before recording" reminder was acknowledged with "Don't show again" */
   meetingConsent?: boolean;
+  /** SPEC §28: last theme choice, so the splash and the window paint in the right colours from the first frame */
+  theme?: 'system' | 'light' | 'dark';
 }
 const QUICK_W = 640;
 const QUICK_MIN_H = 96;
@@ -396,6 +524,7 @@ function loadPrefs(): void {
     if (raw.trayNoticeShown === true) prefs.trayNoticeShown = true;
     if (typeof raw.recordHotkey === 'string' && raw.recordHotkey) prefs.recordHotkey = raw.recordHotkey;
     if (raw.meetingConsent === true) prefs.meetingConsent = true;
+    if (raw.theme === 'light' || raw.theme === 'dark' || raw.theme === 'system') prefs.theme = raw.theme;
   } catch {
     /* defaults */
   }
@@ -911,12 +1040,18 @@ async function followEvents(): Promise<void> {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => showMain());
+  app.on('second-instance', () => {
+    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.focus();
+    else showMain();
+  });
 
   app.whenReady().then(async () => {
     openLog();
     registerIpc();
     loadPrefs();
+    if (prefs.theme) nativeTheme.themeSource = prefs.theme;
+    // the splash paints first; it is skipped for the hidden autostart (SPEC §28)
+    if (!process.argv.includes('--hidden')) createSplash();
     createWindow();
     const err = registerHotkey(prefs.hotkey);
     if (err) log(`quick prompt shortcut not registered: ${err}`);

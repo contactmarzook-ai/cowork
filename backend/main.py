@@ -401,6 +401,18 @@ def self_test() -> int:
         ok = ('"llm_calls": 0' in ftext and '"ok": true' in ftext and (fws / "out.txt").is_file()
               and dc.settings.get("llm.local.idle_unload_minutes") == 5 and "ocr" in _lowram._release)
         results["flows"] = "ok" if ok else f"failed: {ftext[-600:]}"
+        # splash screen progress markers (SPEC §28)
+        import contextlib
+        import io
+
+        from core import startup as _startup
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            for _s in _startup.STEPS:
+                _startup.step(_s)
+        results["startup_markers"] = "ok" if buf.getvalue().split() == [x for s in _startup.STEPS
+                                                                       for x in ("@@startup", s)] else "failed"
         dc.shutdown()
         dc.db.close()
         import langgraph  # noqa: F401
@@ -445,13 +457,24 @@ def main() -> int:
         print("Refusing to bind to a non-loopback address", file=sys.stderr)
         return 2
 
+    from core import startup
+
+    startup.step("boot")
+    if os.environ.get("COWORK_STARTUP_FAIL"):  # dev/tests only: exercise the splash error screen
+        print("startup failure requested by COWORK_STARTUP_FAIL", file=sys.stderr)
+        return 3
     setup_logging(args.verbose)
     kill_children_with_me()
+    startup.test_delay()
     import uvicorn
 
     from api.app import Container, create_app
 
+    startup.step("imports")
+    startup.test_delay()
     container = Container(start_llama=not args.no_llama)
+    startup.step("data")
+    startup.test_delay()
     app = create_app(container)
     config = uvicorn.Config(app, host=args.host, port=args.port, log_level="warning", access_log=False,
                             log_config=None)

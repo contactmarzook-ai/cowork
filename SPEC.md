@@ -1556,3 +1556,26 @@ model and other heavy engines leave memory while idle.
 - pytest `test_flows.py` (19): substitution and validation; store CRUD; **chat → flow → replay with 0 LLM calls** (audit `source=flow`, undo operation recorded); inputs + step references; dry run changes nothing; `require_approval` pauses a Tier 1 step and an edited Tier 2 step (audit approved / edited); Tier 3 always pauses and Stop ends the run; human review + continue_on_error; the AI step is the only model use; cancel while paused; **idle unload stops the fake llama-server and the next request wakes it**; settings validation; a chat on a sleeping model emits the wake status; a pure flow never wakes it; resource release; API CRUD; folder parameterisation end to end.
 - `--self-test`: `flows` (a two-step flow with an input and a step reference replays with `llm_calls: 0`; idle-unload default; OCR release registered).
 - Vitest `flows.test.ts` (editor helpers, SSE reducer, tray polling back-off); Electron/xvfb light + dark: chat → Save as flow → add review step + approval → Dry run → Run (review pause → approval → edit arguments → finished, 0 LLM requests during the flow, audit `edited`) → Settings toggle; no page errors.
+
+## 28. v1.11 — Startup splash screen & slow-start handling
+
+Source: `docs/roadmap/splash.md`. The app shows something within a fraction of a second, says what it is doing while the
+engine starts, explains slow first starts and recovers from a failed start without leaving a blank window.
+
+### 28.1 Backend progress markers — `backend/core/startup.py`
+- `main.py` prints one stdout line per phase: `@@startup boot` (process up, before heavy imports) → `imports` (FastAPI, LangGraph and tools loaded) → `data` (settings, databases, skills, schedules opened) → `services` (lifespan started: scheduler, hot folders); `/health` answering = ready.
+- Dev/test switches: `COWORK_STARTUP_DELAY=<s>` slows each phase (≤ 60 s; screenshots, slow-start UI), `COWORK_STARTUP_FAIL=1` exits with code 3 after `boot` (error screen). Electron: `COWORK_HEALTH_TIMEOUT_MS` (default 180 000).
+
+### 28.2 Splash window — `frontend/splash.html`, `src/splash/`
+- Frameless 440 × 330 window, centred, shown on `ready-to-show` before the main window loads (plain DOM + CSS, no React, ~3 KB of script). Gold sparkle with a soft breathing glow (off with *reduce motion*), **Star Desk**, version, a thin gold progress bar, the current step and, after 3 s, the elapsed time.
+- Steps → progress: Starting Star Desk… 4 % · Starting the local engine… 18 % · Loading tools… 50 % · Opening your folders and settings… 72 % · Starting schedules and background services… 90 % · Ready 100 %. Inside a step the bar creeps towards (never past) the next value, so it never looks frozen.
+- Slow starts: after 12 s *"The first start after installing or updating takes longer while Windows checks the files. This happens once."*; after 45 s *"Still working. Antivirus software may be checking Star Desk; you can keep waiting — it will open by itself."*
+- Engine crash during start: the existing automatic restarts (3) show *"The engine stopped — restarting (attempt n of 3)…"* with an indeterminate bar. When they are used up, or `/health` does not answer in time: **Star Desk could not start its engine** with the reason and **Try again** (fresh restart budget) · **Open log** (`logs\electron-backend.log`) · **Quit**.
+- Light / dark: the last theme choice is kept in `desktop.json` (`theme`) and applied to `nativeTheme` before the first window, so the splash and the main window paint in the right colours from the first frame.
+- The main window is created hidden at the same time and shown only when the engine is ready **and** it has painted (at least 0.7 s of splash, no flash), then the splash closes. Closing the splash before that quits. A second launch focuses the splash. The hidden autostart (`--hidden`) shows no splash.
+- Preload: `window.cowork.splash.{onState, ready, action('retry'|'log'|'quit')}`; main → splash `splash-state` `{phase: starting|restarting|ready|error, step, elapsedMs, attempt, maxAttempts, version, error}`.
+
+### 28.3 Verification
+- pytest `test_startup.py` (4): markers, bounded delay, a real backend process reports boot → imports → data → services before `/health` answers, the failure switch exits after `boot`. `--self-test`: `startup_markers`.
+- Vitest `splash/model.test.ts` (4): steps and creep, slow-start hints, restart and error states, elapsed format.
+- Electron/xvfb light + dark: splash visible within ~0.5 s; all four steps shown in order; main window shown afterwards and splash closed; slow start shows the hint; crashing engine → restarts → error screen → Try again → Quit; `--hidden` → no splash, window hidden.

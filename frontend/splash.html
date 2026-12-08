@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
+    <title>Star Desk</title>
+    <style>
+      :root { color-scheme: light; --bg: #ffffff; --fg: #0f172a; --muted: #64748b; --track: #e2e8f0; --bar: #d99a1c; --line: #e2e8f0; --btn: #f1f5f9; --btnfg: #0f172a; --err: #b91c1c; }
+      :root.dark { color-scheme: dark; --bg: #0f172a; --fg: #f1f5f9; --muted: #94a3b8; --track: #1e293b; --bar: #f5b532; --line: #1e293b; --btn: #1e293b; --btnfg: #e2e8f0; --err: #fca5a5; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg);
+        font: 13px/1.45 "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-user-select: none; user-select: none; }
+      body { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 28px 36px; border: 1px solid var(--line); border-radius: 14px; -webkit-app-region: drag; }
+      .mark { width: 76px; height: 76px; animation: breathe 2.8s ease-in-out infinite; }
+      @keyframes breathe { 0%, 100% { transform: scale(1); filter: drop-shadow(0 0 0 rgba(245, 181, 50, 0)); } 50% { transform: scale(1.05); filter: drop-shadow(0 0 14px rgba(245, 181, 50, .55)); } }
+      h1 { margin: 14px 0 2px; font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+      .ver { color: var(--muted); font-size: 11px; }
+      .bar { position: relative; width: 100%; height: 4px; margin: 26px 0 10px; background: var(--track); border-radius: 99px; overflow: hidden; }
+      .fill { height: 100%; width: 0; background: var(--bar); border-radius: 99px; transition: width .35s ease; }
+      .bar.indet .fill { width: 35% !important; position: absolute; animation: slide 1.2s ease-in-out infinite; }
+      @keyframes slide { from { left: -35%; } to { left: 100%; } }
+      .row { width: 100%; display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; }
+      #label { color: var(--fg); }
+      #hint { min-height: 34px; margin-top: 10px; width: 100%; color: var(--muted); font-size: 12px; }
+      #error { display: none; margin-top: 12px; width: 100%; color: var(--err); font-size: 12px; }
+      .actions { display: none; gap: 8px; margin-top: 14px; -webkit-app-region: no-drag; }
+      button { border: 0; border-radius: 8px; padding: 7px 14px; font: inherit; background: var(--btn); color: var(--btnfg); cursor: pointer; }
+      button.primary { background: #0f172a; color: #fff; }
+      :root.dark button.primary { background: #f1f5f9; color: #0f172a; }
+      body.error .actions, body.error #error { display: flex; }
+      body.error #error { display: block; }
+      body.error .mark { animation: none; opacity: .55; }
+      body.error .bar, body.error #hint, body.error #elapsed { display: none; }
+      body.error .row { justify-content: center; margin-top: 18px; }
+      body.error #label { font-weight: 600; font-size: 14px; }
+      body.error #error { text-align: center; margin-top: 6px; }
+      @media (prefers-reduced-motion: reduce) { .mark, .bar.indet .fill { animation: none; } }
+    </style>
+  </head>
+  <body>
+    <img class="mark" src="./favicon.svg" alt="" />
+    <h1>Star Desk</h1>
+    <div class="ver" id="ver"></div>
+    <div class="bar" id="bar" role="progressbar" aria-label="Starting Star Desk" aria-valuemin="0" aria-valuemax="100"><div class="fill" id="fill"></div></div>
+    <div class="row"><span id="label">Starting Star Desk…</span><span id="elapsed"></span></div>
+    <div id="hint" aria-live="polite"></div>
+    <div id="error" role="alert"></div>
+    <div class="actions">
+      <button class="primary" id="retry">Try again</button>
+      <button id="log">Open log</button>
+      <button id="quit">Quit</button>
+    </div>
+    <script type="module" src="/src/splash/splash-main.ts"></script>
+  </body>
+</html>

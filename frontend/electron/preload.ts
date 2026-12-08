@@ -81,6 +81,16 @@ const api = {
       return () => ipcRenderer.removeListener('meeting-summarize', l);
     },
   },
+  // startup splash screen (SPEC §28)
+  splash: {
+    onState: (cb: (s: any) => void): (() => void) => {
+      const l = (_e: unknown, s: any) => cb(s);
+      ipcRenderer.on('splash-state', l);
+      return () => ipcRenderer.removeListener('splash-state', l);
+    },
+    ready: (): Promise<void> => ipcRenderer.invoke('splash:ready'),
+    action: (a: 'retry' | 'log' | 'quit'): Promise<void> => ipcRenderer.invoke('splash:action', a),
+  },
   getPathForFile: (file: File): string => {
     try {
       return webUtils.getPathForFile(file);

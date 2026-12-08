@@ -480,6 +480,9 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         c.startup()
         c.scheduler.start()
         c.hot.start()
+        from core import startup as startup_markers
+
+        startup_markers.step("services")  # splash: last step before /health answers (SPEC §28)
         yield
         c.hot.stop()
         await c.scheduler.stop()

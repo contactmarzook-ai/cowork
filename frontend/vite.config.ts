@@ -15,6 +15,7 @@ export default defineConfig({
         main: resolve(__dirname, 'index.html'),
         quick: resolve(__dirname, 'quick.html'),
         pill: resolve(__dirname, 'pill.html'),
+        splash: resolve(__dirname, 'splash.html'),
       },
     },
   },

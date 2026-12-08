@@ -3,6 +3,11 @@
 export type BackendStatus = 'starting' | 'ready' | 'crashed' | 'stopped';
 
 export interface CoworkBridge {
+  splash?: {
+    onState(cb: (s: import('../splash/model').SplashState) => void): () => void;
+    ready(): Promise<void>;
+    action(a: 'retry' | 'log' | 'quit'): Promise<void>;
+  };
   getBackend(): Promise<{ baseUrl: string; token: string; status: BackendStatus }>;
   pickFolder(): Promise<string[]>;
   pickFiles(filters?: { name: string; extensions: string[] }[]): Promise<string[]>;

@@ -77,7 +77,7 @@ hiddenimports += [
     "core.notify", "core.scheduler", "core.rag", "core.brand", "tools.batch",
     "security.pii_guard", "tools.audio", "llm.speech_models",
     "core.hot_folders", "core.packs", "tools.diff_docs",
-    "core.audit", "core.observability", "core.doctor", "core.support_bundle", "core.meeting_recorder", "core.flows", "core.lowram", "agent.flow_runner", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
+    "core.audit", "core.observability", "core.doctor", "core.support_bundle", "core.meeting_recorder", "core.flows", "core.lowram", "agent.flow_runner", "core.startup", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
 ]
 if sys.platform == "win32":
     hiddenimports += ["win32com", "win32com.client", "pythoncom", "pywintypes", "win32timezone", "win32crypt",
