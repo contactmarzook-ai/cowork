@@ -88,6 +88,7 @@ class AgentService:
         self.active: dict[str, RunHandle] = {}
         self._lock = threading.Lock()
         self.llm_override: Callable[[], Any] | None = None  # tests
+        self.memory = None  # core.memory.MemoryStore, wired by the app (SPEC §15.8)
 
     # ------------------------------------------------------------------
     # threads
@@ -266,7 +267,13 @@ class AgentService:
         reason = None if ok else (bridge.status().get("reason") if bridge.enabled else "disabled by user")
         model = (self.llama.model_file or "").lower()
         qwen3 = self.settings.get("llm.mode") == "local" and "qwen3" in model
-        return system_prompt(self.settings.workspaces(), context, ok, reason, qwen3, groups, live)
+        notes = None
+        if self.memory is not None:
+            try:
+                notes = self.memory.prompt_notes(self.settings.workspaces())
+            except Exception:
+                log.exception("workspace notes unavailable")
+        return system_prompt(self.settings.workspaces(), context, ok, reason, qwen3, groups, live, notes)
 
     # ------------------------------------------------------------------
     # approvals
@@ -305,20 +312,21 @@ class AgentService:
             graph.update_state(config, {"messages": msgs, "pending": []}, as_node=node)
 
     def stream_chat(self, tid: str, message: str, context_files: list[str] | None = None,
-                    live_office_context: dict | None = None) -> Iterator[str]:
+                    live_office_context: dict | None = None, display: str | None = None) -> Iterator[str]:
+        """``display``: what the chat shows as the user's message (skills show '▶ <name>', SPEC §15.7)."""
         if not message or not message.strip():
             raise ValidationFailed("Message is empty")
         self._check_idle(tid)
         context = self._context_info(context_files or [])
         router.endpoint(self.settings, self.llama) if not self.llm_override else None  # fail fast if no model
-        self._ensure_thread(tid, message)
+        self._ensure_thread(tid, display or message)
         text = message
         if context:
             text = message + "\n\n(Attached files: " + "; ".join(c["path"] for c in context) + ")"
         previous, _ = self._last_turn(tid)
         live = _clean_live(live_office_context)
         groups = self._select(message, [c["path"] for c in context], previous, live)
-        kwargs = {"display": message, "context_files": [c["path"] for c in context],
+        kwargs = {"display": display or message, "context_files": [c["path"] for c in context],
                   "tool_groups": sorted(groups) if groups else []}
         if live:
             kwargs["live_office"] = live

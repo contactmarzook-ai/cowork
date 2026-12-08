@@ -112,7 +112,7 @@ export function Markdown({ text }: { text: string }) {
                 <table className="min-w-full border-collapse text-xs">
                   <tbody>
                     {b.rows.map((r, ri) => (
-                      <tr key={ri} className={ri === 0 ? 'bg-slate-100 font-semibold' : 'odd:bg-white even:bg-slate-50'}>
+                      <tr key={ri} className={ri === 0 ? 'bg-slate-100 font-semibold' : 'odd:bg-surface even:bg-slate-50'}>
                         {r.map((c, ci) => <td key={ci} className="border border-slate-200 px-2 py-1">{inline(c, `${k}-${ri}-${ci}`)}</td>)}
                       </tr>
                     ))}
@@ -121,7 +121,7 @@ export function Markdown({ text }: { text: string }) {
               </div>
             );
           case 'code':
-            return <pre key={k} className="overflow-x-auto rounded-md bg-slate-900 p-3 text-xs text-slate-100">{b.text}</pre>;
+            return <pre key={k} className="overflow-x-auto rounded-md bg-[#0f172a] p-3 text-xs text-[#e2e8f0] dark:ring-1 dark:ring-slate-200">{b.text}</pre>;
         }
       })}
     </div>

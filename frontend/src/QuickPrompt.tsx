@@ -179,7 +179,7 @@ export function QuickPrompt() {
     s === 'ok' ? '✅' : s === 'failed' ? '❌' : s === 'awaiting' ? '⏸️' : s === 'rejected' ? '🚫' : '⏳';
 
   return (
-    <div ref={rootRef} className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-2xl" data-shown={shownAt}>
+    <div ref={rootRef} className="overflow-hidden rounded-2xl border border-slate-300 bg-surface shadow-2xl" data-shown={shownAt}>
       <div className="flex items-center gap-2 px-3 pt-2 text-[11px]" style={{ WebkitAppRegion: 'drag' } as any}>
         <span className="font-semibold text-indigo-600">★ Star Desk</span>
         {live ? (

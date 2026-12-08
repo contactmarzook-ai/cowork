@@ -4,6 +4,7 @@ import type { HistoryEntry } from '../../api/types';
 import { useUi } from '../../state/ui';
 import { Spinner } from '../common/Spinner';
 import { basename, fmtDate, TIER_CLASS } from '../common/util';
+import { MemoryTab } from './MemoryTab';
 import { PreviewView } from './PreviewView';
 
 const ACTION_ICON: Record<string, string> = {
@@ -120,20 +121,22 @@ export function RightPane() {
   return (
     <div className="flex h-full flex-col bg-slate-50">
       <div className="flex gap-1 border-b border-slate-200 px-2 pt-2">
-        {(['preview', 'history'] as const).map((t) => (
+        {(['preview', 'history', 'memory'] as const).map((t) => (
           <button
             key={t}
             className={`rounded-t-md px-3 py-1.5 text-sm ${
-              tab === t ? 'border border-b-0 border-slate-200 bg-white font-medium text-slate-800' : 'text-slate-500 hover:text-slate-700'
+              tab === t ? 'border border-b-0 border-slate-200 bg-surface font-medium text-slate-800' : 'text-slate-500 hover:text-slate-700'
             }`}
             onClick={() => setTab(t)}
           >
-            {t === 'preview' ? 'Preview' : 'Undo history'}
+            {t === 'preview' ? 'Preview' : t === 'history' ? 'Undo history' : 'Memory'}
           </button>
         ))}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto bg-white">
-        {tab === 'history' ? (
+      <div className="min-h-0 flex-1 overflow-auto bg-surface">
+        {tab === 'memory' ? (
+          <MemoryTab />
+        ) : tab === 'history' ? (
           <HistoryList />
         ) : loading ? (
           <div className="flex justify-center p-6">

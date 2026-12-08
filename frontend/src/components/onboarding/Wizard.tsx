@@ -99,7 +99,7 @@ export function Wizard() {
 
   return (
     <div className="flex h-full items-center justify-center bg-gradient-to-br from-slate-50 to-indigo-50 p-6">
-      <div className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+      <div className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-surface shadow-xl">
         <div className="border-b border-slate-100 px-8 pb-4 pt-6">
           <h1 className="text-xl font-semibold text-slate-900">Welcome to Star Desk</h1>
           <p className="text-sm text-slate-500">Three quick steps and your offline AI coworker is ready.</p>

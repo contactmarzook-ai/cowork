@@ -43,6 +43,12 @@ interface ChatState {
   newThread(): void;
   openThread(id: string): Promise<void>;
   send(text: string, contextFiles: string[], live?: LiveOfficeContext | null): Promise<void>;
+  runSkill(
+    skill: { id: string; name: string },
+    inputs: Record<string, string>,
+    contextFiles: string[],
+    live?: LiveOfficeContext | null,
+  ): Promise<void>;
   decide(decision: 'approve' | 'reject', comment?: string, editedArgs?: Record<string, unknown>): Promise<void>;
   stop(): Promise<void>;
   setPlanOpen(v: boolean): void;
@@ -186,6 +192,27 @@ export const useChat = create<ChatState>((set, get) => {
           { thread_id: tid, message: text, context_files: contextFiles, live_office_context: live ?? undefined },
           get().handleEvent,
           signal,
+        ),
+      );
+    },
+
+    async runSkill(skill, inputs, contextFiles, live) {
+      if (get().running) return;
+      get().abort?.abort();
+      // a skill run always gets its own thread (titled "▶ name" by the backend)
+      set({
+        threadId: null,
+        approval: null,
+        plan: [],
+        items: [{ kind: 'user', id: nid(), text: `▶ ${skill.name}`, context: contextFiles.length ? contextFiles : undefined }],
+      });
+      await runStream((signal) =>
+        api.runSkill(
+          skill.id,
+          { inputs, context_files: contextFiles, live_office_context: live ?? undefined },
+          get().handleEvent,
+          signal,
+          (tid) => set({ threadId: tid }),
         ),
       );
     },

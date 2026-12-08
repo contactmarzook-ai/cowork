@@ -6,6 +6,7 @@ import { CloudConfig } from '../common/CloudConfig';
 import { ModelManager } from '../common/ModelManager';
 import { LiveOfficeSettings } from './LiveOfficeSettings';
 import { McpSettings } from './McpSettings';
+import { ThemePicker } from '../layout/ThemeToggle';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -110,8 +111,8 @@ export function SettingsDrawer() {
   const mode = settings?.llm.mode ?? 'local';
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/30" onClick={() => setOpen(false)}>
-      <aside className="flex h-full w-[480px] max-w-full flex-col bg-white shadow-2xl" onClick={(e) => e.stopPropagation()} aria-label="Settings">
+    <div className="fixed inset-0 z-40 flex justify-end bg-black/40" onClick={() => setOpen(false)}>
+      <aside className="flex h-full w-[480px] max-w-full flex-col bg-surface shadow-2xl" onClick={(e) => e.stopPropagation()} aria-label="Settings">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
           <h2 className="text-base font-semibold">Settings</h2>
           <button className="btn-ghost !px-2" onClick={() => setOpen(false)} aria-label="Close settings">
@@ -123,6 +124,13 @@ export function SettingsDrawer() {
             <div className="p-5 text-sm text-slate-500">Loading…</div>
           ) : (
             <>
+              <Section title="Appearance">
+                <div className="flex items-center justify-between gap-3 text-sm text-slate-700">
+                  <span>Theme</span>
+                  <ThemePicker />
+                </div>
+              </Section>
+
               <Section title="AI mode">
                 <div className="flex gap-2">
                   {(['local', 'cloud'] as const).map((m) => (

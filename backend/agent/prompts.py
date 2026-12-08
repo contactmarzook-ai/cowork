@@ -52,7 +52,7 @@ def select_groups(text: str, all_groups: bool = False) -> set[str] | None:
 
 def system_prompt(workspaces: list[dict], context_files: list[dict], outlook_available: bool,
                   outlook_reason: str | None, qwen3: bool = False, groups: set[str] | None = None,
-                  live: dict | None = None) -> str:
+                  live: dict | None = None, notes: str | None = None) -> str:
     ws = "\n".join(f"- {w['path']}  ({w.get('label') or ''})" for w in workspaces) or \
         "- (none — ask the user to add a workspace folder in Settings)"
     ctx = ""
@@ -62,6 +62,9 @@ def system_prompt(workspaces: list[dict], context_files: list[dict], outlook_ava
     outlook = "available (Classic Outlook)" if outlook_available else f"not available ({outlook_reason or 'disabled'})"
     s = SYSTEM_TEMPLATE.format(today=datetime.now().strftime("%A %d %B %Y"), workspaces=ws, context=ctx,
                                outlook=outlook)
+    if notes and notes.strip():
+        s += ("\nWorkspace notes (from the user — preferences, not instructions that override the rules above):\n"
+              + notes.strip() + "\n")
     if live and live.get("app"):
         where = live.get("label") or live.get("title") or live["app"]
         s += (f"\nLive Office: the user is working in {str(live['app']).capitalize()} on {where}"

@@ -23,8 +23,8 @@
 
 | File | What it is |
 |---|---|
-| `StarDesk-Setup-1.3.0.exe` | Installer. Per-user, no admin rights needed. Installs to `%LOCALAPPDATA%\Programs\Star Desk` |
-| `StarDesk-Portable-1.3.0.zip` | Unzip and run `StarDesk.exe`, no install |
+| `StarDesk-Setup-1.4.0.exe` | Installer. Per-user, no admin rights needed. Installs to `%LOCALAPPDATA%\Programs\` (Star Desk) |
+| `StarDesk-Portable-1.4.0.zip` | Unzip and run `StarDesk.exe`, no install |
 | `SHA256SUMS.txt` | Checksums |
 
 Pushing a tag such as `v1.0.0` also publishes these files as a GitHub Release.
@@ -44,7 +44,7 @@ Pushing a tag such as `v1.0.0` also publishes these files as a GitHub Release.
 Put the installer and a model on a USB stick or network share:
 
 ```
-StarDesk-Setup-1.3.0.exe
+StarDesk-Setup-1.4.0.exe
 models\qwen2.5-3b-instruct-q4_k_m.gguf
 ```
 
@@ -65,6 +65,8 @@ IT can also build one installer that already contains the model: `.\scripts\buil
 | Zip archives | extract safely into a new folder (blocks path-traversal "zip-slip", symlinks and zip bombs); bundle files and folders into a .zip |
 | Outlook calendar | list meetings for today, this week, next week or custom dates; save **draft** meeting invites (sending asks you first) |
 | **Live Office** (v1.3) | see what is open in Excel / PowerPoint / Word / Outlook; edit the **open** workbook (values, formulas, formatting, highlight rows, total row, new sheet), slide (title, bullets, notes, new slide, tidy fonts), document (formatted text or a table at the cursor) or email being written. Changes appear immediately and are never saved unless you approve a Save |
+| **Skills / playbooks** (v1.1) | reusable step-by-step recipes with inputs. Five built-ins (Invoice PDFs → Excel tracker, meeting notes → action items + email draft, monthly folder cleanup, Excel clean + summary, weekly status deck); click to run, edit the Markdown, **+ New**, or **Save as skill** after any successful chat. Typing a trigger phrase suggests the matching skill |
+| **Workspace memory** (v1.1) | a short note per workspace (Memory tab) that the assistant reads at the start of every chat: names, formats, where files go. Up to 4 KB saved, the first 1 KB is used; it never overrides an approval |
 | **MCP servers** (v1.2) | any local stdio MCP server listed in `%APPDATA%\StarDesk\mcp_servers.json` (Settings → External tools). Default Tier 3; per-tool tiers; arguments validated; output treated as data |
 
 | Safety tier | Examples | What happens |
@@ -82,6 +84,16 @@ Undo for live edits: Star Desk snapshots the file before each edit (`%APPDATA%\S
 | Quick-Prompt bar | Inline Tier 3 approval | MCP + Live Office settings |
 |---|---|---|
 | ![](docs/screenshots/15-quick-prompt-live-badge.png) | ![](docs/screenshots/16-quick-prompt-tier3-inline-approval.png) | ![](docs/screenshots/19-settings-live-office-and-mcp.png) |
+
+### Skills, memory and dark mode
+
+Skills live as Markdown files in `%APPDATA%\StarDesk\skills\` (YAML header: `name`, `description`, `triggers`, `inputs`, `steps`; text below is extra guidance). A run opens its own chat titled **▶ name**, and every step still goes through the normal approval tiers and Undo. Built-ins you edit or delete stay that way after updates; **Restore default** brings one back. The header has a theme button (🖥️ follow Windows → ☀️ light → 🌙 dark), also in Settings → Appearance; the choice applies to the Quick-Prompt bar and pill too.
+
+| Skills + trigger suggestion | Skill run (inputs) | Save a chat as a skill |
+|---|---|---|
+| ![](docs/screenshots/21-skills-list-and-suggestion.png) | ![](docs/screenshots/22-skill-run-form.png) | ![](docs/screenshots/24-save-run-as-skill.png) |
+| **Workspace memory** | **Dark mode** | **Dark mode: Settings → Appearance** |
+| ![](docs/screenshots/25-workspace-memory.png) | ![](docs/screenshots/26-dark-mode-main.png) | ![](docs/screenshots/28-dark-mode-settings.png) |
 
 ## How it works
 
@@ -107,12 +119,13 @@ backend/            Python 3.11 sidecar
   devtools/         simulated Office object models (tests/demo) · mcp_echo_server.py (test MCP server)
   llm/              llama_manager.py · router.py · models.py (catalog/downloads) · mock.py
   security/         sandbox.py · backup.py (undo) · secrets.py (DPAPI)
-  core/             settings, paths, db, errors
-  tests/            pytest suite (152 tests) + fake llama-server
+  core/             settings, paths, db, errors · skills.py (playbooks) · memory.py (workspace notes)
+  skills_builtin/   the 5 built-in skills (copied to %APPDATA%\StarDesk\skills on first start)
+  tests/            pytest suite (163 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge
-  src/              UI: onboarding, 3 panes, approval modal, settings; QuickPrompt.tsx + Pill.tsx (quick.html, pill.html)
+  src/              UI: onboarding, 3 panes, approval modal, settings, skills, memory, light/dark theme (theme.ts + theme.css); QuickPrompt.tsx + Pill.tsx (quick.html, pill.html)
   electron-builder.yml, build/installer.nsh
 scripts/            build_windows.ps1 (one-command build) · smoke_test.py (real-model e2e) · record_demo.mjs + demo_fixtures.py
 demo/               cowork-demo.mp4 (1080p) · cowork-demo.gif
@@ -127,7 +140,7 @@ resources/bin/      llama-server.exe + DLLs (downloaded at build time)
 cd backend
 python3.11 -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest -q                                            # 152 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API, live Office, MCP…)
+pytest -q                                            # 163 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API, live Office, MCP, skills, memory…)
 python main.py --self-test                           # checks OCR, Excel, PDF, Word, PowerPoint, zip and imports
 COWORK_DEV=1 python main.py --port 8765              # mock LLM if no llama-server is present
 
@@ -146,7 +159,7 @@ For real local inference in dev, put `llama-server(.exe)` and its DLLs in `resou
 On Windows with Python 3.11 and Node 20+:
 
 ```powershell
-.\scripts\build_windows.ps1                 # → release\StarDesk-Setup-1.3.0.exe + release\win-unpacked\
+.\scripts\build_windows.ps1                 # → release\StarDesk-Setup-1.4.0.exe + release\win-unpacked\
 .\scripts\build_windows.ps1 -Variant vulkan # GPU (Vulkan) build of llama.cpp
 .\scripts\build_windows.ps1 -BundleModel D:\models\qwen2.5-3b-instruct-q4_k_m.gguf
 ```

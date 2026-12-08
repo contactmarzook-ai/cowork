@@ -177,6 +177,19 @@ def self_test() -> int:
             results["mcp"] = "ok" if ok else f"failed: {st.state} {st.error} {st.public()['stderr_tail']}"
         finally:
             mgr.shutdown()
+        # Skills / playbooks + workspace memory (SPEC §15.7/§15.8)
+        from core.memory import MemoryStore
+        from core.skills import SkillStore, render
+
+        sk_store = SkillStore(tmp / "skills")
+        added = sk_store.install_builtins()
+        msg = render(sk_store.skill("invoice-pdfs-to-excel"), {})
+        ok = len(added) == 5 and 'Run the playbook "Invoice PDFs' in msg and "1. " in msg
+        results["skills"] = "ok" if ok else f"failed: {added} / {msg[:120]}"
+        mem = MemoryStore(tmp / "memory")
+        mem.put(str(tmp), "Sign emails as the finance team.")
+        notes = mem.prompt_notes([{"path": str(tmp), "label": "Self-test"}])
+        results["memory"] = "ok" if notes == "[Self-test]\nSign emails as the finance team." else f"failed: {notes!r}"
         import langgraph  # noqa: F401
         import langchain_openai  # noqa: F401
         import send2trash  # noqa: F401

@@ -46,7 +46,7 @@ export function ApprovalModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="approval-title"
@@ -54,7 +54,7 @@ export function ApprovalModal() {
         if (e.key === 'Escape') e.preventDefault();
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-surface shadow-2xl">
         <div className={`flex items-center gap-3 px-5 py-4 ${tier3 ? 'bg-red-50' : 'bg-amber-50'}`}>
           <span className="text-2xl" aria-hidden>
             {tier3 ? '⚠️' : '✋'}

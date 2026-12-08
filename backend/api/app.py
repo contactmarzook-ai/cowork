@@ -20,6 +20,8 @@ from pydantic import BaseModel
 from agent.service import AgentService, sse
 from core.db import Database
 from core.errors import CoworkError, NotFound, ValidationFailed
+from core.memory import MemoryStore
+from core.skills import SkillStore, draft_from_thread, render as render_skill
 from core.paths import IS_WINDOWS, data_dir, logs_dir
 from core.settings import PROVIDERS, Settings
 from llm import router as llm_router
@@ -35,7 +37,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -61,10 +63,19 @@ class Container:
         mcp_client.set_manager(self.mcp)
         self.agent = AgentService(self.settings, self.sandbox, self.backup, self.llama, self.db,
                                   d / "checkpoints.db")
+        self.skills = SkillStore(d / "skills")
+        self.memory = MemoryStore(d / "memory")
+        self.agent.memory = self.memory
         self.start_llama = start_llama
         self.server = None  # uvicorn.Server, set by main.py
 
     def startup(self) -> None:
+        try:
+            added = self.skills.install_builtins()
+            if added:
+                log.info("installed built-in skills: %s", ", ".join(added))
+        except Exception:
+            log.exception("built-in skills could not be installed")
         try:
             self.backup.prune()
             office_live.prune_snapshots()
@@ -158,6 +169,26 @@ class CancelIn(BaseModel):
     thread_id: str
 
 
+class SkillIn(BaseModel):
+    text: str
+    id: Optional[str] = None
+
+
+class SkillTextIn(BaseModel):
+    text: str
+
+
+class SkillRunIn(BaseModel):
+    inputs: dict[str, Any] = {}
+    thread_id: Optional[str] = None
+    context_files: list[str] = []
+    live_office_context: Optional[dict[str, Any]] = None
+
+
+class MemoryIn(BaseModel):
+    text: str
+
+
 class McpConfigIn(BaseModel):
     text: str
 
@@ -238,7 +269,7 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     app = FastAPI(title="Star Desk backend", version=VERSION, lifespan=lifespan)
     app.state.c = c
     app.state.token = tok
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
+    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], expose_headers=["X-Thread-Id"],
                        allow_credentials=False)
 
     @app.middleware("http")
@@ -478,6 +509,65 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     @app.post("/api/chat/cancel", status_code=202)
     def chat_cancel(body: CancelIn):
         return {"cancelled": c.agent.cancel(body.thread_id)}
+
+    # ---------------- skills (SPEC §15.7) ----------------
+    @app.get("/api/skills")
+    def skills_list():
+        return c.skills.list()
+
+    @app.post("/api/skills")
+    def skills_create(body: SkillIn):
+        return c.skills.create(body.text, body.id)
+
+    @app.post("/api/skills/from-thread/{tid}")
+    def skills_from_thread(tid: str):
+        return draft_from_thread(c.agent.get_thread(tid), c.skills)
+
+    @app.get("/api/skills/{sid}")
+    def skills_get(sid: str):
+        return c.skills.get(sid)
+
+    @app.put("/api/skills/{sid}")
+    def skills_update(sid: str, body: SkillTextIn):
+        return c.skills.update(sid, body.text)
+
+    @app.delete("/api/skills/{sid}", status_code=204)
+    def skills_delete(sid: str):
+        c.skills.delete(sid)
+        return Response(status_code=204)
+
+    @app.post("/api/skills/{sid}/reset")
+    def skills_reset(sid: str):
+        return c.skills.reset(sid)
+
+    @app.post("/api/skills/{sid}/run")
+    def skills_run(sid: str, body: SkillRunIn):
+        sk = c.skills.skill(sid)
+        message = render_skill(sk, body.inputs)
+        tid = body.thread_id or c.agent.create_thread(f"▶ {sk.name}")["thread_id"]
+        gen = c.agent.stream_chat(tid, message, body.context_files, body.live_office_context,
+                                  display=f"▶ {sk.name}")
+        return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Thread-Id": tid})
+
+    # ---------------- workspace memory (SPEC §15.8) ----------------
+    def _ws_path(ws_id: str) -> str:
+        ws = next((w for w in c.settings.workspaces() if w["id"] == ws_id), None)
+        if not ws:
+            raise NotFound("Workspace not found")
+        return ws["path"]
+
+    @app.get("/api/memory/{ws_id}")
+    def memory_get(ws_id: str):
+        return {"workspace_id": ws_id, **c.memory.get(_ws_path(ws_id))}
+
+    @app.put("/api/memory/{ws_id}")
+    def memory_put(ws_id: str, body: MemoryIn):
+        return {"workspace_id": ws_id, **c.memory.put(_ws_path(ws_id), body.text)}
+
+    @app.delete("/api/memory/{ws_id}", status_code=204)
+    def memory_delete(ws_id: str):
+        c.memory.delete(_ws_path(ws_id))
+        return Response(status_code=204)
 
     # ---------------- live office (SPEC §18) ----------------
     @app.get("/api/office/active")

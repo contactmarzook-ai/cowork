@@ -15,7 +15,7 @@ export function Toasts() {
               ? 'border-red-200 bg-red-50 text-red-800'
               : t.kind === 'success'
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : 'border-slate-200 bg-white text-slate-700'
+                : 'border-slate-200 bg-surface text-slate-700'
           }`}
         >
           {t.text}

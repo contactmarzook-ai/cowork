@@ -16,6 +16,7 @@ export interface CoworkBridge {
   getDesktopPrefs?(): Promise<DesktopPrefs>;
   setDesktopPrefs?(p: Partial<DesktopPrefs>): Promise<DesktopPrefs & { hotkeyError?: string | null }>;
   onOpenThread?(cb: (threadId: string) => void): () => void;
+  setTheme?(pref: 'system' | 'light' | 'dark'): Promise<void>;
   quick?: {
     hide(): Promise<void>;
     expand(threadId: string | null): Promise<void>;
@@ -265,4 +266,35 @@ export interface ThreadDetail {
 
 export interface ApiErrorBody {
   error: { code: string; message: string; details?: unknown };
+}
+
+// ---- v1.1 skills / playbooks (SPEC §15.7) ----
+export interface SkillInput {
+  name: string;
+  prompt: string;
+  default: string | null;
+}
+
+export interface Skill {
+  id: string;
+  name: string;
+  description: string;
+  triggers: string[];
+  default_workspace: string | null;
+  inputs: SkillInput[];
+  steps: string[];
+  builtin: boolean;
+  modified: boolean;
+  error?: string;
+  text?: string;
+}
+
+// ---- v1.1 workspace memory (SPEC §15.8) ----
+export interface WorkspaceMemory {
+  workspace_id: string;
+  path: string;
+  text: string;
+  bytes: number;
+  injected_bytes_limit: number;
+  updated_at: string | null;
 }

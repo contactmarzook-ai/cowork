@@ -8,6 +8,7 @@ import { LeftPane } from './components/left/LeftPane';
 import { Wizard } from './components/onboarding/Wizard';
 import { RightPane } from './components/right/RightPane';
 import { SettingsDrawer } from './components/settings/SettingsDrawer';
+import { SkillEditorModal, SkillRunModal } from './components/skills/SkillModals';
 import { useApp } from './state/app';
 import { useChat } from './state/chat';
 import { useUi } from './state/ui';
@@ -100,6 +101,8 @@ export default function App() {
         </aside>
       </div>
       <SettingsDrawer />
+      <SkillRunModal />
+      <SkillEditorModal />
       <Toasts />
     </div>
   );

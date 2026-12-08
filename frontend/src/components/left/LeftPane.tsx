@@ -5,6 +5,7 @@ import { useApp } from '../../state/app';
 import { useChat } from '../../state/chat';
 import { useUi } from '../../state/ui';
 import { Spinner } from '../common/Spinner';
+import { SkillsSection } from '../skills/SkillsSection';
 import { fileIcon, fmtBytes } from '../common/util';
 
 function joinPath(root: string, rel: string): string {
@@ -192,6 +193,8 @@ export function LeftPane() {
         Drop files or folders here to add context
         {contextFiles.length > 0 && <div className="mt-1 font-medium text-indigo-600">{contextFiles.length} in context</div>}
       </div>
+
+      <SkillsSection />
 
       <div className="flex items-center justify-between border-t border-slate-200 pr-2">
         <div className="pane-title">Chats</div>

@@ -10,7 +10,7 @@ function Cell({ v }: { v: unknown }) {
 
 function UnifiedDiff({ text }: { text: string }) {
   return (
-    <pre className="overflow-auto rounded-md border border-slate-200 bg-white p-2 font-mono text-xs leading-5">
+    <pre className="overflow-auto rounded-md border border-slate-200 bg-surface p-2 font-mono text-xs leading-5">
       {text.split('\n').map((l, i) => (
         <div
           key={i}
@@ -43,7 +43,7 @@ function TableView({ p }: { p: Extract<Preview, { kind: 'table' }> }) {
           ))}
         </div>
       )}
-      <div className="overflow-auto rounded-md border border-slate-200 bg-white">
+      <div className="overflow-auto rounded-md border border-slate-200 bg-surface">
         <table className="min-w-full text-xs">
           <thead className="sticky top-0 bg-slate-100">
             <tr>
@@ -56,7 +56,7 @@ function TableView({ p }: { p: Extract<Preview, { kind: 'table' }> }) {
           </thead>
           <tbody>
             {p.rows.map((r, i) => (
-              <tr key={i} className="odd:bg-white even:bg-slate-50">
+              <tr key={i} className="odd:bg-surface even:bg-slate-50">
                 {r.map((v, j) => (
                   <td key={j} className="whitespace-nowrap border-b border-slate-100 px-2 py-1 text-slate-700">
                     <Cell v={v} />
@@ -79,7 +79,7 @@ function DiffTable({ before, after }: { before: unknown; after: unknown }) {
     v && typeof v === 'object' && (v as any).kind === 'table' ? (
       <TableView p={v as Extract<Preview, { kind: 'table' }>} />
     ) : (
-      <pre className="overflow-auto rounded-md border border-slate-200 bg-white p-2 text-xs">{JSON.stringify(v, null, 2)}</pre>
+      <pre className="overflow-auto rounded-md border border-slate-200 bg-surface p-2 text-xs">{JSON.stringify(v, null, 2)}</pre>
     );
   return (
     <div className="space-y-3">
@@ -129,7 +129,7 @@ export function PreviewView({ p }: { p: Preview }) {
                     {p.pages ? ` · ${p.pages} pages` : ''}
                   </span>
                 )}
-                <pre className="max-h-[70vh] overflow-auto whitespace-pre-wrap rounded-md border border-slate-200 bg-white p-3 font-mono text-xs leading-5 text-slate-700">
+                <pre className="max-h-[70vh] overflow-auto whitespace-pre-wrap rounded-md border border-slate-200 bg-surface p-3 font-mono text-xs leading-5 text-slate-700">
                   {p.text}
                   {p.truncated ? '\n…(truncated)' : ''}
                 </pre>
@@ -141,7 +141,7 @@ export function PreviewView({ p }: { p: Preview }) {
                 <div className="mb-2 text-xs text-slate-500">{p.pages} pages</div>
                 <div className="grid grid-cols-2 gap-2">
                   {p.thumbnails.map((t, i) => (
-                    <img key={i} src={t} alt={`Page ${i + 1}`} className="rounded border border-slate-200 bg-white shadow-sm" />
+                    <img key={i} src={t} alt={`Page ${i + 1}`} className="rounded border border-slate-200 bg-surface shadow-sm" />
                   ))}
                 </div>
               </div>
@@ -150,7 +150,7 @@ export function PreviewView({ p }: { p: Preview }) {
             return <img src={p.data_url} alt="preview" className="max-w-full rounded border border-slate-200" />;
           case 'email':
             return (
-              <div className="rounded-md border border-slate-200 bg-white text-sm">
+              <div className="rounded-md border border-slate-200 bg-surface text-sm">
                 <div className="space-y-0.5 border-b border-slate-100 p-3 text-xs text-slate-600">
                   <div>
                     <b>To:</b> {p.to.join('; ')}

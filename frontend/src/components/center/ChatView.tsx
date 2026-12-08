@@ -8,6 +8,7 @@ import { basename, fileIcon, TIER_CLASS, TIER_LABEL } from '../common/util';
 import { ApprovalModal } from './ApprovalModal';
 import { Markdown } from '../common/Markdown';
 import { APP_ICON, liveContextFrom, useOfficeActive } from '../../live/office';
+import { matchSkills, useSkills } from '../../state/skills';
 
 const EXAMPLES = [
   'Clean this Excel sheet: trim spaces, remove duplicate rows and save a cleaned copy.',
@@ -90,7 +91,7 @@ function ToolBadge({ it }: { it: Extract<ChatItem, { kind: 'tool' }> }) {
     );
   return (
     <div className="mx-auto w-full max-w-3xl">
-      <div className="rounded-md border border-slate-200 bg-white text-xs">
+      <div className="rounded-md border border-slate-200 bg-surface text-xs">
         <button className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left" onClick={() => setOpen(!open)}>
           <span className="flex w-4 justify-center">{statusIcon}</span>
           <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${TIER_CLASS[it.tier] ?? TIER_CLASS[1]}`}>
@@ -179,6 +180,37 @@ function Message({ it }: { it: ChatItem }) {
   }
 }
 
+/** "Save as skill" — offered once a run finished with at least one successful step. */
+function SaveAsSkill() {
+  const items = useChat((s) => s.items);
+  const running = useChat((s) => s.running);
+  const threadId = useChat((s) => s.threadId);
+  const openEditor = useSkills((s) => s.openEditor);
+  const toast = useUi((s) => s.toast);
+  const [busy, setBusy] = useState(false);
+  const last = items[items.length - 1];
+  if (running || !threadId || !last || last.kind !== 'assistant') return null;
+  if (!items.some((it) => it.kind === 'tool' && it.status === 'ok')) return null;
+  const save = async () => {
+    setBusy(true);
+    try {
+      const d = await api.skillFromThread(threadId);
+      openEditor({ id: null, suggestedId: d.id, text: d.text, builtin: false });
+    } catch (e) {
+      toast('error', errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mx-auto flex w-full max-w-3xl">
+      <button className="btn-ghost !px-2 !py-0.5 text-xs text-slate-500" onClick={save} disabled={busy} title="Turn the steps of this chat into a reusable playbook">
+        💾 Save as skill
+      </button>
+    </div>
+  );
+}
+
 export function ChatView() {
   const items = useChat((s) => s.items);
   const plan = useChat((s) => s.plan);
@@ -195,6 +227,9 @@ export function ChatView() {
   const officeActive = useOfficeActive(liveOn);
   const live = liveOn ? liveContextFrom(officeActive) : null;
   const [text, setText] = useState('');
+  const skills = useSkills((s) => s.skills);
+  const openRun = useSkills((s) => s.openRun);
+  const suggested = running ? [] : matchSkills(text, skills);
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
@@ -246,12 +281,13 @@ export function ChatView() {
             {items.map((it) => (
               <Message key={it.id} it={it} />
             ))}
+            <SaveAsSkill />
           </>
         )}
         <PlanPanel plan={plan} />
       </div>
 
-      <div className="border-t border-slate-200 bg-white px-6 py-3">
+      <div className="border-t border-slate-200 bg-surface px-6 py-3">
         <div className="mx-auto max-w-3xl">
           {contextFiles.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
@@ -269,7 +305,25 @@ export function ChatView() {
               ))}
             </div>
           )}
-          <div className="flex items-end gap-2 rounded-xl border border-slate-300 bg-white p-2 shadow-sm focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500">
+          {suggested.length > 0 && (
+            <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+              <span>Suggested skill:</span>
+              {suggested.map((sk) => (
+                <button
+                  key={sk.id}
+                  className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-indigo-700 hover:bg-indigo-100"
+                  onClick={() => {
+                    openRun(sk);
+                    setText('');
+                  }}
+                  title={sk.description}
+                >
+                  ▶ {sk.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex items-end gap-2 rounded-xl border border-slate-300 bg-surface p-2 shadow-sm focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500">
             <button className="btn-ghost !px-2" title="Attach files as context" onClick={attach}>
               📎
             </button>

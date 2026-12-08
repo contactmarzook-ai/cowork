@@ -18,6 +18,7 @@ const api = {
     ipcRenderer.on('backend-status', listener);
     return () => ipcRenderer.removeListener('backend-status', listener);
   },
+  setTheme: (pref: 'system' | 'light' | 'dark'): Promise<void> => ipcRenderer.invoke('cowork:setTheme', pref),
   getDesktopPrefs: () => ipcRenderer.invoke('cowork:getDesktopPrefs'),
   setDesktopPrefs: (p: { hotkey?: string; pill?: boolean }) => ipcRenderer.invoke('cowork:setDesktopPrefs', p),
   onOpenThread: (cb: (id: string) => void): (() => void) => {

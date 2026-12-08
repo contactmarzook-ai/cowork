@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, screen, shell, type OpenDialogOptions } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, screen, shell, type OpenDialogOptions } from 'electron';
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -209,7 +209,7 @@ function createWindow(): void {
     minWidth: 1100,
     minHeight: 700,
     title: 'Star Desk',
-    backgroundColor: '#f8fafc',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b1222' : '#f8fafc',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -293,6 +293,11 @@ function registerIpc(): void {
     savePrefs();
     updatePillPolling();
     return { ...prefs, hotkeyError };
+  });
+  // Light / dark theme: the renderer's choice also drives native chrome (title bar, dialogs, scrollbars)
+  ipcMain.handle('cowork:setTheme', (_e, pref: string) => {
+    nativeTheme.themeSource = pref === 'light' || pref === 'dark' ? pref : 'system';
+    mainWindow?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#0b1222' : '#f8fafc');
   });
   ipcMain.handle('quick:hide', () => quickWindow?.hide());
   ipcMain.handle('quick:resize', (_e, h: number) => {

@@ -5,9 +5,9 @@
 # Verify: dist/cowork-backend/cowork-backend.exe --self-test
 import sys
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
-datas = [("llm/catalog.json", "llm")]
+datas = [("llm/catalog.json", "llm"), ("skills_builtin", "skills_builtin")]
 binaries = []
 hiddenimports = []
 
@@ -31,7 +31,6 @@ for pkg in (
     "docx",  # python-docx: default.docx template + XML parts
     "pptx",  # python-pptx: default.pptx template
     "lxml",
-    "mcp",  # MCP client SDK (SPEC §16)
     "jsonschema",
     "jsonschema_specifications",  # ships its metaschemas as data files
 ):
@@ -44,6 +43,9 @@ for pkg in (
         print(f"[backend.spec] skip {pkg}: {e}")
 
 hiddenimports += collect_submodules("uvicorn")
+# MCP client SDK (SPEC §16): everything except mcp.cli (needs typer, which we do not ship)
+hiddenimports += collect_submodules("mcp", filter=lambda n: not n.startswith("mcp.cli"))
+datas += collect_data_files("mcp")
 hiddenimports += [
     "uvicorn.logging",
     "uvicorn.loops.auto",
@@ -56,7 +58,7 @@ hiddenimports += [
     "core.settings", "llm.llama_manager", "llm.models", "llm.router", "llm.mock", "security.backup",
     "security.sandbox", "security.secrets", "tools.base", "tools.excel", "tools.files", "tools.outlook",
     "tools.pdf_ocr", "tools.preview", "tools.word", "tools.ppt",
-    "tools.mcp_client", "tools.office_live", "devtools.fake_office", "devtools.mcp_echo_server",
+    "tools.mcp_client", "tools.office_live", "core.skills", "core.memory", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
 ]
 if sys.platform == "win32":
     hiddenimports += ["win32com", "win32com.client", "pythoncom", "pywintypes", "win32timezone", "win32crypt",

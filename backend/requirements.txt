@@ -27,3 +27,5 @@ XlsxWriter==3.3.5
 mcp==2.3.0
 jsonschema==4.26.0
 pywin32==311; sys_platform == "win32"
+# v1.1 skills (YAML front matter) — SPEC §15.7
+PyYAML==6.0.4

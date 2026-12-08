@@ -15,6 +15,8 @@ import type {
   Preview,
   Provider,
   Settings,
+  Skill,
+  WorkspaceMemory,
   TestLlmResult,
   ThreadDetail,
   ThreadSummary,
@@ -107,6 +109,7 @@ async function stream(
   body: unknown,
   onEvent: (event: string, data: any) => void,
   signal?: AbortSignal,
+  onResponse?: (res: Response) => void,
 ): Promise<void> {
   const { baseUrl, token } = c();
   const res = await fetch(baseUrl + path, {
@@ -120,6 +123,7 @@ async function stream(
     signal,
   });
   if (!res.ok) throw await toError(res);
+  onResponse?.(res);
   await readSse(res, onEvent, signal);
 }
 
@@ -200,6 +204,33 @@ export const api = {
   setMcpEnabled: (id: string, enabled: boolean) =>
     request<McpOverview>('PATCH', `/api/mcp/servers/${encodeURIComponent(id)}`, { enabled }),
   restartMcp: (id: string) => request<McpServer>('POST', `/api/mcp/servers/${encodeURIComponent(id)}/restart`),
+
+  // skills / playbooks (v1.1)
+  skills: () => request<Skill[]>('GET', '/api/skills'),
+  skill: (id: string) => request<Skill>('GET', `/api/skills/${encodeURIComponent(id)}`),
+  createSkill: (text: string, id?: string) => request<Skill>('POST', '/api/skills', { text, id }),
+  updateSkill: (id: string, text: string) => request<Skill>('PUT', `/api/skills/${encodeURIComponent(id)}`, { text }),
+  deleteSkill: (id: string) => request<void>('DELETE', `/api/skills/${encodeURIComponent(id)}`),
+  resetSkill: (id: string) => request<Skill>('POST', `/api/skills/${encodeURIComponent(id)}/reset`),
+  skillFromThread: (threadId: string) =>
+    request<{ id: string; text: string }>('POST', `/api/skills/from-thread/${encodeURIComponent(threadId)}`),
+  runSkill: (
+    id: string,
+    body: { inputs: Record<string, string>; context_files: string[]; live_office_context?: LiveOfficeContext | null },
+    onEvent: (event: string, data: any) => void,
+    signal?: AbortSignal,
+    onThread?: (threadId: string) => void,
+  ) =>
+    stream('POST', `/api/skills/${encodeURIComponent(id)}/run`, body, onEvent, signal, (res) => {
+      const tid = res.headers.get('X-Thread-Id');
+      if (tid) onThread?.(tid);
+    }),
+
+  // workspace memory (v1.1)
+  memory: (wsId: string) => request<WorkspaceMemory>('GET', `/api/memory/${encodeURIComponent(wsId)}`),
+  saveMemory: (wsId: string, text: string) =>
+    request<WorkspaceMemory>('PUT', `/api/memory/${encodeURIComponent(wsId)}`, { text }),
+  clearMemory: (wsId: string) => request<void>('DELETE', `/api/memory/${encodeURIComponent(wsId)}`),
 
   // history
   history: (workspace_id?: string, limit = 50, offset = 0) =>
