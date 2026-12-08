@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, errMsg, resolveConnection } from './api/client';
 import { clipboardImage, uploadPastedImage } from './api/paste';
 import type { ApprovalPayload } from './api/types';
+import { StarMark } from './components/common/StarMark';
 import { APP_ICON, liveContextFrom, useOfficeActive } from './live/office';
 
 interface Step {
@@ -199,7 +200,10 @@ export function QuickPrompt() {
   return (
     <div ref={rootRef} className="overflow-hidden rounded-2xl border border-slate-300 bg-surface shadow-2xl" data-shown={shownAt}>
       <div className="flex items-center gap-2 px-3 pt-2 text-[11px]" style={{ WebkitAppRegion: 'drag' } as any}>
-        <span className="font-semibold text-indigo-600">★ Star Desk</span>
+        <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
+          <StarMark size={14} companion={false} />
+          Star Desk
+        </span>
         {live ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700" data-testid="live-badge">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />

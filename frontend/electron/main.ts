@@ -223,6 +223,7 @@ function createWindow(): void {
     minWidth: 1100,
     minHeight: 700,
     title: 'Star Desk',
+    icon: appIconPath(),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b1222' : '#f8fafc',
     show: false,
     webPreferences: {
@@ -559,7 +560,7 @@ function showMain(threadId?: string | null): void {
 function notify(title: string, body: string, threadId?: string | null): void {
   try {
     if (!Notification.isSupported()) return;
-    const n = new Notification({ title, body, icon: trayIconPath() });
+    const n = new Notification({ title, body, icon: appIconPath() });
     n.on('click', () => showMain(threadId));
     n.show();
   } catch (err) {
@@ -599,8 +600,27 @@ async function setSchedulesPaused(paused: boolean): Promise<void> {
   await refreshSchedulerState();
 }
 
-function trayIconPath(): string {
-  return app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '..', 'build', 'icon.png');
+/** A file shipped next to the app (extraResources) when packaged, or in frontend/build in development. */
+function resourceIcon(name: string): string {
+  return app.isPackaged ? path.join(process.resourcesPath, name) : path.join(__dirname, '..', 'build', name);
+}
+
+/** The golden sparkle at 512 px: window icon (Linux/dev; Windows uses the exe's icon.ico) and notifications. */
+function appIconPath(): string {
+  return resourceIcon('icon.png');
+}
+
+/**
+ * Tray icon (SPEC §25): tray.png is drawn for 16 px with tray@2x.png (32 px) beside it, which Electron
+ * picks up automatically on high-DPI screens. Other platforms scale the large icon.
+ */
+function trayImage(): Electron.NativeImage {
+  if (process.platform === 'win32') {
+    const img = nativeImage.createFromPath(resourceIcon('tray.png'));
+    if (!img.isEmpty()) return img;
+  }
+  const img = nativeImage.createFromPath(appIconPath());
+  return img.isEmpty() ? img : img.resize({ width: 22, height: 22, quality: 'best' });
 }
 
 function updateTrayMenu(): void {
@@ -627,12 +647,11 @@ function updateTrayMenu(): void {
 function createTray(): void {
   if (process.env.STARDESK_NO_TRAY === '1') return;
   try {
-    let img = nativeImage.createFromPath(trayIconPath());
+    const img = trayImage();
     if (img.isEmpty()) {
       log('tray icon missing; no tray');
       return;
     }
-    img = img.resize({ width: process.platform === 'win32' ? 16 : 22, height: process.platform === 'win32' ? 16 : 22 });
     tray = new Tray(img);
     tray.on('click', () => showMain());
     tray.on('double-click', () => showMain());

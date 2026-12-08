@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useApp } from '../../state/app';
 import { useUi } from '../../state/ui';
 import { ThemeToggle } from './ThemeToggle';
+import { StarMark } from '../common/StarMark';
 
 export function Header() {
   const health = useApp((s) => s.health);
@@ -42,7 +43,7 @@ export function Header() {
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-slate-200 bg-surface px-4">
       <div className="flex items-center gap-2">
-        <div className="flex h-6 w-6 items-center justify-center rounded-md bg-indigo-600 text-xs font-bold text-white">★</div>
+        <StarMark size={22} />
         <span className="text-sm font-semibold text-slate-800">Star Desk</span>
       </div>
       <div className="ml-auto flex items-center gap-2">

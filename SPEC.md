@@ -954,7 +954,7 @@ In-memory hub (last 200): `{id, kind: approval|failed|info, title, body, thread_
 
 ### 20.3 System tray (Electron)
 
-Tray icon (`build/icon.png`, shipped as `resources/icon.png`; no tray when the desktop has none or `STARDESK_NO_TRAY=1`, and then closing quits as before) with: **Open Star Desk**, **Quick-Prompt (Ctrl+Shift+Space)** (shows the accelerator actually set), **Pause Schedules** (checkbox, `PUT /api/schedules/state`), **Quit** (stops the backend; the backend stops `llama-server` and MCP servers; the Windows job object kills anything left). Desktop pref `closeToTray`: `null` = automatic (on when at least one enabled schedule exists), `true`/`false` = Settings → **"Minimize to system tray on close"**. When it is on, the window's **X** hides the window; the first time, a notification says Star Desk is still running in the tray.
+Tray icon (`build/tray.png` + `tray@2x.png` on Windows, `build/icon.png` elsewhere — see §25; shipped in `resources/`; no tray when the desktop has none or `STARDESK_NO_TRAY=1`, and then closing quits as before) with: **Open Star Desk**, **Quick-Prompt (Ctrl+Shift+Space)** (shows the accelerator actually set), **Pause Schedules** (checkbox, `PUT /api/schedules/state`), **Quit** (stops the backend; the backend stops `llama-server` and MCP servers; the Windows job object kills anything left). Desktop pref `closeToTray`: `null` = automatic (on when at least one enabled schedule exists), `true`/`false` = Settings → **"Minimize to system tray on close"**. When it is on, the window's **X** hides the window; the first time, a notification says Star Desk is still running in the tray.
 
 ### 20.4 Ctrl+V screenshots
 
@@ -1456,3 +1456,32 @@ No documents are included.
     - `prune_old_backups`.
   - **Support bundle:** redaction and secret stripping, the file list, the 2000-line tail.
 - `--self-test` adds `doctor` (a full Doctor run on a temporary app + audit CSV export) and `audit_redaction`.
+
+
+## 25. App icon — golden sparkle
+
+Owner's request: a sparkle icon in the spirit of a four-pointed AI "sparkle", but **golden and glowing**. Drawn from scratch; no other product's logo file, colours or proportions are copied.
+
+### 25.1 Design
+- **Shape:** a four-pointed sparkle with concave sides (cubic Bézier arms, vertical arms 1.0, horizontal 0.82; handles at 40 % of each arm, pulled 10 % toward the neighbouring arm). A small companion sparkle sits at the upper right.
+- **Colour:** radial gold gradient per sparkle — `#fff9de` centre → `#ffde73` → `#f7b024` → `#c4700a` tips — with a thin deep-amber outline (`#965206`, 80 %) so it reads on white, and a soft gold glow (`#ffc43c`) so it reads on dark backgrounds.
+- **Per-size detail:** every size is drawn from the vector at that size, not scaled down from 512. 16–20 px: plumper arms, no glow, no companion, heavier outline. 24–32 px: slight glow, no companion. 40 px and up: glow and companion.
+
+### 25.2 Files — one source
+`frontend/scripts/make_icons.py` (Pillow + numpy) writes everything; the outputs are committed so builds never run it:
+
+| File | Use |
+|---|---|
+| `build/icon.svg` | master vector |
+| `build/icon.png` (512) | window icon on Linux/dev, notifications, `resources/icon.png` |
+| `build/icon.ico` (16, 20, 24, 32, 40, 48, 64, 128, 256; PNG-compressed) | `win.icon`, NSIS installer + uninstaller icons → exe, taskbar, Start menu and desktop shortcuts |
+| `build/tray.png` (16) + `build/tray@2x.png` (32) | Windows tray; Electron picks the @2x file on high-DPI screens. Other platforms scale `icon.png` to 22 px |
+| `public/favicon.svg` | `<link rel="icon">` in `index.html`, `quick.html`, `pill.html` |
+
+### 25.3 In the app
+`<StarMark size glow companion title>` (`components/common/StarMark.tsx`) is the same paths and gradient as inline SVG; the glow is a CSS `drop-shadow`, so it is never clipped. It replaces every ★ glyph mark: the header badge (22 px), the starting screen (56 px), the Quick-Prompt bar label (14 px, no companion) and the floating pill (34 px on a fixed dark disc `#111827` with a gold ring, the same in light and dark themes).
+
+### 25.4 Verification
+- Vitest `state/icon.test.ts`: `StarMark` paths and colours match `build/icon.svg` and `public/favicon.svg`; the `.ico` directory is valid, every entry is a PNG of the declared size, and 16/24/32/48/256 are present; `icon.png` 512, tray 16 and 32; `electron-builder.yml` uses `icon.ico` and ships the tray files; all three pages link the favicon; no ★ glyph left in the header or pill.
+- Electron/xvfb, light and dark: starting screen, header, pill and Quick-Prompt show the mark; the favicon loads; `nativeImage` loads `tray.png` with scale factors 1 and 2; the log shows `tray ready`; no page errors.
+- CI builds the Windows installer with the new `.ico`.

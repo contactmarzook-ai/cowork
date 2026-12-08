@@ -57,7 +57,7 @@ export function LiveOfficeSettings() {
       </label>
       <label className="flex items-center justify-between gap-3 py-1">
         <span>
-          Floating ★ button
+          Floating star button
           <span className="block text-xs text-slate-500">Shows in the screen corner while an Office file is open.</span>
         </span>
         <input

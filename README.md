@@ -1,3 +1,5 @@
+<img src="frontend/build/icon.png" width="96" alt="Star Desk golden sparkle icon" align="right" />
+
 # Star Desk
 
 <sub>formerly Cowork Desktop</sub>
@@ -149,6 +151,14 @@ Run any skill on a schedule from the left pane: **Every weekday at 09:00**, **Ev
 |---|---|---|
 | ![](docs/screenshots/53-audit-log.png) | ![](docs/screenshots/54-run-inspector-dark.png) | ![](docs/screenshots/55-diagnostics-dark.png) |
 
+### New icon
+
+Star Desk now has a golden, glowing four-pointed sparkle as its icon: on the taskbar, desktop and Start-menu shortcuts, the installer, the system tray, notifications, the window header and the floating Office button. Small sizes (the 16-pixel tray icon) are drawn separately so they stay crisp.
+
+| Header (light / dark) | Floating button | Starting screen |
+|---|---|---|
+| ![](docs/screenshots/60-header-light.png) ![](docs/screenshots/60-header-dark.png) | ![](docs/screenshots/61-pill.png) | ![](docs/screenshots/62-starting.png) |
+
 ## How it works
 
 ```
@@ -181,7 +191,7 @@ backend/            Python 3.11 sidecar
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge
   src/              UI: onboarding, 3 panes, approval modal, settings, skills, memory, light/dark theme (theme.ts + theme.css); QuickPrompt.tsx + Pill.tsx (quick.html, pill.html)
-  electron-builder.yml, build/installer.nsh
+  electron-builder.yml, build/installer.nsh · build/icon.{svg,png,ico} + tray icons (rendered by scripts/make_icons.py)
 scripts/            build_windows.ps1 (one-command build) · smoke_test.py (real-model e2e) · record_demo.mjs + demo_fixtures.py
 demo/               stardesk-demo.mp4 (1080p) · stardesk-demo.gif
 resources/bin/      llama-server.exe + DLLs (downloaded at build time)

@@ -12,6 +12,7 @@ import { SettingsDrawer } from './components/settings/SettingsDrawer';
 import { ScheduleModal } from './components/schedules/ScheduleModal';
 import { HotFolderModal } from './components/schedules/HotFolderModal';
 import { SkillEditorModal, SkillRunModal } from './components/skills/SkillModals';
+import { StarMark } from './components/common/StarMark';
 import { useApp } from './state/app';
 import { useChat } from './state/chat';
 import { useSchedules } from './state/schedules';
@@ -22,7 +23,7 @@ function Starting() {
   const error = useApp((s) => s.connectError);
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 bg-slate-50">
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-600 text-xl font-bold text-white shadow">★</div>
+      <StarMark size={56} title="Star Desk" />
       <div className="flex items-center gap-2 text-sm text-slate-600">
         {!error && <Spinner />}
         {error ? 'Could not start the local engine' : status === 'crashed' ? 'Restarting engine…' : 'Starting engine…'}

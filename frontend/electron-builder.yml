@@ -13,6 +13,10 @@ files:
 extraResources:
   - from: build/icon.png
     to: icon.png
+  - from: build/tray.png
+    to: tray.png
+  - from: build/tray@2x.png
+    to: tray@2x.png
   - from: ../backend/dist/cowork-backend
     to: backend
   - from: ../resources/bin
@@ -29,7 +33,8 @@ extraResources:
       - "*.gguf"
 asar: true
 win:
-  icon: build/icon.png
+  # multi-size .ico rendered by scripts/make_icons.py (16–256 px, each drawn for its size)
+  icon: build/icon.ico
   executableName: StarDesk
   target:
     - target: nsis
@@ -45,6 +50,8 @@ nsis:
   shortcutName: Star Desk
   deleteAppDataOnUninstall: false
   include: build/installer.nsh
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
   artifactName: StarDesk-Setup-${version}.${ext}
 
 # No auto-update feed: the app is distributed as an installer / portable zip only.
