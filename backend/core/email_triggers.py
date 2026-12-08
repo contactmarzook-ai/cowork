@@ -604,7 +604,10 @@ def run_email_trigger(agent, skills, settings, rule: dict, mail: Mail, files: li
     title = f"✉️ From {who}: {what}"[:120]
     tid = agent.create_thread(title)["thread_id"]
     status, msg = "ok", ""
-    for chunk in agent.stream_chat(tid, message, display=title, auto_tier2=True, source="email_trigger"):
+    from core.skills import render_steps
+
+    for chunk in agent.stream_chat(tid, message, display=title, auto_tier2=True, source="email_trigger",
+                                   checklist=render_steps(sk, inputs)):
         for ev, data in parse_sse(chunk):
             if ev == "approval.required":
                 acts = data.get("actions") or []

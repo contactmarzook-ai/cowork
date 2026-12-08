@@ -7,6 +7,9 @@ import { Spinner } from '../common/Spinner';
 import { basename, fileIcon, TIER_CLASS, TIER_LABEL } from '../common/util';
 import { ApprovalModal } from './ApprovalModal';
 import { PiiReviewModal } from './PiiReviewModal';
+import { PlanReviewModal } from './PlanReviewModal';
+import { checklistProgress, effectLabel } from '../../state/plan';
+import type { ChecklistStep } from '../../api/types';
 import { Markdown } from '../common/Markdown';
 import { APP_ICON, liveContextFrom, useOfficeActive } from '../../live/office';
 import { useFlows } from '../../state/flows';
@@ -15,9 +18,53 @@ import { clipboardImage, uploadPastedImage } from '../../api/paste';
 import { firstPlaceholder, GALLERY } from '../../state/gallery';
 
 
+/** Plan → do → check (SPEC §31.1): the task's checklist, each step checked when it finishes. */
+function ChecklistPanel({ steps, phase }: { steps: ChecklistStep[]; phase: string | null }) {
+  const open = useChat((s) => s.planOpen);
+  const setOpen = useChat((s) => s.setPlanOpen);
+  const { done, total, failed } = checklistProgress(steps);
+  const icon = (s: string) =>
+    s === 'done' ? '✅' : s === 'running' || s === 'retrying' ? <Spinner className="h-3.5 w-3.5" /> : s === 'failed' ? '❌' : s === 'skipped' ? '⏭️' : '⚪';
+  const label =
+    phase === 'plan_review' ? 'waiting for your review' : failed ? 'stopped — needs you' : done === total ? 'all checked' : `${done}/${total} checked`;
+  return (
+    <div className="card mx-auto mb-3 w-full max-w-3xl" aria-label="Task plan">
+      <button className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm" onClick={() => setOpen(!open)}>
+        <span className="font-semibold text-slate-700">Plan</span>
+        <span className={`text-xs ${failed ? 'text-red-600' : 'text-slate-400'}`}>{label}</span>
+        <span className="ml-auto text-slate-400">{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <ol className="space-y-1.5 border-t border-slate-100 px-3 py-2">
+          {steps.map((s, i) => (
+            <li key={s.id} className="flex items-start gap-2 text-sm">
+              <span className="mt-0.5 flex w-4 justify-center text-xs">{icon(s.status)}</span>
+              <span className="mt-px text-xs text-slate-400">{i + 1}.</span>
+              <div className="min-w-0 flex-1">
+                <div className={s.status === 'done' || s.status === 'skipped' ? 'text-slate-500' : 'text-slate-800'}>
+                  {s.title}
+                  {s.effect !== 'read' && <span className="ml-1.5 rounded bg-slate-100 px-1 py-px text-[10px] text-slate-500">{effectLabel(s.effect)}</span>}
+                </div>
+                {s.note && (
+                  <div className={`text-[11px] ${s.status === 'failed' ? 'text-red-600' : s.status === 'retrying' ? 'text-amber-700' : 'text-slate-400'}`}>
+                    {s.status === 'retrying' ? `Retrying — ${s.note}` : s.note}
+                  </div>
+                )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 function PlanPanel({ plan }: { plan: PlanStep[] }) {
   const open = useChat((s) => s.planOpen);
   const setOpen = useChat((s) => s.setPlanOpen);
+  const checklist = useChat((s) => s.checklist);
+  const phase = useChat((s) => s.checklistPhase);
+  if (checklist.length) return <ChecklistPanel steps={checklist} phase={phase} />;
   if (!plan.length) return null;
   const done = plan.filter((p) => p.status === 'done').length;
   const icon = (s: string) =>
@@ -220,6 +267,7 @@ function SaveAsSkill() {
 export function ChatView() {
   const items = useChat((s) => s.items);
   const plan = useChat((s) => s.plan);
+  const checklist = useChat((s) => s.checklist);
   const running = useChat((s) => s.running);
   const send = useChat((s) => s.send);
   const stop = useChat((s) => s.stop);
@@ -252,7 +300,7 @@ export function ChatView() {
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [items, plan]);
+  }, [items, plan, checklist]);
 
   const submit = () => {
     const t = text.trim();
@@ -429,6 +477,7 @@ export function ChatView() {
       </div>
       <ApprovalModal />
       <PiiReviewModal />
+      <PlanReviewModal />
     </div>
   );
 }

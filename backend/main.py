@@ -418,6 +418,20 @@ def self_test() -> int:
         ok = (_first["run"] == 1 and _again["run"] == 0 and len(_mail_runs) == 1 and len(_mail_runs[0]) == 1
               and Path(_mail_runs[0][0]).is_file() and dc.email.get(_er["id"])["last_status"] == "ok")
         results["email_triggers"] = "ok" if ok else f"failed: {_first} {_again} {_mail_runs}"
+        # plan → do → check (SPEC §31): a two-step plan runs step by step, each step checked, no LLM needed here
+        from agent import planning as _planning
+
+        _pl = _planning.parse_plan("1. Read in.txt | read | in.txt\n2. Write out.xlsx | create | out.xlsx")
+        _cl = _planning.make_checklist(_pl)
+        _okfile = fws / "out.txt"
+        _probs, _note = _planning.check_step(['{"ok": true, "summary": "x", "outputs": ["%s"]}' % _okfile.as_posix()])
+        _bad, _ = _planning.check_step(['{"ok": false, "summary": "boom"}'])
+        from core import deliverables as _deliv
+
+        ok = (len(_cl) == 2 and _cl[1]["effect"] == "create" and not _probs and _note.startswith("checked")
+              and _bad and _planning.is_multi_step("Clean it, then chart it, then email it")
+              and callable(_deliv.thread_deliverables))
+        results["plan_check"] = "ok" if ok else f"failed: {_cl} {_probs} {_bad}"
         # splash screen progress markers (SPEC §28)
         import contextlib
         import io

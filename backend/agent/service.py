@@ -15,7 +15,8 @@ from typing import Any, Callable, Iterator
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from agent.graph import GATED, AgentDeps, build_graph, select_tools
+from agent import planning
+from agent.graph import GATED, REVIEW, AgentDeps, build_graph, select_tools
 from agent.prompts import system_prompt
 from core.audit import AuditLog, error_code_for, target_paths
 from core.db import Database
@@ -33,6 +34,7 @@ from tools.base import REGISTRY, Classified, ToolContext, available_specs, descr
 
 log = logging.getLogger(__name__)
 HEARTBEAT_S = 15
+UNATTENDED = ("schedule", "hot_folder", "email_trigger")  # nobody is watching: no whole-task preview pause
 
 
 def sse(event: str, data: dict) -> str:
@@ -209,24 +211,49 @@ class AgentService:
         msgs = []
         for m in (state.values or {}).get("messages", []):
             if isinstance(m, HumanMessage):
+                if (m.additional_kwargs or {}).get("internal"):
+                    continue  # plan step instructions (SPEC §31.1) are not shown
                 msgs.append({"role": "user", "content": m.additional_kwargs.get("display", m.content),
                              "context_files": m.additional_kwargs.get("context_files", [])})
             elif isinstance(m, AIMessage):
-                msgs.append({"role": "assistant", "content": strip_think(m.content) if isinstance(m.content, str)
-                             else m.content, "tool_calls": [{"id": c["id"], "name": c["name"], "args": c["args"]}
-                                                            for c in m.tool_calls]})
+                step_note = (m.additional_kwargs or {}).get("plan_step")
+                content = strip_think(m.content) if isinstance(m.content, str) else m.content
+                msgs.append({"role": "assistant", "content": "" if step_note else content,
+                             "tool_calls": [{"id": c["id"], "name": c["name"], "args": c["args"]}
+                                            for c in m.tool_calls]})
             elif isinstance(m, ToolMessage):
                 msgs.append({"role": "tool", "content": m.content, "tool_call_id": m.tool_call_id, "name": m.name})
         pending = None
         if state.next and GATED in state.next:
             pending = self._approval_payload(tid, state)
-        return {**row, "messages": msgs, "pending_approval": pending}
+        checklist = planning.public_steps((state.values or {}).get("checklist") or [])
+        plan_review = self._plan_review_payload(tid, state) if state.next and REVIEW in state.next else None
+        return {**row, "messages": msgs, "pending_approval": pending, "checklist": checklist,
+                "pending_plan": plan_review}
 
     # ------------------------------------------------------------------
     # dependencies per run
     # ------------------------------------------------------------------
+    def _escalation(self, tid: str | None):
+        """Opt-in (SPEC §31.1): in local mode with a cloud key, a step that failed its check twice may retry on the
+        online model — always through the privacy guard, whatever the guard mode for normal cloud chats."""
+        if not self.settings.get("agent.escalate_to_cloud") or self.settings.get("llm.mode", "local") != "local" \
+                or self.llm_override is not None:
+            return None
+        provider = self.settings.get("llm.cloud.provider")
+        if not provider or not self.settings.api_key(provider):
+            return None
+
+        def model():
+            cfg = pii.settings_of(self.settings)
+            guard = pii.Guard(self._vault(tid), cfg["contacts"], cfg["allowed_email_domains"]) if tid else None
+            m = router.get_chat_model(self.settings, self.llama, mode="cloud")
+            return pii.GuardedModel(m, guard) if guard is not None else m
+
+        return model
+
     def _deps(self, handle: RunHandle | None, groups: set[str] | None, prompt: str = "",
-              gate_tier2: bool | None = None, guard: pii.Guard | None = None) -> AgentDeps:
+              gate_tier2: bool | None = None, guard: pii.Guard | None = None, unattended: bool = False) -> AgentDeps:
         def llm():
             model = self.llm_override() if self.llm_override else router.get_chat_model(self.settings, self.llama)
             # cloud mode: mask sensitive values before anything leaves the PC (SPEC §22.1)
@@ -243,7 +270,10 @@ class AgentService:
                          max_iterations=int(self.settings.get("llm.max_tool_iterations", 15)),
                          gate_tier2=bool(self.settings.get("hitl.tier2_requires_approval"))
                          if gate_tier2 is None else gate_tier2,
-                         is_cancelled=(lambda: handle.cancel.is_set()) if handle else (lambda: False))
+                         is_cancelled=(lambda: handle.cancel.is_set()) if handle else (lambda: False),
+                         extra={"unattended": unattended},
+                         preview_mode=str(self.settings.get("agent.preview_plan", "risky")),
+                         escalate=self._escalation(handle.thread_id if handle else None))
 
     def _progress_cb(self, call_id):
         def cb(message: str, pct: float | None) -> None:
@@ -318,7 +348,7 @@ class AgentService:
         except Exception:
             return {}
         for m in reversed((state.values or {}).get("messages", []) if state else []):
-            if isinstance(m, HumanMessage):
+            if isinstance(m, HumanMessage) and not (m.additional_kwargs or {}).get("internal"):
                 return m.additional_kwargs or {}
         return {}
 
@@ -366,8 +396,8 @@ class AgentService:
 
     def _record_outputs(self, tid: str, outputs: list[str], state) -> None:
         """Remember which prompt produced each output file, so the preview can offer ↻ Refresh."""
-        human = next((m for m in reversed((state.values or {}).get("messages", [])) if isinstance(m, HumanMessage)),
-                     None)
+        human = next((m for m in reversed((state.values or {}).get("messages", []))
+                      if isinstance(m, HumanMessage) and not (m.additional_kwargs or {}).get("internal")), None)
         if human is None or not isinstance(human.content, str):
             return
         kw = human.additional_kwargs or {}
@@ -458,6 +488,47 @@ class AgentService:
         tier = max((a["tier"] for a in actions), default=3)
         return {"approval_id": self._approval_id(state), "thread_id": tid, "tier": tier, "actions": actions}
 
+    def _plan_review_payload(self, tid: str, state) -> dict:
+        checklist = (state.values or {}).get("checklist") or []
+        risky = [s["id"] for s in checklist if s.get("effect") in planning.RISKY]
+        return {"review_id": self._approval_id(state), "thread_id": tid, "steps": planning.public_steps(checklist),
+                "risky": risky}
+
+    def stream_plan_decision(self, tid: str, review_id: str, decision: str,
+                             steps: list[dict] | None = None) -> Iterator[str]:
+        """Whole-task preview (SPEC §31.3): run the plan (optionally edited: titles changed, steps dropped or
+        reordered) or cancel it. Per-step Tier 3 approvals still apply while it runs."""
+        self._check_idle(tid)
+        graph = self._graph()
+        config = self._config(tid)
+        state = graph.get_state(config)
+        if not (state.next and REVIEW in state.next):
+            raise Conflict("There is no plan waiting for your review in this chat")
+        if review_id != self._approval_id(state):
+            raise Conflict("This plan is out of date. Reload the chat.")
+        if decision == "cancel":
+            graph.update_state(config, {"plan_cancelled": True})
+        elif decision == "run":
+            current = {s["id"]: s for s in (state.values or {}).get("checklist") or []}
+            new = []
+            for s in steps if steps is not None else list(current.values()):
+                if not isinstance(s, dict):
+                    continue
+                title = str(s.get("title") or "").strip()
+                if not title:
+                    continue
+                base = current.get(str(s.get("id") or ""), {})
+                effect = base.get("effect") if base and title == base.get("title") else planning.infer_effect(title)
+                new.append({"title": title, "effect": effect, "target": base.get("target", "") if base else ""})
+            checklist = planning.make_checklist(new)
+            if not checklist:
+                raise ValidationFailed("Keep at least one step, or cancel the plan")
+            graph.update_state(config, {"checklist": checklist, "plan_cancelled": False})
+        else:
+            raise ValidationFailed("decision must be 'run' or 'cancel'")
+        groups, context = self._resume_scope(tid)
+        return self._run(tid, None, groups, context, live=self._last_kwargs(tid).get("live_office"))
+
     # ------------------------------------------------------------------
     # running
     # ------------------------------------------------------------------
@@ -481,21 +552,27 @@ class AgentService:
         state = graph.get_state(config)
         if not state.next:
             return
+        if REVIEW in state.next:  # a plan waiting for review is dropped (SPEC §31.3)
+            checklist = [{**s, "status": "skipped"} for s in (state.values or {}).get("checklist") or []]
+            graph.update_state(config, {"phase": None, "checklist": checklist}, as_node=REVIEW)
+            return
         pending = (state.values or {}).get("pending") or []
         msgs = [ToolMessage(content=json.dumps({"ok": False, "summary": reason}), tool_call_id=p["id"], name=p["name"],
                             status="error") for p in pending]
-        node = state.next[0] if state.next[0] != "agent" else None
+        node = state.next[0] if state.next[0] in (GATED, "tools_auto") else None
         if node:
             graph.update_state(config, {"messages": msgs, "pending": []}, as_node=node)
 
     def stream_chat(self, tid: str, message: str, context_files: list[str] | None = None,
                     live_office_context: dict | None = None, display: str | None = None,
                     auto_tier2: bool = False, source: str | None = None,
-                    pii_decision: str | None = None, _extra_kwargs: dict | None = None) -> Iterator[str]:
+                    pii_decision: str | None = None, _extra_kwargs: dict | None = None,
+                    checklist: list[str] | None = None) -> Iterator[str]:
         """``display``: what the chat shows as the user's message (skills show '▶ <name>', SPEC §15.7).
         ``auto_tier2``: run Tier 2 without asking even if the setting says ask (scheduled runs, SPEC §20.1);
         Tier 3 always waits for the user. ``source``: chat | skill | schedule (stored on the thread).
-        ``pii_decision``: the answer to a ``pii.review`` event — mask | send (cloud mode, SPEC §22.1)."""
+        ``pii_decision``: the answer to a ``pii.review`` event — mask | send (cloud mode, SPEC §22.1).
+        ``checklist``: a skill's steps; with plan mode on they become the plan (SPEC §31.1)."""
         if not message or not message.strip():
             raise ValidationFailed("Message is empty")
         if pii_decision not in (None, "mask", "send"):
@@ -535,9 +612,27 @@ class AgentService:
             kwargs["live_office"] = live
         kwargs.update(_extra_kwargs or {})
         human = HumanMessage(content=text, additional_kwargs=kwargs)
-        return self._run(tid, {"messages": [human], "pending": [], "iteration": 0}, groups, context,
+        graph_input = {"messages": [human], "pending": [], "iteration": 0, "plan_request": self._plan_request(
+            message, checklist), "checklist": [], "phase": None, "step": 0, "escalated": False,
+            "plan_cancelled": False}
+        return self._run(tid, graph_input, groups, context,
                          repair="The user sent a new message instead of answering this request.", live=live,
-                         gate_tier2=False if auto_tier2 else None)
+                         gate_tier2=False if auto_tier2 else None, unattended=auto_tier2)
+
+    def _plan_request(self, message: str, checklist: list[str] | None) -> dict | None:
+        """Plan → do → check (SPEC §31.1): skills with 2+ steps use their own steps; chat messages are planned
+        when they look multi-step ('auto', default) or always; 'off' keeps the single-loop behaviour."""
+        mode = self.settings.get("agent.plan_mode", "auto")
+        if mode == "off":
+            return None
+        steps = [s for s in (checklist or []) if str(s).strip()]
+        if len(steps) >= 2:
+            return {"steps": steps[:planning.MAX_STEPS], "text": message}
+        if checklist is not None:
+            return None  # a one-step skill
+        if mode == "always" or planning.is_multi_step(message):
+            return {"text": message}
+        return None
 
     def stream_approve(self, tid: str, approval_id: str, decision: str, edited_args: dict | None = None,
                        comment: str | None = None) -> Iterator[str]:
@@ -579,7 +674,8 @@ class AgentService:
     def _run(self, tid: str, graph_input: dict | None, groups: set[str] | None, context: list[dict], *,
              approved: bool = False, overrides: dict | None = None, rejected: list[dict] | None = None,
              repair: str | None = None, live: dict | None = None, gate_tier2: bool | None = None,
-             approved_ids: set | None = None, edited_ids: set | None = None) -> Iterator[str]:
+             approved_ids: set | None = None, edited_ids: set | None = None,
+             unattended: bool | None = None) -> Iterator[str]:
         handle = RunHandle("run_" + uuid.uuid4().hex[:10], tid, approved_ids=approved_ids or set(),
                            edited_ids=edited_ids or set())
         with self._lock:
@@ -598,7 +694,8 @@ class AgentService:
                 self.wake_model(emit)
                 with self.llama.use():
                     self._work(handle, graph_input, groups, context, approved, overrides or {}, rejected or [],
-                               repair, emit, live, gate_tier2)
+                               repair, emit, live, gate_tier2,
+                               self._source(tid) in UNATTENDED if unattended is None else unattended)
             except CoworkError as e:
                 if handle.rec:
                     handle.rec.finish("error", error_trace=f"{e.code}: {e.message}")
@@ -632,7 +729,7 @@ class AgentService:
         return gen()
 
     def _work(self, handle: RunHandle, graph_input, groups, context, approved, overrides, rejected, repair, emit,
-              live=None, gate_tier2: bool | None = None):
+              live=None, gate_tier2: bool | None = None, unattended: bool = False):
         tid = handle.thread_id
         desc = router.describe(self.settings, self.llama)
         emit("run.started", {"model": desc.get("model"), "mode": desc.get("mode")})
@@ -653,7 +750,7 @@ class AgentService:
                               approval_status=approval, ok=ok, error_code=None if ok else error_code_for(summary),
                               duration_ms=latency, summary=summary)
         guard = self._guard(tid)
-        deps = self._deps(handle, groups, self._prompt(context, groups, live), gate_tier2, guard)
+        deps = self._deps(handle, groups, self._prompt(context, groups, live), gate_tier2, guard, unattended)
         graph = self._graph(deps)
         config = self._config(tid, approved=approved, overrides=overrides)
         if graph_input is not None and repair:
@@ -677,14 +774,15 @@ class AgentService:
         dfilter = _DeltaFilter()
         unmasker = pii.StreamUnmasker(guard.vault) if guard else None
         cancelled = False
+        phase = [(graph.get_state(self._config(tid)).values or {}).get("phase") if graph_input is None else None]
         for mode, chunk in graph.stream(graph_input, config, stream_mode=["messages", "custom"]):
             if handle.cancel.is_set():
                 cancelled = True
                 break
             if mode == "messages":
                 msg, meta = chunk
-                if meta.get("langgraph_node") != "agent":
-                    continue
+                if meta.get("langgraph_node") != "agent" or phase[0] == "steps":
+                    continue  # plan steps answer in one line each; only the final summary is streamed
                 if isinstance(msg, (AIMessageChunk, AIMessage)) and isinstance(msg.content, str) and msg.content:
                     rec.streamed_chars += len(msg.content)
                     out = dfilter.push(meta.get("langgraph_step"), msg.content)
@@ -694,7 +792,11 @@ class AgentService:
                         emit("message.delta", {"text": out})
             elif mode == "custom" and isinstance(chunk, dict):
                 kind = chunk.get("type")
-                if kind == "plan_add":
+                if kind == "checklist":
+                    phase[0] = chunk.get("phase")
+                    rec.add("checklist", phase=phase[0], steps=[(x["id"], x["status"]) for x in chunk["steps"]])
+                    emit("checklist", {"steps": chunk["steps"], "phase": chunk.get("phase")})
+                elif kind == "plan_add":
                     for s in chunk["steps"]:
                         plan.append({**s, "status": "pending"})
                     emit("plan", {"steps": [dict(s) for s in plan]})
@@ -742,8 +844,19 @@ class AgentService:
             finish("cancelled")
             emit("run.completed", {"cancelled": True})
             return
+        if state.next and REVIEW in state.next:
+            masked_notice()
+            payload = self._plan_review_payload(tid, state)
+            rec.add("plan.review", steps=len(payload["steps"]), risky=len(payload["risky"]))
+            finish("paused")
+            emit("plan.review", payload)
+            emit("run.paused", {"reason": "plan_review"})
+            return
         if state.next and GATED in state.next:
             masked_notice()
+            made = [o for o in outputs if Path(o).exists()]
+            if made:  # files made before the pause stay refreshable (Deliverables, SPEC §31.2)
+                self._record_outputs(tid, made, state)
             payload = self._approval_payload(tid, state)
             rec.add("approval.required", tools=[a.get("tool") for a in payload["actions"]], tier=payload["tier"])
             finish("paused")

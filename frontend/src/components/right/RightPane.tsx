@@ -4,6 +4,7 @@ import type { HistoryEntry } from '../../api/types';
 import { useUi } from '../../state/ui';
 import { Spinner } from '../common/Spinner';
 import { basename, fmtDate, TIER_CLASS } from '../common/util';
+import { DeliverablesTab } from './DeliverablesTab';
 import { MemoryTab } from './MemoryTab';
 import { PreviewView } from './PreviewView';
 
@@ -111,6 +112,8 @@ function HistoryList() {
   );
 }
 
+const TAB_LABEL = { preview: 'Preview', deliverables: 'Deliverables', history: 'Undo history', memory: 'Memory' } as const;
+
 export function RightPane() {
   const tab = useUi((s) => s.rightTab);
   const setTab = useUi((s) => s.setRightTab);
@@ -121,7 +124,7 @@ export function RightPane() {
   return (
     <div className="flex h-full flex-col bg-slate-50">
       <div className="flex gap-1 border-b border-slate-200 px-2 pt-2">
-        {(['preview', 'history', 'memory'] as const).map((t) => (
+        {(['preview', 'deliverables', 'history', 'memory'] as const).map((t) => (
           <button
             key={t}
             className={`rounded-t-md px-3 py-1.5 text-sm ${
@@ -129,13 +132,15 @@ export function RightPane() {
             }`}
             onClick={() => setTab(t)}
           >
-            {t === 'preview' ? 'Preview' : t === 'history' ? 'Undo history' : 'Memory'}
+            {TAB_LABEL[t]}
           </button>
         ))}
       </div>
       <div className="min-h-0 flex-1 overflow-auto bg-surface">
         {tab === 'memory' ? (
           <MemoryTab />
+        ) : tab === 'deliverables' ? (
+          <DeliverablesTab />
         ) : tab === 'history' ? (
           <HistoryList />
         ) : loading ? (

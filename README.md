@@ -181,6 +181,18 @@ Star Desk now opens with a small startup screen straight away instead of an empt
 |---|---|---|---|
 | ![](docs/screenshots/90-splash.png) | ![](docs/screenshots/90-splash-dark.png) | ![](docs/screenshots/91-splash-slow.png) | ![](docs/screenshots/92-splash-error-dark.png) |
 
+### Smarter multi-step work: plan → do → check (v2.0)
+
+Ask for something with several parts — *"clean the sales sheet, then total it by region, then draft an email with the totals"* — and Star Desk first writes a short **checklist** you can watch, then does one step at a time. After each step it **checks the result itself**: did the tool succeed, does the new file exist and open? A failed step is retried once; if it still fails, Star Desk stops and tells you what failed and what is already done (or, if you turned it on, tries that step once on the online model — off by default, privacy guard applies).
+
+Before a plan that **overwrites, moves, deletes, emails or edits an open Office file** runs, you see the whole plan at once: untick steps you don't want, rename or reorder them, then **Run plan** or **Cancel plan**. Approvals for risky single actions still appear as before. Schedules, hot folders and email triggers never wait for this preview.
+
+Every chat now has a **Deliverables** tab on the right: all files the task created or changed, with Open, Show in folder, Compare (before/after), ↻ Refresh and Undo. Choose how this works in Settings → **Multi-step tasks**. Everything runs offline.
+
+| Review the plan | Checked step by step | Deliverables (dark) | Compare |
+|---|---|---|---|
+| ![](docs/screenshots/110-plan-review.png) | ![](docs/screenshots/111-plan-checked.png) | ![](docs/screenshots/112-deliverables-dark.png) | ![](docs/screenshots/113-compare.png) |
+
 ### Email triggers: run a skill when an email arrives (v1.12)
 
 Besides **Schedules** (by time) and **Hot folders** (by file), Star Desk can now react to email in Classic Outlook: *"when an email arrives from finance@… with an Excel attachment → clean it and update the summary"*. In the left pane, choose Schedules & Triggers → **+ Email trigger** and set:

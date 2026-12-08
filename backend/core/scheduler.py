@@ -404,7 +404,7 @@ class Scheduler:
 
 def run_skill_schedule(agent, skills, settings, schedule: dict[str, Any]) -> tuple[str | None, str, str]:
     """Execute a schedule: render its skill and run it on a new thread with Tier 2 auto-approved."""
-    from core.skills import render
+    from core.skills import render, render_steps
 
     sk = skills.skill(schedule["skill_id"])
     message = render(sk, schedule.get("inputs") or {})
@@ -417,7 +417,8 @@ def run_skill_schedule(agent, skills, settings, schedule: dict[str, Any]) -> tup
     title = f"⏰ {schedule['name']}"
     tid = agent.create_thread(title)["thread_id"]
     status, msg = "ok", ""
-    for chunk in agent.stream_chat(tid, message, display=title, auto_tier2=True, source="schedule"):
+    for chunk in agent.stream_chat(tid, message, display=title, auto_tier2=True, source="schedule",
+                                   checklist=render_steps(sk, schedule.get("inputs") or {})):
         for ev, data in parse_sse(chunk):
             if ev == "approval.required":
                 acts = data.get("actions") or []

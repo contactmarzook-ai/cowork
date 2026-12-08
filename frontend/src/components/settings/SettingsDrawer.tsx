@@ -28,6 +28,64 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** Low-RAM mode (SPEC §27.3): unload the local model after a few idle minutes; it wakes on the next request. */
+/** Plan → do → check and the whole-task preview (SPEC §31). */
+function PlanSettings({ settings, patch }: { settings: Settings; patch: (p: unknown, msg?: string) => Promise<void> | void }) {
+  const a = settings.agent ?? { plan_mode: 'auto', preview_plan: 'risky', escalate_to_cloud: false };
+  const local = settings.llm.mode === 'local';
+  return (
+    <div className="space-y-2 text-sm">
+      <label className="flex items-center justify-between gap-3">
+        <span>
+          Plan first, then do and check each step
+          <span className="block text-xs text-slate-500">The assistant writes a checklist, runs it one step at a time and checks every result.</span>
+        </span>
+        <select
+          className="input !w-44"
+          aria-label="Plan first"
+          value={a.plan_mode}
+          onChange={(e) => patch({ agent: { plan_mode: e.target.value } }, 'Saved')}
+        >
+          <option value="auto">For multi-step tasks</option>
+          <option value="always">For every request</option>
+          <option value="off">Off</option>
+        </select>
+      </label>
+      <label className="flex items-center justify-between gap-3">
+        <span>
+          Show the whole plan before it runs
+          <span className="block text-xs text-slate-500">Risky = it changes, moves or deletes files, emails, or edits an open Office file. Approve, edit or drop steps at once; schedules and triggers never wait here.</span>
+        </span>
+        <select
+          className="input !w-44"
+          aria-label="Show the plan before it runs"
+          value={a.preview_plan}
+          onChange={(e) => patch({ agent: { preview_plan: e.target.value } }, 'Saved')}
+        >
+          <option value="risky">Risky plans only</option>
+          <option value="always">Always</option>
+          <option value="off">Never</option>
+        </select>
+      </label>
+      <label className={`flex items-center justify-between gap-3 ${local ? '' : 'text-slate-400'}`}>
+        <span>
+          Ask the online model when a step keeps failing
+          <span className="block text-xs text-slate-500">
+            Offline mode only, needs an online API key. Off by default; the privacy guard masks sensitive data first.
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          className="h-4 w-4 accent-indigo-600"
+          aria-label="Ask the online model when a step keeps failing"
+          checked={a.escalate_to_cloud}
+          disabled={!local}
+          onChange={(e) => patch({ agent: { escalate_to_cloud: e.target.checked } })}
+        />
+      </label>
+    </div>
+  );
+}
+
 function IdleUnload({ settings, patch }: { settings: Settings; patch: (p: unknown, msg?: string) => Promise<void> | void }) {
   const mins = settings.llm.local.idle_unload_minutes ?? 5;
   const [value, setValue] = useState(mins || 5);
@@ -338,6 +396,10 @@ export function SettingsDrawer() {
                   </span>
                   <input type="checkbox" className="h-4 w-4" checked disabled />
                 </label>
+              </Section>
+
+              <Section title="Multi-step tasks">
+                <PlanSettings settings={settings} patch={patch} />
               </Section>
 
               <Section title="Audit Log">

@@ -31,9 +31,9 @@ def describe(settings: Settings, llama: LlamaManager) -> dict:
             "error": st["error"]}
 
 
-def endpoint(settings: Settings, llama: LlamaManager) -> dict:
-    """Resolve ``{base_url, api_key, model, provider}`` for the current mode, or raise."""
-    mode = settings.get("llm.mode", "local")
+def endpoint(settings: Settings, llama: LlamaManager, mode: str | None = None) -> dict:
+    """Resolve ``{base_url, api_key, model, provider}`` for the current mode (or ``mode``), or raise."""
+    mode = mode or settings.get("llm.mode", "local")
     if mode == "cloud":
         provider = settings.get("llm.cloud.provider")
         if provider not in PROVIDERS:
@@ -59,8 +59,9 @@ def endpoint(settings: Settings, llama: LlamaManager) -> dict:
 
 
 def get_chat_model(settings: Settings, llama: LlamaManager, *, streaming: bool = True,
-                   workspaces: list[str] | None = None) -> BaseChatModel:
-    ep = endpoint(settings, llama)
+                   workspaces: list[str] | None = None, mode: str | None = None) -> BaseChatModel:
+    """``mode="cloud"`` builds the online model even in local mode (opt-in escalation, SPEC §31.1)."""
+    ep = endpoint(settings, llama, mode)
     if ep["provider"] == "mock":
         from llm.mock import MockChatModel
 

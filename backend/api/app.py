@@ -26,7 +26,7 @@ from core.memory import MemoryStore
 from core import brand as brand_mod
 from core.notify import NotificationHub
 from core.scheduler import PRESETS, Scheduler, run_skill_schedule
-from core.skills import SkillStore, draft_from_thread, render as render_skill
+from core.skills import SkillStore, draft_from_thread, render as render_skill, render_steps
 from core.paths import IS_WINDOWS, data_dir, logs_dir
 from core.settings import PROVIDERS, Settings
 from llm import router as llm_router
@@ -42,7 +42,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "1.12.0"
+VERSION = "2.0.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -303,6 +303,13 @@ class ApproveIn(BaseModel):
     decision: str
     edited_args: Optional[dict[str, Any]] = None
     comment: Optional[str] = None
+
+
+class PlanDecisionIn(BaseModel):
+    thread_id: str
+    review_id: str
+    decision: str  # run | cancel
+    steps: Optional[list[dict[str, Any]]] = None  # edited plan: [{id?, title}] in order; dropped steps left out
 
 
 class CancelIn(BaseModel):
@@ -923,6 +930,26 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         gen = c.agent.stream_approve(body.thread_id, body.approval_id, body.decision, body.edited_args, body.comment)
         return StreamingResponse(gen, media_type="text/event-stream", headers=SSE_HEADERS)
 
+    @app.post("/api/chat/plan-decision")
+    def chat_plan_decision(body: PlanDecisionIn):
+        gen = c.agent.stream_plan_decision(body.thread_id, body.review_id, body.decision, body.steps)
+        return StreamingResponse(gen, media_type="text/event-stream", headers=SSE_HEADERS)
+
+    # ---------------- deliverables (SPEC §31.2) ----------------
+    @app.get("/api/chat/threads/{tid}/deliverables")
+    def thread_deliverables(tid: str):
+        from core import deliverables
+
+        if not c.db.one("SELECT 1 AS x FROM threads WHERE thread_id=?", (tid,)):
+            raise NotFound(f"Thread {tid} not found")
+        return deliverables.thread_deliverables(c.db, c.backup, tid, c.agent._path_key)
+
+    @app.get("/api/deliverables/compare")
+    def deliverables_compare(op_id: str):
+        from core import deliverables
+
+        return deliverables.compare(c.db, c.backup, op_id)
+
     @app.post("/api/chat/cancel", status_code=202)
     def chat_cancel(body: CancelIn):
         return {"cancelled": c.agent.cancel(body.thread_id)}
@@ -963,7 +990,8 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         message = render_skill(sk, body.inputs)
         tid = body.thread_id or c.agent.create_thread(f"▶ {sk.name}")["thread_id"]
         gen = c.agent.stream_chat(tid, message, body.context_files, body.live_office_context,
-                                  display=f"▶ {sk.name}", pii_decision=body.pii_decision)
+                                  display=f"▶ {sk.name}", pii_decision=body.pii_decision,
+                                  checklist=render_steps(sk, body.inputs))
         return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Thread-Id": tid})
 
     # ---------------- live meeting recorder (SPEC §26) ----------------

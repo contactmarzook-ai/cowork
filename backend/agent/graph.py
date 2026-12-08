@@ -1,6 +1,8 @@
-"""LangGraph agent with tiered human-in-the-loop (SPEC §7.1).
+"""LangGraph agent with tiered human-in-the-loop (SPEC §7.1) and plan → do → check (SPEC §31.1).
 
-    START → agent ─(no calls)→ END
+    START ─(plan_request)→ planner ─→ plan_review* ─→ agent (step 1)
+      │                                                  │ no calls, plan running
+      └──────────────────→ agent ─(no calls)→ END       └→ checker ─→ agent (next step / retry / summary)
               │ tool calls (classified per call)
               ├─ all Tier 1 / Tier 2 (auto) → tools_auto ─→ agent
               └─ any Tier 3 (or Tier 2 if configured) → tools_gated ─→ agent
@@ -26,11 +28,13 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
+from agent import planning
 from llm.router import parse_text_tool_calls, strip_think
 from tools.base import ToolContext, ToolResult, ToolSpec, available_specs, classify_call, execute_call, summarize_call
 
 GATED = "tools_gated"
 AUTO = "tools_auto"
+REVIEW = "plan_review"  # whole-task preview (SPEC §31.3): interrupt before it, like tools_gated
 KEEP_FULL_TOOL_MSGS = 6
 OLD_TOOL_MSG_CHARS = 1200
 
@@ -177,6 +181,14 @@ class AgentState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
     pending: list[dict]
     iteration: int
+    # plan → do → check (SPEC §31.1)
+    plan_request: dict | None  # {"text": user request} or {"steps": [...]} (skills); set for a new turn only
+    checklist: list[dict]
+    step: int
+    step_from: int  # index in messages where the current step's work starts
+    phase: str | None  # None | plan_review | steps | summary
+    escalated: bool  # the current step retries on the cloud model
+    plan_cancelled: bool
 
 
 @dataclass
@@ -189,6 +201,8 @@ class AgentDeps:
     gate_tier2: bool = False
     is_cancelled: Callable[[], bool] = lambda: False
     extra: dict[str, Any] = field(default_factory=dict)
+    preview_mode: str = "risky"  # whole-task preview: risky | always | off (SPEC §31.3)
+    escalate: Callable[[], BaseChatModel] | None = None  # cloud model for a failed step (opt-in, SPEC §31.1)
 
 
 def _writer():
@@ -217,12 +231,14 @@ def build_graph(deps: AgentDeps, checkpointer):
 
     def agent(state: AgentState, config: RunnableConfig) -> dict:
         it = state.get("iteration", 0)
-        model = deps.llm()
-        final_only = it >= deps.max_iterations
+        phase = state.get("phase")
+        model = deps.escalate() if state.get("escalated") and deps.escalate else deps.llm()
+        final_only = it >= deps.max_iterations or phase == "summary"
         msgs: list[AnyMessage] = [SystemMessage(deps.system_prompt)] + compact_history(state["messages"])
-        if final_only:
+        if final_only and phase != "summary":
             msgs.append(HumanMessage("(System: the step limit was reached. Do not call tools. Summarize what was "
                                      "done and what is left for the user.)"))
+        if final_only:
             ai = model.invoke(msgs)
         else:
             ai = model.bind_tools(schemas).invoke(msgs)
@@ -234,7 +250,9 @@ def build_graph(deps: AgentDeps, checkpointer):
         for tc in (ai.tool_calls if not final_only else []):
             calls.append({**tc, "id": tc.get("id") or "call_" + uuid.uuid4().hex[:12]})
         usage = getattr(ai, "usage_metadata", None)  # token counts for run metrics (SPEC §24.2)
-        ai = AIMessage(content=content, tool_calls=calls, id=ai.id or None, usage_metadata=usage or None)
+        kw = {"plan_step": state.get("step", 0) + 1} if phase == "steps" else {}
+        ai = AIMessage(content=content, tool_calls=calls, id=ai.id or None, usage_metadata=usage or None,
+                       additional_kwargs=kw)
         ctx = deps.make_ctx(None)
         pending = [classify_call(ctx, c["id"], c["name"], c["args"]).to_dict() for c in calls]
         if pending:
@@ -246,7 +264,7 @@ def build_graph(deps: AgentDeps, checkpointer):
     def route(state: AgentState) -> str:
         pending = state.get("pending") or []
         if not pending:
-            return END
+            return "checker" if state.get("phase") == "steps" else END
         top = max(p["tier"] for p in pending)
         if top >= 3 or (top == 2 and deps.gate_tier2):
             return GATED
@@ -282,12 +300,108 @@ def build_graph(deps: AgentDeps, checkpointer):
     def tools_gated(state: AgentState, config: RunnableConfig) -> dict:
         return _run(state, config, gated=True)
 
+    # ---- plan → do → check (SPEC §31) -----------------------------------
+    def emit_checklist(checklist: list[dict], phase: str | None) -> None:
+        _writer()({"type": "checklist", "steps": planning.public_steps(checklist), "phase": phase})
+
+    def start_step(state: AgentState, checklist: list[dict], i: int, request: str = "") -> dict:
+        checklist = [dict(x) for x in checklist]
+        checklist[i]["status"] = "running"
+        emit_checklist(checklist, "steps")
+        msg = HumanMessage(planning.step_message(checklist, i, request), additional_kwargs={"internal": True})
+        return {"messages": [msg], "checklist": checklist, "step": i, "phase": "steps", "iteration": 0,
+                "step_from": len(state.get("messages") or []) + 1, "escalated": False}
+
+    def route_start(state: AgentState) -> str:
+        return "planner" if state.get("plan_request") else "agent"
+
+    def planner(state: AgentState, config: RunnableConfig) -> dict:
+        req = state.get("plan_request") or {}
+        request = str(req.get("text") or "")
+        if req.get("steps"):
+            steps = list(req["steps"])
+        else:
+            try:
+                reply = deps.llm().invoke([SystemMessage(planning.PLAN_SYSTEM), HumanMessage(request[:4000])])
+                text = strip_think(reply.content) if isinstance(reply.content, str) else str(reply.content)
+                steps = planning.parse_plan(text)
+            except Exception:
+                steps = []
+        checklist = planning.make_checklist(steps)
+        if len(checklist) < 2:
+            return {"plan_request": None, "checklist": [], "phase": None}
+        if not deps.extra.get("unattended") and planning.needs_review(checklist, deps.preview_mode):
+            emit_checklist(checklist, REVIEW)
+            return {"plan_request": None, "checklist": checklist, "phase": REVIEW, "plan_cancelled": False}
+        out = start_step(state, checklist, 0, request)
+        out["plan_request"] = None
+        return out
+
+    def route_planner(state: AgentState) -> str:
+        phase = state.get("phase")
+        return REVIEW if phase == REVIEW else "agent"
+
+    def plan_review(state: AgentState, config: RunnableConfig) -> dict:
+        checklist = state.get("checklist") or []
+        if state.get("plan_cancelled") or not checklist:
+            for s in checklist:
+                s["status"] = "skipped"
+            emit_checklist(checklist, None)
+            return {"phase": None, "checklist": checklist,
+                    "messages": [AIMessage(content="OK — I did not run the plan. Nothing was changed.")]}
+        human = next((m for m in reversed(state.get("messages") or [])
+                      if isinstance(m, HumanMessage) and not (m.additional_kwargs or {}).get("internal")), None)
+        request = human.content if human is not None and isinstance(human.content, str) else ""
+        return start_step(state, checklist, 0, request)
+
+    def route_review(state: AgentState) -> str:
+        return "agent" if state.get("phase") == "steps" else END
+
+    def checker(state: AgentState, config: RunnableConfig) -> dict:
+        checklist = [dict(x) for x in state.get("checklist") or []]
+        i = state.get("step", 0)
+        msgs = state.get("messages") or []
+        results = [m.content for m in msgs[state.get("step_from", 0):] if isinstance(m, ToolMessage)]
+        problems, note = planning.check_step(results)
+        cur = checklist[i]
+        if not problems:
+            cur["status"], cur["note"] = "done", note
+            if i + 1 < len(checklist):
+                return start_step(state, checklist, i + 1)
+            emit_checklist(checklist, "summary")
+            return {"checklist": checklist, "phase": "summary", "iteration": 0, "escalated": False,
+                    "messages": [HumanMessage(planning.summary_message(checklist), additional_kwargs={"internal": True})]}
+        cur["attempts"] = int(cur.get("attempts") or 0) + 1
+        can_escalate = deps.escalate is not None and not state.get("escalated")
+        if cur["attempts"] == 1 or (cur["attempts"] == 2 and can_escalate):
+            escalated = cur["attempts"] == 2
+            cur["status"] = "retrying"
+            cur["note"] = "; ".join(problems)[:300] + (" — asking the online model" if escalated else "")
+            emit_checklist(checklist, "steps")
+            return {"checklist": checklist, "iteration": 0, "escalated": escalated or bool(state.get("escalated")),
+                    "step_from": len(msgs) + 1,
+                    "messages": [HumanMessage(planning.retry_message(checklist, i, problems),
+                                              additional_kwargs={"internal": True})]}
+        cur["status"], cur["note"] = "failed", "; ".join(problems)[:300]
+        for s in checklist[i + 1:]:
+            s["status"] = "skipped"
+        emit_checklist(checklist, "summary")
+        return {"checklist": checklist, "phase": "summary", "iteration": 0, "escalated": False,
+                "messages": [HumanMessage(planning.stop_message(checklist, i, problems),
+                                          additional_kwargs={"internal": True})]}
+
     g = StateGraph(AgentState)
     g.add_node("agent", agent)
     g.add_node(AUTO, tools_auto)
     g.add_node(GATED, tools_gated)
-    g.add_edge(START, "agent")
-    g.add_conditional_edges("agent", route, [AUTO, GATED, END])
+    g.add_node("planner", planner)
+    g.add_node(REVIEW, plan_review)
+    g.add_node("checker", checker)
+    g.add_conditional_edges(START, route_start, ["planner", "agent"])
+    g.add_conditional_edges("planner", route_planner, [REVIEW, "agent"])
+    g.add_conditional_edges(REVIEW, route_review, ["agent", END])
+    g.add_conditional_edges("agent", route, [AUTO, GATED, "checker", END])
+    g.add_edge("checker", "agent")
     g.add_edge(AUTO, "agent")
     g.add_edge(GATED, "agent")
-    return g.compile(checkpointer=checkpointer, interrupt_before=[GATED])
+    return g.compile(checkpointer=checkpointer, interrupt_before=[GATED, REVIEW])

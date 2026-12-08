@@ -243,6 +243,7 @@ export interface Settings {
     max_tool_iterations?: number;
   };
   hitl: { tier2_requires_approval: boolean; tier3_requires_approval: boolean };
+  agent?: { plan_mode: 'auto' | 'always' | 'off'; preview_plan: 'risky' | 'always' | 'off'; escalate_to_cloud: boolean };
   /** cloud-mode sensitive data guard (v1.7, SPEC §22.1) */
   pii?: { mode: PiiMode; contacts: boolean; allowed_email_domains: string[] };
   audit?: { retention_days: number };
@@ -513,6 +514,40 @@ export interface ThreadDetail {
   title?: string;
   messages: ThreadMessage[];
   pending_approval: ApprovalPayload | null;
+  checklist?: ChecklistStep[];
+  pending_plan?: PlanReview | null;
+}
+
+// ---- v2.0 plan → do → check, whole-task preview, deliverables (SPEC §31) ----
+export type StepEffect = 'read' | 'create' | 'overwrite' | 'move' | 'delete' | 'email' | 'office';
+export interface ChecklistStep {
+  id: string;
+  title: string;
+  effect: StepEffect | string;
+  target: string;
+  status: 'pending' | 'running' | 'retrying' | 'done' | 'failed' | 'skipped' | string;
+  note: string;
+}
+export interface PlanReview {
+  review_id: string;
+  thread_id: string;
+  steps: ChecklistStep[];
+  risky: string[];
+}
+export interface Deliverable {
+  key: string;
+  path: string | null;
+  name: string;
+  kind: 'created' | 'changed' | 'moved' | 'deleted' | 'email_draft' | 'email_moved' | 'office_edit' | string;
+  from_path: string | null;
+  op_id: string | null;
+  tool: string | null;
+  at: string | null;
+  undone: boolean;
+  undoable: boolean;
+  comparable: boolean;
+  exists: boolean;
+  refreshable: boolean;
 }
 
 export interface ApiErrorBody {

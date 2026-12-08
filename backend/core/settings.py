@@ -59,6 +59,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "audit": {"retention_days": 90},
     # live meeting recorder (SPEC §26): safety stop, keep/delete raw audio, workspace for the minutes
     "meetings": {"max_minutes": 240, "delete_audio_after": False, "minutes_workspace_id": None},
+    # v2.0 plan → do → check (SPEC §31): plan_mode auto|always|off, preview_plan risky|always|off,
+    # escalate_to_cloud: retry a failed step on the online model (local mode with a cloud key; off by default)
+    "agent": {"plan_mode": "auto", "preview_plan": "risky", "escalate_to_cloud": False},
     "brand": {"word_template_path": None, "ppt_template_path": None, "logo_path": None, "email_signature": None},
 }
 
@@ -125,6 +128,12 @@ class Settings:
         mode = patch.get("llm", {}).get("mode") if isinstance(patch.get("llm"), dict) else None
         if mode is not None and mode not in ("local", "cloud"):
             raise ValidationFailed("llm.mode must be 'local' or 'cloud'")
+        agent = patch.get("agent")
+        if isinstance(agent, dict):
+            if agent.get("plan_mode") not in (None, "auto", "always", "off"):
+                raise ValidationFailed("agent.plan_mode must be 'auto', 'always' or 'off'")
+            if agent.get("preview_plan") not in (None, "risky", "always", "off"):
+                raise ValidationFailed("agent.preview_plan must be 'risky', 'always' or 'off'")
         pii = patch.get("pii")
         if isinstance(pii, dict) and pii.get("mode") not in (None, "warn", "auto_mask", "off"):
             raise ValidationFailed("pii.mode must be 'warn', 'auto_mask' or 'off'")

@@ -38,6 +38,7 @@ import type {
   HotFolder,
   HotFolderInput,
   EmailTrigger,
+  Deliverable,
   EmailTriggerInput,
   EmailTriggerStatus,
   OutputOrigin,
@@ -250,6 +251,14 @@ export const api = {
     signal?: AbortSignal,
   ) => stream('POST', '/api/chat/approve', body, onEvent, signal),
   cancel: (thread_id: string) => request<void>('POST', '/api/chat/cancel', { thread_id }),
+  // v2.0 whole-task preview + deliverables (SPEC §31)
+  planDecision: (
+    body: { thread_id: string; review_id: string; decision: 'run' | 'cancel'; steps?: { id: string; title: string }[] },
+    onEvent: (event: string, data: any) => void,
+    signal?: AbortSignal,
+  ) => stream('POST', '/api/chat/plan-decision', body, onEvent, signal),
+  deliverables: (tid: string) => request<Deliverable[]>('GET', `/api/chat/threads/${encodeURIComponent(tid)}/deliverables`),
+  compareDeliverable: (op_id: string) => request<Preview>('GET', `/api/deliverables/compare?op_id=${encodeURIComponent(op_id)}`),
 
   // live office (v1.3)
   officeActive: () => request<OfficeActive>('GET', '/api/office/active'),

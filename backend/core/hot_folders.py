@@ -405,7 +405,10 @@ def run_hot_folder(agent, skills, settings, rule: dict, path: str) -> tuple[str 
     title = f"📂 {rule['name']}: {Path(path).name}"
     tid = agent.create_thread(title)["thread_id"]
     status, msg = "ok", ""
-    for chunk in agent.stream_chat(tid, message, display=title, auto_tier2=True, source="hot_folder"):
+    from core.skills import render_steps
+
+    for chunk in agent.stream_chat(tid, message, display=title, auto_tier2=True, source="hot_folder",
+                                   checklist=render_steps(sk, inputs)):
         for ev, data in parse_sse(chunk):
             if ev == "approval.required":
                 acts = data.get("actions") or []

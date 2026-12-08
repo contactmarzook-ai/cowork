@@ -2,7 +2,9 @@ import { create } from 'zustand';
 import { api, errMsg } from '../api/client';
 import type {
   ApprovalPayload,
+  ChecklistStep,
   LiveOfficeContext,
+  PlanReview,
   PiiDecision,
   PiiItem,
   Preview,
@@ -69,6 +71,11 @@ interface ChatState {
   planOpen: boolean;
   running: boolean;
   approval: ApprovalPayload | null;
+  /** plan → do → check: the task's checklist and phase (SPEC §31.1) */
+  checklist: ChecklistStep[];
+  checklistPhase: string | null;
+  /** whole-task preview waiting for the user (SPEC §31.3) */
+  planReview: PlanReview | null;
   piiReview: PiiReview | null;
   abort: AbortController | null;
   refreshThreads(): Promise<void>;
@@ -84,12 +91,15 @@ interface ChatState {
   ): Promise<void>;
   decide(decision: 'approve' | 'reject', comment?: string, editedArgs?: Record<string, unknown>): Promise<void>;
   resolvePii(decision: PiiDecision | 'cancel'): Promise<void>;
+  decidePlan(decision: 'run' | 'cancel', steps?: { id: string; title: string }[]): Promise<void>;
   stop(): Promise<void>;
   /** ↻ Refresh: re-run the prompt that produced ``path`` on its original thread (SPEC §23.4). */
   refreshOutput(path: string, threadId: string): Promise<void>;
   setPlanOpen(v: boolean): void;
   handleEvent(event: string, data: any): void;
 }
+
+const NO_PLAN = { checklist: [] as ChecklistStep[], checklistPhase: null, planReview: null };
 
 let seq = 0;
 let lastRequest: PendingRequest | null = null;
@@ -180,6 +190,9 @@ export const useChat = create<ChatState>((set, get) => {
     planOpen: true,
     running: false,
     approval: null,
+    checklist: [],
+    checklistPhase: null,
+    planReview: null,
     piiReview: null,
     abort: null,
 
@@ -193,15 +206,20 @@ export const useChat = create<ChatState>((set, get) => {
 
     newThread() {
       get().abort?.abort();
-      set({ threadId: null, items: [], plan: [], approval: null, piiReview: null, running: false });
+      set({ threadId: null, items: [], plan: [], approval: null, piiReview: null, running: false, ...NO_PLAN });
     },
 
     async openThread(id) {
       get().abort?.abort();
-      set({ threadId: id, items: [], plan: [], approval: null });
+      set({ threadId: id, items: [], plan: [], approval: null, ...NO_PLAN });
       try {
         const t = await api.thread(id);
-        set({ items: messagesToItems(t.messages ?? []), approval: t.pending_approval ?? null });
+        set({
+          items: messagesToItems(t.messages ?? []),
+          approval: t.pending_approval ?? null,
+          checklist: t.checklist ?? [],
+          planReview: t.pending_plan ?? null,
+        });
       } catch (e) {
         set({ items: [{ kind: 'error', id: nid(), message: errMsg(e) }] });
       }
@@ -224,6 +242,7 @@ export const useChat = create<ChatState>((set, get) => {
       set({
         items: [...get().items, { kind: 'user', id: nid(), text, context: contextFiles.length ? contextFiles : undefined }],
         plan: [],
+        ...NO_PLAN,
       });
       const tid = threadId;
       await runStream((signal) =>
@@ -251,6 +270,7 @@ export const useChat = create<ChatState>((set, get) => {
         threadId: keepThread,
         approval: null,
         plan: [],
+        ...NO_PLAN,
         items: [{ kind: 'user', id: nid(), text: `▶ ${skill.name}`, context: contextFiles.length ? contextFiles : undefined }],
       });
       await runStream((signal) =>
@@ -274,7 +294,7 @@ export const useChat = create<ChatState>((set, get) => {
       if (get().running) return;
       await get().openThread(threadId);
       const name = path.split(/[\\/]/).pop() ?? path;
-      set({ items: [...get().items, { kind: 'user', id: nid(), text: `↻ Refresh ${name}` }], plan: [] });
+      set({ items: [...get().items, { kind: 'user', id: nid(), text: `↻ Refresh ${name}` }], plan: [], ...NO_PLAN });
       await runStream((signal) =>
         api.refreshOutput(path, get().handleEvent, signal, (tid) => set({ threadId: tid })),
       );
@@ -307,6 +327,31 @@ export const useChat = create<ChatState>((set, get) => {
           get().handleEvent,
           signal,
         ),
+      );
+    },
+
+    async decidePlan(decision, steps) {
+      const rv = get().planReview;
+      const tid = get().threadId ?? rv?.thread_id;
+      if (!rv || !tid) return;
+      set({ planReview: null });
+      if (decision === 'run' && steps) {
+        // show the edited plan right away; the backend confirms it with the next checklist event
+        const byId = new Map(get().checklist.map((s) => [s.id, s]));
+        set({ checklist: steps.map((s, i) => ({ ...(byId.get(s.id) ?? { effect: 'read', target: '', note: '' }), id: `s${i + 1}`, title: s.title, status: 'pending' } as ChecklistStep)) });
+      }
+      set({
+        items: [
+          ...get().items,
+          {
+            kind: 'notice',
+            id: nid(),
+            text: decision === 'run' ? `Plan approved: ${(steps ?? rv.steps).length} step(s)` : 'Plan cancelled — nothing was changed.',
+          },
+        ],
+      });
+      await runStream((signal) =>
+        api.planDecision({ thread_id: tid, review_id: rv.review_id, decision, steps }, get().handleEvent, signal),
       );
     },
 
@@ -371,6 +416,12 @@ export const useChat = create<ChatState>((set, get) => {
             for (const n of incoming) if (!merged.some((s) => s.id === n.id)) merged.push(n);
             set({ plan: merged, planOpen: true });
           }
+          break;
+        case 'checklist':
+          set({ checklist: (data.steps ?? []) as ChecklistStep[], checklistPhase: data.phase ?? null });
+          break;
+        case 'plan.review':
+          set({ planReview: data as PlanReview, checklist: (data.steps ?? []) as ChecklistStep[], checklistPhase: 'plan_review' });
           break;
         case 'step.updated':
           set({ plan: get().plan.map((s) => (s.id === data.step_id ? { ...s, status: data.status } : s)) });

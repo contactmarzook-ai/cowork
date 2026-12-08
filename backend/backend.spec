@@ -76,7 +76,7 @@ hiddenimports += [
     "tools.mcp_client", "tools.office_live", "core.skills", "core.memory",
     "core.notify", "core.scheduler", "core.rag", "core.brand", "tools.batch",
     "security.pii_guard", "tools.audio", "llm.speech_models",
-    "core.hot_folders", "core.email_triggers", "core.packs", "tools.diff_docs",
+    "core.hot_folders", "core.email_triggers", "core.deliverables", "agent.planning", "core.packs", "tools.diff_docs",
     "core.audit", "core.observability", "core.doctor", "core.support_bundle", "core.meeting_recorder", "core.flows", "core.lowram", "agent.flow_runner", "core.startup", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
 ]
 if sys.platform == "win32":

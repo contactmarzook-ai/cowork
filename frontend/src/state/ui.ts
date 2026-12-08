@@ -11,7 +11,7 @@ interface UiState {
   preview: Preview | null;
   previewTitle: string;
   previewLoading: boolean;
-  rightTab: 'preview' | 'history' | 'memory';
+  rightTab: 'preview' | 'deliverables' | 'history' | 'memory';
   settingsOpen: boolean;
   contextFiles: string[];
   toasts: Toast[];
@@ -23,7 +23,7 @@ interface UiState {
   setLiveOffice(v: boolean): void;
   setPreview(p: Preview | null, title?: string): void;
   setPreviewLoading(v: boolean): void;
-  setRightTab(t: 'preview' | 'history' | 'memory'): void;
+  setRightTab(t: 'preview' | 'deliverables' | 'history' | 'memory'): void;
   setSettingsOpen(v: boolean): void;
   addContext(paths: string[]): void;
   removeContext(path: string): void;

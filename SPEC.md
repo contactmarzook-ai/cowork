@@ -1636,3 +1636,57 @@ Next to time-based **Schedules** and file-based **Hot folders**, an **Email trig
   - an end-to-end run through the agent with the Tier 3 pause and the audit source.
 - Vitest: the rule summary line and client-side checks.
 - Electron/xvfb: the form and a simulated email run, in light and dark.
+
+## 31. v2.0 — Plan → do → check, Deliverables panel, whole-task preview
+
+Smarter multi-step work, offline-first. Nothing here needs the internet. The one online option (escalation) is off by default and passes through the privacy guard. Single-step chats and every existing feature behave exactly as before.
+
+### 31.1 Plan → do → check — `backend/agent/planning.py`, graph nodes `planner`, `plan_review`, `checker`
+- **When a plan is made:** `agent.plan_mode`:
+  - `auto` (default): only for messages that look multi-step (`is_multi_step`). That means two or more listed lines, two or more "then / after that / and then" connectors, or three or more distinct action verbs in 60+ characters. Messages that run a skill or playbook are never re-planned.
+  - `always`: every message.
+  - `off`: never; the v1.x loop.
+- **Skills, schedules, hot folders and email triggers** pass the skill's own steps as the checklist (`render_steps`), so no planning call is made for them.
+- **Planning call:** a short system prompt (`PLAN_SYSTEM`) asks for at most 8 lines of `<n>. <what> | <effect> | <target>`, or `SINGLE`. Effects are read, create, overwrite, move, delete, email, office and other. A missing or unknown effect is inferred from the words. A reply with fewer than two steps falls back to the normal loop, with no checklist.
+- **Checklist:** steps `s1…sN` with `{id, title, effect, target, status pending|running|done|failed|skipped, note}`. It is streamed live as `checklist` events and kept in the thread state. `get_thread` returns it, so a reopened chat shows it.
+- **Doing:** each step gets an internal, hidden message: *"(Plan step i of n: title — target) Already done: … Do only this step."* The small model therefore sees a short, focused prompt. Step messages and step replies are hidden from the chat history; only the final summary is shown.
+- **Checking (deterministic, no LLM):** after each step,
+  - the step's last tool result must be ok;
+  - every output file must exist and open: `.xlsx` via openpyxl; `.docx/.pptx/.zip` via a zip test; `.pdf` header; text files as UTF-8.
+  - The note says what was checked (*"checked: totals.csv opens fine"*, *"no files needed"*). A step you rejected at a Tier 3 prompt is marked skipped, not failed.
+- **On a failed check:** retry the step once with the problem described. If the retry also fails:
+  - escalate to the cloud model when `agent.escalate_to_cloud` is on, the app is in local mode with a cloud key, and the step was not already escalated;
+  - otherwise stop and ask the user, saying what failed and what is already done.
+- **Summary:** after the last step, one tool-free turn writes a short answer.
+- **Escalation:** `GuardedModel` with the privacy guard always applied, used for that one retry only.
+
+### 31.2 Deliverables panel — `backend/core/deliverables.py`
+- `GET /api/chat/threads/{tid}/deliverables` lists every file the chat produced or changed, built from the operations log (`operations` + `op_files` by thread) and the `outputs` table.
+- Item kinds: created, changed, moved, deleted, email_draft, email_moved, office_edit.
+- Each item has: `exists`, `undone`, `undoable`, `comparable`, `refreshable`.
+- **Actions** in the right-pane tab **Deliverables**: Open, Show in folder, Compare, ↻ Refresh (re-runs the producing tool), Undo (the existing per-operation undo).
+- `GET /api/deliverables/compare?op_id=` compares a changed file with its backup:
+  - `.docx/.txt/.md` use the v1.8 document diff, labelled *"<name> (before)"*;
+  - everything else uses the backup diff.
+
+### 31.3 Whole-task preview
+- `agent.preview_plan`:
+  - `risky` (default): preview when any step overwrites, moves, deletes, emails or edits Office;
+  - `always`;
+  - `off`.
+- The graph pauses at `plan_review` (interrupt) and emits `plan.review {review_id, thread_id, steps, risky}` + `run.paused {reason: "plan_review"}`.
+- **Dialog *"Review the plan before it runs"*:** every step with its effect, keep checkbox, editable title, ▲▼ reorder. **Cancel plan** or **Run plan** (*Run N steps* when edited).
+- `POST /api/chat/plan-decision {thread_id, review_id, decision: run|cancel, steps}`.
+  - Cancel answers *"OK — I did not run the plan. Nothing was changed."*
+  - Sending a new message also drops a pending plan.
+- Per-step Tier 3 approvals still apply while the plan runs.
+- Unattended runs (schedule, hot folder, email trigger) never wait for the preview.
+
+### 31.4 Settings
+Settings → **Multi-step tasks**: Plan multi-step tasks (auto/always/off), Preview the whole plan (risky only/always/off), Retry failed steps on the online model (off).
+
+### 31.5 Tests
+- pytest `test_v20.py`: heuristics and parsing; step-by-step run; retry; stop/ask; preview run-edited, cancel and new-message; modes, skills and unattended runs; settings validation; escalation; deliverables list, compare and undo; the plan-decision API.
+- `--self-test` check `plan_check`.
+- Vitest `plan.test.ts`.
+- Electron/xvfb in light and dark: plan review, step approval, checked plan, deliverables, compare, settings.

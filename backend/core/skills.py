@@ -103,6 +103,16 @@ def parse_skill(sid: str, text: str) -> Skill:
                  steps=steps, body=m.group(2).strip())
 
 
+def render_steps(skill: Skill, values: dict[str, Any] | None = None) -> list[str]:
+    """The skill's steps with inputs filled in — the plan for plan → do → check (SPEC §31.1)."""
+    vals: dict[str, str] = {}
+    for inp in skill.inputs:
+        v = (values or {}).get(inp["name"])
+        v = str(v).strip() if v is not None else ""
+        vals[inp["name"]] = v or str(inp.get("default") or "")
+    return [_PLACEHOLDER.sub(lambda m: vals.get(m.group(1), m.group(0)), s) for s in skill.steps]
+
+
 def render(skill: Skill, values: dict[str, Any] | None = None) -> str:
     """The chat message that runs a skill (inputs substituted, steps numbered)."""
     vals: dict[str, str] = {}
