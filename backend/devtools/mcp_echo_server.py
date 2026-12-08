@@ -50,5 +50,9 @@ def fail() -> str:
 
 
 if __name__ == "__main__":
+    import os
+    import time
+
+    time.sleep(float(os.environ.get("ECHO_STARTUP_DELAY", "0")))  # tests: a slow-starting server
     print("echo server starting", file=sys.stderr, flush=True)
     app.run()

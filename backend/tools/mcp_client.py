@@ -27,6 +27,8 @@ _SAFE = re.compile(r"[^a-zA-Z0-9_-]")
 # ---------------------------------------------------------------------------
 # configuration
 # ---------------------------------------------------------------------------
+STARTUP_TIMEOUT_S = 30  # initialize + list_tools; timeout_seconds limits each tool call
+
 class ServerConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -310,8 +312,10 @@ class McpManager:
         try:
             async with stdio_client(params, errlog=sink) as (read, write):
                 async with ClientSession(read, write) as session:
-                    await asyncio.wait_for(session.initialize(), c.timeout_seconds)
-                    listed = await asyncio.wait_for(session.list_tools(), c.timeout_seconds)
+                    # starting a server (python/npx cold start) can take longer than one tool call may
+                    boot = max(c.timeout_seconds, STARTUP_TIMEOUT_S)
+                    await asyncio.wait_for(session.initialize(), boot)
+                    listed = await asyncio.wait_for(session.list_tools(), boot)
                     st.session = session
                     st.tools = [self._describe_tool(c, t) for t in listed.tools]
                     self._register(st)

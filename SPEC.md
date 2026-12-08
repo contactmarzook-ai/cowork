@@ -799,7 +799,7 @@ Power users and IT plug in their own local tools (databases, scripts, Obsidian v
 | `env` | extra variables merged over the MCP SDK's safe default environment. **Stored in plain text** — the Settings editor warns; use the server's own secret store for passwords |
 | `enabled` | disabled servers are not started and their tools are never offered |
 | `default_tier` | 1–3, default **3** (every call needs approval). `tool_tiers` overrides per tool. Hints a server declares about itself (`readOnlyHint` …) are shown but **never** lower the tier — only the user's config does |
-| `timeout_seconds` | per call, 1–600, default 30; also the start-up/`initialize` timeout |
+| `timeout_seconds` | per call, 1–600, default 30. Start-up (`initialize` + `list_tools`) waits `max(timeout_seconds, 30)`, so a short call timeout does not break a slow-starting server |
 | `keywords`, `always_offer` | tool routing (§16.4) |
 
 The file is created empty (`{"servers": []}`) on first run, validated on load and on `PUT /api/mcp/config`; an invalid entry is reported with its error and skipped, the others still load.

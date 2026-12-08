@@ -82,6 +82,13 @@ def test_manager_lifecycle_tools_and_calls(ctx, manager):
     assert entry["undoable"] is False and "cannot be undone" in entry["summary"]
 
 
+def test_short_call_timeout_does_not_break_slow_startup(ctx, manager):
+    """timeout_seconds limits tool calls; starting the server may take longer (cold python/npx start)."""
+    manager.save_config_text(json.dumps({"servers": [cfg(timeout_seconds=1, env={"ECHO_STARTUP_DELAY": "2.5"})]}))
+    assert manager.wait_ready("echo", 30).state == "ready"
+    assert execute_call(ctx, "mcp_echo__echo", {"text": "hi"}).ok
+
+
 def test_timeout_disable_and_restart(ctx, manager):
     manager.save_config_text(json.dumps({"servers": [cfg(timeout_seconds=1)]}))
     assert manager.wait_ready("echo", 30).state == "ready"
