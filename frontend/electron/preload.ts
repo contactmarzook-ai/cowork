@@ -20,7 +20,14 @@ const api = {
   },
   setTheme: (pref: 'system' | 'light' | 'dark'): Promise<void> => ipcRenderer.invoke('cowork:setTheme', pref),
   getDesktopPrefs: () => ipcRenderer.invoke('cowork:getDesktopPrefs'),
-  setDesktopPrefs: (p: { hotkey?: string; pill?: boolean }) => ipcRenderer.invoke('cowork:setDesktopPrefs', p),
+  setDesktopPrefs: (p: { hotkey?: string; pill?: boolean; closeToTray?: boolean | null }) =>
+    ipcRenderer.invoke('cowork:setDesktopPrefs', p),
+  schedulesChanged: (): Promise<void> => ipcRenderer.invoke('cowork:schedulesChanged'),
+  onSchedulesChanged: (cb: () => void): (() => void) => {
+    const l = () => cb();
+    ipcRenderer.on('schedules-changed', l);
+    return () => ipcRenderer.removeListener('schedules-changed', l);
+  },
   onOpenThread: (cb: (id: string) => void): (() => void) => {
     const l = (_e: unknown, id: string) => cb(id);
     ipcRenderer.on('open-thread', l);

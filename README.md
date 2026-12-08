@@ -13,9 +13,9 @@
 - **Live Office companion (v1.3).** Press **Ctrl+Shift+Space** anywhere to edit the Excel workbook, PowerPoint slide, Word document or Outlook email that is open right now.
 - **External tools via MCP (v1.2).** Plug in local MCP servers. Their tools ask for approval unless you lower their tier.
 
-![Star Desk demo: scanned invoices → Excel tracker → Outlook draft, with a Tier 3 approval and Undo History](demo/cowork-demo.gif)
+![Star Desk demo: scanned invoices → Excel tracker → Outlook draft, with a Tier 3 approval and Undo History](demo/stardesk-demo.gif)
 
-<sub>48-second demo ([1080p MP4](demo/cowork-demo.mp4)), recorded with `npm run record-demo` (see [Demo recording](#demo-recording)).</sub>
+<sub>48-second demo ([1080p MP4](demo/stardesk-demo.mp4)), recorded with `npm run record-demo` (see [Demo recording](#demo-recording)).</sub>
 
 ## Get the app
 
@@ -72,7 +72,7 @@ IT can also build one installer that already contains the model: `.\scripts\buil
 | Safety tier | Examples | What happens |
 |---|---|---|
 | 1. Read | list, search, read, OCR, previews | Runs automatically |
-| 2. Create / edit | new report, Word document or deck, add a sheet, extract a zip, save attachments, create a draft or invite | Original backed up to `.cowork_history/`, then runs. **Undo** in the right pane |
+| 2. Create / edit | new report, Word document or deck, add a sheet, extract a zip, save attachments, create a draft or invite | Original backed up (`%APPDATA%\StarDesk\history\`), then runs. **Undo** in the right pane |
 | 3. Destructive | delete, overwrite, send email or invite, move mail, **overwrite formulas or clear cells in an open workbook, save an open file**, MCP tools by default | **Approval pop-up** with the exact files or recipients and a preview |
 
 ### Live Office: Quick-Prompt bar
@@ -94,6 +94,14 @@ Skills live as Markdown files in `%APPDATA%\StarDesk\skills\` (YAML header: `nam
 | ![](docs/screenshots/21-skills-list-and-suggestion.png) | ![](docs/screenshots/22-skill-run-form.png) | ![](docs/screenshots/24-save-run-as-skill.png) |
 | **Workspace memory** | **Dark mode** | **Dark mode: Settings → Appearance** |
 | ![](docs/screenshots/25-workspace-memory.png) | ![](docs/screenshots/26-dark-mode-main.png) | ![](docs/screenshots/28-dark-mode-settings.png) |
+
+### Schedules, system tray and screenshot paste (v1.5)
+
+Run any skill on a schedule from the left pane: **Every weekday at 09:00**, **Every Friday at 17:00**, **Daily at 18:00**, **Monthly on the 1st at 09:00**, or your own 5-field cron. Routine steps (Tier 1/2) run on their own; anything risky (Tier 3: deleting, sending email) pauses the run, shows a Windows notification and waits for you in the chat. Runs that fall due while the PC is off are marked **missed** rather than run late. While any schedule is enabled, closing the window keeps Star Desk in the system tray (Settings → Background & tray); the tray menu has **Open**, **Quick-Prompt**, **Pause Schedules** and **Quit**. Paste a screenshot with **Ctrl+V** into the chat box or the Quick-Prompt bar and it becomes a context chip the assistant can read (OCR). Chats can be searched (titles and message text) and pinned.
+
+| New schedule | Schedules + chat search & pin | Settings → Background & tray |
+|---|---|---|
+| ![](docs/screenshots/31-schedule-form.png) | ![](docs/screenshots/34-chat-search-pin.png) | ![](docs/screenshots/35-settings-tray.png) |
 
 ## How it works
 
@@ -121,14 +129,14 @@ backend/            Python 3.11 sidecar
   security/         sandbox.py · backup.py (undo) · secrets.py (DPAPI)
   core/             settings, paths, db, errors · skills.py (playbooks) · memory.py (workspace notes)
   skills_builtin/   the 5 built-in skills (copied to %APPDATA%\StarDesk\skills on first start)
-  tests/            pytest suite (163 tests) + fake llama-server
+  tests/            pytest suite (192 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge
   src/              UI: onboarding, 3 panes, approval modal, settings, skills, memory, light/dark theme (theme.ts + theme.css); QuickPrompt.tsx + Pill.tsx (quick.html, pill.html)
   electron-builder.yml, build/installer.nsh
 scripts/            build_windows.ps1 (one-command build) · smoke_test.py (real-model e2e) · record_demo.mjs + demo_fixtures.py
-demo/               cowork-demo.mp4 (1080p) · cowork-demo.gif
+demo/               stardesk-demo.mp4 (1080p) · stardesk-demo.gif
 resources/bin/      llama-server.exe + DLLs (downloaded at build time)
 .github/workflows/  CI: tests, Windows installer, silent install, real-model smoke test
 ```
@@ -140,7 +148,7 @@ resources/bin/      llama-server.exe + DLLs (downloaded at build time)
 cd backend
 python3.11 -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest -q                                            # 163 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API, live Office, MCP, skills, memory…)
+pytest -q                                            # 192 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API, live Office, MCP, skills, memory, scheduler…)
 python main.py --self-test                           # checks OCR, Excel, PDF, Word, PowerPoint, zip and imports
 COWORK_DEV=1 python main.py --port 8765              # mock LLM if no llama-server is present
 
@@ -170,7 +178,7 @@ The script runs the tests, downloads llama.cpp from GitHub and checks its SHA-25
 
 ```bash
 cd frontend
-npm run record-demo     # → demo/cowork-demo.mp4 (1920×1080) + demo/cowork-demo.gif (960 px, 12 fps)
+npm run record-demo     # → demo/stardesk-demo.mp4 (1920×1080) + demo/stardesk-demo.gif (960 px, 12 fps)
 ```
 
 It needs `backend/.venv`, Playwright with Chromium, and FFmpeg on `PATH`. The script builds a `Finance_Demo` workspace (two scanned invoice PDFs + `tracker.xlsx`) and starts the real backend with `COWORK_DEV=1`. That backend uses the scripted fake model and a simulated Outlook (`COWORK_DEMO_OUTLOOK=1`, dev only), so the OCR, Excel writes, approval and Undo History in the video are real. It types the prompt at human speed, holds the Tier 3 approval for 3 s, approves, and opens Undo History.
@@ -180,6 +188,7 @@ It needs `backend/.venv`, Playwright with Chromium, and FFmpeg on `PATH`. The sc
 ## Data & privacy
 
 - Settings, history index and chats: `%APPDATA%\StarDesk\` (moved automatically from `%APPDATA%\CoworkDesktop\` on the first start after the rename). Models: `%APPDATA%\StarDesk\models\`. Logs: `%APPDATA%\StarDesk\logs\`.
-- Backups for Undo live in a hidden `.cowork_history` folder inside each workspace. They are kept 30 days or up to 2 GB per workspace.
+- Backups for Undo live in `%APPDATA%\StarDesk\history\<workspace id>\`, outside your folders (before v1.5 they were in a hidden `.cowork_history` folder inside each workspace; those older backups can still be undone). They are kept 30 days or up to 2 GB per workspace.
+- Pasted screenshots are saved in `%APPDATA%\StarDesk\clipboard_uploads\` and deleted after 7 days.
 - API keys are encrypted with Windows DPAPI for your user account.
 - In offline mode nothing leaves the PC. There is no telemetry.

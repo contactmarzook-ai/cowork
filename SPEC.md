@@ -826,7 +826,7 @@ UI: Settings → **External tools (MCP)**: one row per server (status dot, tool 
 
 ## 17. Demo recording — `scripts/record_demo.mjs`
 
-`npm run record-demo` (in `frontend/`) produces `demo/cowork-demo.mp4` (1920×1080, H.264, 30 fps, ~45–60 s) and `demo/cowork-demo.gif` (960 px, 12 fps, palette-optimised) for the README. It is fully offline:
+`npm run record-demo` (in `frontend/`) produces `demo/stardesk-demo.mp4` (1920×1080, H.264, 30 fps, ~45–60 s) and `demo/stardesk-demo.gif` (960 px, 12 fps, palette-optimised) for the README. It is fully offline:
 
 1. Creates a fresh demo data dir and the workspace `Finance_Demo` (two scanned invoice PDFs rendered as images, `tracker.xlsx`).
 2. Starts the backend (`COWORK_DEV=1`) with the scripted fake llama-server (`FAKE_LLAMA_SCRIPT`, with per-chunk delays so streaming looks natural) and `COWORK_DEMO_OUTLOOK=1`, which swaps in a **simulated Outlook** (dev/demo only; never enabled otherwise). Starts Vite.
@@ -895,3 +895,83 @@ Press a global hotkey (or click a floating pill) while Excel, PowerPoint, Word o
 | Version | 1.0.0 | 1.3.0 |
 
 Unchanged on purpose (internal contracts, renaming would break data or scripts): the `cowork-backend` sidecar name, `COWORK_*` environment variables, the `X-Cowork-Token` header, the `window.cowork` preload bridge, and the per-workspace `.cowork_history` backup folder (existing backups stay valid).
+
+---
+
+## 20. v1.5 — Core Completeness
+
+Spec source: `docs/roadmap/v1.5.md`. Version 1.5.0.
+
+### 20.1 Local scheduler — `backend/core/scheduler.py`
+
+**Table** (`cowork.db`):
+
+```sql
+CREATE TABLE schedules (
+  id TEXT PRIMARY KEY,            -- sch_<hex>
+  name TEXT NOT NULL, skill_id TEXT NOT NULL, workspace_id TEXT NULL,
+  inputs_json TEXT NOT NULL DEFAULT '{}',
+  cron_or_preset TEXT NOT NULL,   -- as typed: "Every weekday at 09:00" or "30 8 * * 1-5"
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT NULL, next_run_at TEXT NULL,   -- ISO-8601 with the PC's local offset
+  last_status TEXT NULL,          -- ok | needs_approval | failed: <msg> | missed | running
+  last_thread_id TEXT NULL, created_at TEXT
+);
+```
+
+**When** (`parse_when(text) → Cron`), in the PC's local time zone:
+
+| Accepted text (case-insensitive; `HH:MM`, `9am`, `5:30 pm` all work) | Cron |
+|---|---|
+| `Every weekday at 09:00` | `0 9 * * 1-5` |
+| `Every Friday at 17:00` (any day name, plural ok) | `0 17 * * 5` |
+| `Daily at 18:00` / `Every day at 18:00` | `0 18 * * *` |
+| `Monthly on the 1st at 09:00` (1st–31st) | `0 9 1 * *` |
+| `Every hour` / `Hourly` | `0 * * * *` |
+| 5-field cron: `min hour dom month dow` with `*`, `a-b`, `*/n`, `a-b/n`, lists, `mon-sun`, `jan-dec`, dow 0–7 | as is |
+
+Day-of-month and day-of-week both restricted → either may match (standard cron). Anything else → 422 with the list of accepted forms. A month day that does not exist that month (e.g. the 31st) is skipped.
+
+**Loop.** An asyncio task started in the FastAPI lifespan wakes every 20 s (no Celery, no OS cron). Due schedules (`enabled`, not paused, `next_run_at <= now`, not already running) run in a worker thread. At startup, schedules whose `next_run_at` passed while Star Desk was closed are **not** run late: they get `last_status = "missed"` and the next time is computed. **Pause Schedules** (tray, Left Pane) sets `scheduler.paused` in `config.json`; the loop then skips everything (Run now still works).
+
+**A run.** Render the skill (§15.7) with `inputs_json`, add `Work in: <workspace path>` when `workspace_id` is set, and stream it on a new thread titled **⏰ <schedule name>** (`display`), source `schedule`. **Tier 1 and Tier 2 run automatically** even if *Settings → Safety → ask before Tier 2* is on (normal backups + Undo). **Tier 3 pauses the run** exactly like a chat approval. The schedule's `last_status` becomes `needs_approval`, and a notification is published (§20.2). The user opens the thread and Approves or Rejects. Errors → `failed: <message>` + a notification. Success → `ok` (no notification).
+
+**API**
+
+| Route | Notes |
+|---|---|
+| `GET /api/schedules` | list (with `skill_name`, `workspace_label`, `description` = normalized cron text) + `{paused}` in header `X-Schedules-Paused` |
+| `POST /api/schedules` | `{name, skill_id, workspace_id?, inputs?, cron_or_preset, enabled?}` → 422 on an unknown skill/workspace/when |
+| `PATCH /api/schedules/{id}` | any of the above fields |
+| `DELETE /api/schedules/{id}` | 204 |
+| `POST /api/schedules/{id}/run-now` | starts a run in the background → `{thread_id}` |
+| `GET/PUT /api/schedules/state` | `{paused, presets[]}` / `{paused}` |
+
+### 20.2 Notifications — `backend/core/notify.py`
+
+In-memory hub (last 200): `{id, kind: approval|failed|info, title, body, thread_id, created_at}`.
+`GET /api/notifications?after=<id>` (poll) and `GET /api/events` (SSE, `event: notification`, heartbeat every 15 s). Electron's main process subscribes to `/api/events` and shows a **Windows desktop notification** (Electron `Notification`). Clicking it shows the main window and opens the thread (IPC `open-thread`). The renderer follows the same `/api/events` stream itself (reconnecting every 3 s) and shows a toast, then refreshes the Schedules and Chats lists. The tray's Pause item and the renderer stay in step through IPC `cowork:schedulesChanged` / `schedules-changed`.
+
+### 20.3 System tray (Electron)
+
+Tray icon (`build/icon.png`, shipped as `resources/icon.png`; no tray when the desktop has none or `STARDESK_NO_TRAY=1`, and then closing quits as before) with: **Open Star Desk**, **Quick-Prompt (Ctrl+Shift+Space)** (shows the accelerator actually set), **Pause Schedules** (checkbox, `PUT /api/schedules/state`), **Quit** (stops the backend; the backend stops `llama-server` and MCP servers; the Windows job object kills anything left). Desktop pref `closeToTray`: `null` = automatic (on when at least one enabled schedule exists), `true`/`false` = Settings → **"Minimize to system tray on close"**. When it is on, the window's **X** hides the window; the first time, a notification says Star Desk is still running in the tray.
+
+### 20.4 Ctrl+V screenshots
+
+Pasting an image into the main chat box or the Quick-Prompt bar uploads it: `POST /api/uploads/clipboard {data_base64, mime}` (png/jpeg/webp/gif/bmp, ≤ 15 MB) → saved as `%APPDATA%\StarDesk\clipboard_uploads\<YYYYMMDD-HHMMSS-mmm>.png` → `{path}`; the UI adds it as a context chip. The sandbox treats `clipboard_uploads` as an extra **read-only** root, so `pdf_extract_text` (OCR) and previews can read it while writes there stay blocked. Files older than 7 days are deleted at startup.
+
+### 20.5 Chat search & pin
+
+`threads` gains `pinned INTEGER DEFAULT 0`, `search_text TEXT`, `source TEXT` (migrated with `ALTER TABLE`). `search_text` collects the user's messages and the final answers (capped at 64 KB per thread). Older threads are back-filled from their checkpoints the first time a search runs. `GET /api/chat/threads?q=<text>` matches the title or `search_text` (case-insensitive). The list is pinned first, then by `updated_at`. `PATCH /api/chat/threads/{id} {pinned?, title?}`. Left Pane: a search box above **Chats**, 📌 toggle per thread.
+
+### 20.6 Backups out of the workspace
+
+New backups go to `%APPDATA%\StarDesk\history\<workspace_id>\` (§8.1 rule 1 is amended). `<workspace_id>` is the `ws_…` id from Settings, or `ws_<sha1(path)[:8]>` for a folder that is no longer listed. Nothing is written to `<workspace>\.cowork_history` any more, so OneDrive no longer syncs backup churn. Old entries keep their absolute `backup_path`, so they still undo from `.cowork_history`. The sandbox still protects that folder, and retention pruning removes it as entries expire.
+
+### 20.7 Leftovers
+
+The demo output is now `demo/stardesk-demo.mp4` / `.gif`. The default Anthropic cloud model was checked: it is the current Sonnet, so it is unchanged.
+
+### 20.8 Tests
+
+`tests/test_v15.py`: cron/preset parsing and next-run maths (weekday/Friday/monthly/31st/DST-free), schedule CRUD and validation, a scheduled run that auto-runs Tier 2 with the Tier 2 prompt on, a Tier 3 pause → `needs_approval` + notification + approve completes it, missed runs, pause flag, chat search incl. back-fill and pin order, backups under `history/<ws_id>` + undo, undo of a legacy `.cowork_history` entry, clipboard upload + read-only sandbox root + 7-day cleanup. `--self-test` adds `scheduler` (parse + next run) and `backup_location`.

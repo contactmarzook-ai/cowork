@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { api, errMsg, native } from '../../api/client';
-import type { TreeNode, Workspace } from '../../api/types';
+import type { ThreadSummary, TreeNode, Workspace } from '../../api/types';
 import { useApp } from '../../state/app';
 import { useChat } from '../../state/chat';
 import { useUi } from '../../state/ui';
 import { Spinner } from '../common/Spinner';
+import { SchedulesSection } from '../schedules/SchedulesSection';
 import { SkillsSection } from '../skills/SkillsSection';
 import { fileIcon, fmtBytes } from '../common/util';
 
@@ -123,23 +124,107 @@ function WorkspaceNode({ ws, filter }: { ws: Workspace; filter: string }) {
   );
 }
 
-export function LeftPane() {
-  const workspaces = useApp((s) => s.workspaces);
-  const refreshWorkspaces = useApp((s) => s.refreshWorkspaces);
+/** Chats list with search (title + message text) and 📌 pinning. */
+function ChatsSection() {
   const threads = useChat((s) => s.threads);
   const threadId = useChat((s) => s.threadId);
   const openThread = useChat((s) => s.openThread);
   const newThread = useChat((s) => s.newThread);
   const refreshThreads = useChat((s) => s.refreshThreads);
+  const toast = useUi((s) => s.toast);
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState<ThreadSummary[] | null>(null);
+
+  useEffect(() => {
+    void refreshThreads();
+  }, [refreshThreads]);
+
+  useEffect(() => {
+    const qq = query.trim();
+    if (!qq) {
+      setFound(null);
+      return;
+    }
+    let alive = true;
+    const t = setTimeout(() => {
+      api
+        .threads(qq)
+        .then((r) => alive && setFound(r))
+        .catch(() => alive && setFound([]));
+    }, 200);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [query, threads]);
+
+  const pin = async (t: ThreadSummary) => {
+    try {
+      await api.patchThread(t.thread_id, { pinned: !t.pinned });
+      await refreshThreads();
+    } catch (e) {
+      toast('error', errMsg(e));
+    }
+  };
+
+  const shown = found ?? threads;
+  return (
+    <>
+      <div className="flex items-center justify-between border-t border-slate-200 pr-2">
+        <div className="pane-title">Chats</div>
+        <button className="btn-ghost !px-1.5 !py-0.5 text-xs" onClick={newThread}>
+          + New chat
+        </button>
+      </div>
+      {(threads.length > 0 || query) && (
+        <div className="px-2 pb-1">
+          <input
+            className="input !py-1 text-xs"
+            placeholder="Search chats…"
+            aria-label="Search chats"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
+          />
+        </div>
+      )}
+      <ul className="max-h-48 overflow-auto px-1 pb-2" aria-label="Chats">
+        {shown.length === 0 && <li className="px-3 py-1 text-xs text-slate-400">{found ? 'No chats match' : 'No chats yet'}</li>}
+        {shown.map((t) => (
+          <li key={t.thread_id} className="group flex items-center">
+            <button
+              className={`min-w-0 flex-1 truncate rounded px-2 py-1 text-left text-[13px] ${
+                t.thread_id === threadId ? 'bg-indigo-100 text-indigo-800' : 'text-slate-700 hover:bg-slate-200/60'
+              }`}
+              onClick={() => void openThread(t.thread_id)}
+              title={t.title}
+            >
+              {t.pinned && <span className="mr-1 text-[11px]">📌</span>}
+              {t.title || 'Untitled'}
+            </button>
+            <button
+              className={`shrink-0 rounded px-1 text-[11px] hover:bg-slate-300/60 ${t.pinned ? 'text-indigo-600' : 'hidden text-slate-400 group-hover:block'}`}
+              title={t.pinned ? 'Unpin' : 'Pin to top'}
+              aria-label={`${t.pinned ? 'Unpin' : 'Pin'} ${t.title || 'chat'}`}
+              onClick={() => void pin(t)}
+            >
+              {t.pinned ? '✕' : '📌'}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+export function LeftPane() {
+  const workspaces = useApp((s) => s.workspaces);
+  const refreshWorkspaces = useApp((s) => s.refreshWorkspaces);
   const contextFiles = useUi((s) => s.contextFiles);
   const addContext = useUi((s) => s.addContext);
   const toast = useUi((s) => s.toast);
   const [filter, setFilter] = useState('');
   const [dragOver, setDragOver] = useState(false);
-
-  useEffect(() => {
-    void refreshThreads();
-  }, [refreshThreads]);
 
   const addFolder = async () => {
     const paths = await native.pickFolder();
@@ -195,29 +280,9 @@ export function LeftPane() {
       </div>
 
       <SkillsSection />
+      <SchedulesSection />
 
-      <div className="flex items-center justify-between border-t border-slate-200 pr-2">
-        <div className="pane-title">Chats</div>
-        <button className="btn-ghost !px-1.5 !py-0.5 text-xs" onClick={newThread}>
-          + New chat
-        </button>
-      </div>
-      <ul className="max-h-48 overflow-auto px-1 pb-2">
-        {threads.length === 0 && <li className="px-3 py-1 text-xs text-slate-400">No chats yet</li>}
-        {threads.map((t) => (
-          <li key={t.thread_id}>
-            <button
-              className={`w-full truncate rounded px-2 py-1 text-left text-[13px] ${
-                t.thread_id === threadId ? 'bg-indigo-100 text-indigo-800' : 'text-slate-700 hover:bg-slate-200/60'
-              }`}
-              onClick={() => void openThread(t.thread_id)}
-              title={t.title}
-            >
-              {t.title || 'Untitled'}
-            </button>
-          </li>
-        ))}
-      </ul>
+      <ChatsSection />
     </div>
   );
 }

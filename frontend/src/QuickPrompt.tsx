@@ -1,6 +1,7 @@
 // v1.3 Live Office Quick-Prompt bar (SPEC §18.4): a frameless always-on-top window opened with Ctrl+Shift+Space.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, errMsg, resolveConnection } from './api/client';
+import { clipboardImage, uploadPastedImage } from './api/paste';
 import type { ApprovalPayload } from './api/types';
 import { APP_ICON, liveContextFrom, useOfficeActive } from './live/office';
 
@@ -22,6 +23,7 @@ export function QuickPrompt() {
   const [approval, setApproval] = useState<ApprovalPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shownAt, setShownAt] = useState(0);
+  const [images, setImages] = useState<{ path: string; name: string }[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -148,8 +150,10 @@ export function QuickPrompt() {
       }
     }
     const id = tid;
+    const files = images.map((i) => i.path);
+    setImages([]);
     await run((signal) =>
-      api.chatStream({ thread_id: id, message: t, context_files: [], live_office_context: live }, onEvent, signal),
+      api.chatStream({ thread_id: id, message: t, context_files: files, live_office_context: live }, onEvent, signal),
     );
   };
 
@@ -165,8 +169,22 @@ export function QuickPrompt() {
     await run((signal) => api.approve({ thread_id: id, approval_id: ap.approval_id, decision }, onEvent, signal));
   };
 
+  // Ctrl+V a screenshot → saved to clipboard_uploads → attached to the next prompt
+  const paste = async (e: React.ClipboardEvent) => {
+    const img = clipboardImage(e);
+    if (!img) return;
+    e.preventDefault();
+    try {
+      const up = await uploadPastedImage(img);
+      setImages((cur) => [...cur, up]);
+    } catch (err) {
+      setError(errMsg(err));
+    }
+  };
+
   const reset = () => {
     abortRef.current?.abort();
+    setImages([]);
     setThreadId(null);
     setSteps([]);
     setAnswer('');
@@ -201,6 +219,7 @@ export function QuickPrompt() {
           placeholder={live ? `Ask about ${live.title}… e.g. "highlight overdue rows"` : 'Ask Star Desk…'}
           value={text}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => void paste(e)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
@@ -219,6 +238,18 @@ export function QuickPrompt() {
           </button>
         )}
       </div>
+      {images.length > 0 && (
+        <div className="flex flex-wrap gap-1 px-3 pb-2" aria-label="Pasted images">
+          {images.map((i) => (
+            <span key={i.path} className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] text-indigo-700" title={i.path}>
+              🖼️ {i.name}
+              <button aria-label={`Remove ${i.name}`} onClick={() => setImages((cur) => cur.filter((x) => x.path !== i.path))}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       {(steps.length > 0 || answer || error || approval) && (
         <div className="max-h-64 space-y-1 overflow-auto border-t border-slate-100 px-3 py-2 text-xs">
           {steps.map((s) => (

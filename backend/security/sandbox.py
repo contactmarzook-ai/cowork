@@ -29,8 +29,10 @@ def _is_within(child: str, root: str) -> bool:
 
 
 class Sandbox:
-    def __init__(self, roots: Callable[[], Iterable[str]] | Iterable[str]):
+    def __init__(self, roots: Callable[[], Iterable[str]] | Iterable[str], read_only_roots: Iterable[str] = ()):
+        """``read_only_roots``: app folders tools may read but never write (pasted screenshots, SPEC §20.4)."""
         self._roots_src = roots
+        self.read_only_roots = [Path(r).expanduser().resolve(strict=False) for r in read_only_roots]
 
     # ---- roots ---------------------------------------------------------
     def roots(self) -> list[Path]:
@@ -92,7 +94,8 @@ class Sandbox:
         roots = self.roots()
         n = _norm(resolved)
         if not any(_is_within(n, _norm(r)) for r in roots):
-            raise SandboxViolation(raw)
+            if for_write or not any(_is_within(n, _norm(r)) for r in self.read_only_roots):
+                raise SandboxViolation(raw)
         parts_lower = [x.lower() for x in resolved.parts]
         if HISTORY_DIRNAME in parts_lower and not allow_history:
             raise SandboxViolation(raw, "The .cowork_history folder is managed by the app")
@@ -102,6 +105,12 @@ class Sandbox:
             # writing *over* a root directory itself is never allowed
             raise SandboxViolation(raw, "Cannot overwrite a workspace root")
         return resolved
+
+    def is_read_only(self, path: str | os.PathLike) -> bool:
+        """True for paths that are only reachable through a read-only root (e.g. pasted screenshots)."""
+        n = _norm(Path(path).resolve(strict=False))
+        return not any(_is_within(n, _norm(r)) for r in self.roots()) and \
+            any(_is_within(n, _norm(r)) for r in self.read_only_roots)
 
     def is_allowed(self, path: str | os.PathLike) -> bool:
         try:

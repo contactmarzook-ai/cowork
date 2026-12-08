@@ -9,6 +9,7 @@ import { ApprovalModal } from './ApprovalModal';
 import { Markdown } from '../common/Markdown';
 import { APP_ICON, liveContextFrom, useOfficeActive } from '../../live/office';
 import { matchSkills, useSkills } from '../../state/skills';
+import { clipboardImage, uploadPastedImage } from '../../api/paste';
 
 const EXAMPLES = [
   'Clean this Excel sheet: trim spaces, remove duplicate rows and save a cleaned copy.',
@@ -248,6 +249,21 @@ export function ChatView() {
 
   const attach = async () => addContext(await native.pickFiles());
 
+  // Ctrl+V a screenshot → saved under the app's clipboard_uploads folder → context chip (OCR-able)
+  const toast = useUi((s) => s.toast);
+  const paste = async (e: React.ClipboardEvent) => {
+    const img = clipboardImage(e);
+    if (!img) return;
+    e.preventDefault();
+    try {
+      const up = await uploadPastedImage(img);
+      addContext([up.path]);
+      toast('info', `Pasted image added as context (${up.name})`);
+    } catch (err) {
+      toast('error', errMsg(err));
+    }
+  };
+
   const llmReady = health && ['ready', 'mock'].includes(health.llm.state);
 
   return (
@@ -334,6 +350,7 @@ export function ChatView() {
               placeholder={llmReady === false ? 'Set up a model in Settings to start…' : 'Ask me to work on your files, Excel, Word, PowerPoint, PDFs or Outlook…'}
               value={text}
               onChange={(e) => setText(e.target.value)}
+              onPaste={(e) => void paste(e)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();

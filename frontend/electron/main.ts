@@ -1,4 +1,18 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, screen, shell, type OpenDialogOptions } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  Notification,
+  screen,
+  shell,
+  Tray,
+  type OpenDialogOptions,
+} from 'electron';
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -220,7 +234,20 @@ function createWindow(): void {
     },
   });
   mainWindow.setMenuBarVisibility(false);
-  mainWindow.once('ready-to-show', () => mainWindow?.show());
+  mainWindow.once('ready-to-show', () => {
+    if (!process.argv.includes('--hidden')) mainWindow?.show();
+  });
+  // v1.5: closing the window keeps Star Desk in the system tray so schedules keep running
+  mainWindow.on('close', (e) => {
+    if (quitting || !shouldCloseToTray()) return;
+    e.preventDefault();
+    mainWindow?.hide();
+    if (!prefs.trayNoticeShown) {
+      prefs.trayNoticeShown = true;
+      savePrefs();
+      notify('Star Desk is still running', 'Your schedules keep running in the system tray. Right-click the ★ icon to quit.');
+    }
+  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https:')) void shell.openExternal(url);
@@ -282,17 +309,20 @@ function registerIpc(): void {
   });
 
   // ---- v1.3 Live Office companion ----
-  ipcMain.handle('cowork:getDesktopPrefs', () => prefs);
+  ipcMain.handle('cowork:getDesktopPrefs', () => ({ ...prefs, trayAvailable: !!tray, hasSchedules: schedulerState.has_enabled }));
   ipcMain.handle('cowork:setDesktopPrefs', (_e, patch: Partial<DesktopPrefs>) => {
     const next: DesktopPrefs = { ...prefs };
     if (patch && typeof patch.hotkey === 'string' && patch.hotkey.trim()) next.hotkey = patch.hotkey.trim();
     if (patch && typeof patch.pill === 'boolean') next.pill = patch.pill;
+    if (patch && 'closeToTray' in patch && (patch.closeToTray === null || typeof patch.closeToTray === 'boolean'))
+      next.closeToTray = patch.closeToTray;
     const hotkeyError = next.hotkey !== prefs.hotkey ? registerHotkey(next.hotkey) : null;
     if (hotkeyError) next.hotkey = prefs.hotkey; // keep the working one
     prefs = next;
     savePrefs();
     updatePillPolling();
-    return { ...prefs, hotkeyError };
+    updateTrayMenu();
+    return { ...prefs, hotkeyError, trayAvailable: !!tray, hasSchedules: schedulerState.has_enabled };
   });
   // Light / dark theme: the renderer's choice also drives native chrome (title bar, dialogs, scrollbars)
   ipcMain.handle('cowork:setTheme', (_e, pref: string) => {
@@ -310,14 +340,10 @@ function registerIpc(): void {
   });
   ipcMain.handle('quick:expand', (_e, threadId: string | null) => {
     quickWindow?.hide();
-    if (!mainWindow) createWindow();
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-      if (typeof threadId === 'string' && threadId) mainWindow.webContents.send('open-thread', threadId);
-    }
+    showMain(typeof threadId === 'string' && threadId ? threadId : null);
   });
+  // the renderer changed schedules: re-evaluate close-to-tray and the tray's Pause item
+  ipcMain.handle('cowork:schedulesChanged', () => refreshSchedulerState());
   ipcMain.handle('pill:click', () => toggleQuick());
 }
 
@@ -326,13 +352,16 @@ function registerIpc(): void {
 interface DesktopPrefs {
   hotkey: string;
   pill: boolean;
+  /** v1.5: null = automatic (on while any schedule is enabled) */
+  closeToTray: boolean | null;
+  trayNoticeShown?: boolean;
 }
 const QUICK_W = 640;
 const QUICK_MIN_H = 96;
 const QUICK_MAX_H = 460;
 const PILL_SIZE = 56;
 const PILL_POLL_MS = 4000;
-let prefs: DesktopPrefs = { hotkey: 'CommandOrControl+Shift+Space', pill: false };
+let prefs: DesktopPrefs = { hotkey: 'CommandOrControl+Shift+Space', pill: false, closeToTray: null };
 let registeredHotkey: string | null = null;
 let quickWindow: BrowserWindow | null = null;
 let pillWindow: BrowserWindow | null = null;
@@ -347,6 +376,8 @@ function loadPrefs(): void {
     const raw = JSON.parse(fs.readFileSync(prefsPath(), 'utf-8'));
     if (typeof raw.hotkey === 'string' && raw.hotkey) prefs.hotkey = raw.hotkey;
     if (typeof raw.pill === 'boolean') prefs.pill = raw.pill;
+    if (typeof raw.closeToTray === 'boolean') prefs.closeToTray = raw.closeToTray;
+    if (raw.trayNoticeShown === true) prefs.trayNoticeShown = true;
   } catch {
     /* defaults */
   }
@@ -371,6 +402,7 @@ function registerHotkey(accel: string): string | null {
     }
     registeredHotkey = accel;
     log(`quick prompt shortcut: ${accel}`);
+    updateTrayMenu();
     return null;
   } catch (err) {
     if (registeredHotkey) globalShortcut.register(registeredHotkey, toggleQuick);
@@ -500,17 +532,173 @@ function updatePillPolling(): void {
   }
 }
 
+// ---------- v1.5 system tray, schedules state, desktop notifications (SPEC §20.2/§20.3) ----------
+
+let tray: Tray | null = null;
+let schedulerState = { paused: false, has_enabled: false };
+let eventsAbort: AbortController | null = null;
+
+function shouldCloseToTray(): boolean {
+  if (!tray) return false; // no tray (e.g. a Linux desktop without one): closing quits as before
+  return prefs.closeToTray ?? schedulerState.has_enabled;
+}
+
+function showMain(threadId?: string | null): void {
+  if (!mainWindow) createWindow();
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  if (threadId) {
+    const send = () => mainWindow?.webContents.send('open-thread', threadId);
+    if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', send);
+    else send();
+  }
+}
+
+function notify(title: string, body: string, threadId?: string | null): void {
+  try {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title, body, icon: trayIconPath() });
+    n.on('click', () => showMain(threadId));
+    n.show();
+  } catch (err) {
+    log(`notification failed: ${String(err)}`);
+  }
+}
+
+async function backendFetch(p: string, init?: RequestInit): Promise<Response> {
+  return fetch(`${baseUrl()}${p}`, {
+    ...init,
+    headers: { 'X-Cowork-Token': backendToken, 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    signal: init?.signal ?? AbortSignal.timeout(5000),
+  });
+}
+
+async function refreshSchedulerState(): Promise<void> {
+  if (backendStatus !== 'ready') return;
+  try {
+    const r = await backendFetch('/api/schedules/state');
+    if (r.ok) {
+      const st = (await r.json()) as { paused: boolean; has_enabled: boolean };
+      schedulerState = { paused: !!st.paused, has_enabled: !!st.has_enabled };
+      updateTrayMenu();
+    }
+  } catch {
+    /* backend busy */
+  }
+}
+
+async function setSchedulesPaused(paused: boolean): Promise<void> {
+  try {
+    await backendFetch('/api/schedules/state', { method: 'PUT', body: JSON.stringify({ paused }) });
+    mainWindow?.webContents.send('schedules-changed');
+  } catch (err) {
+    log(`could not change schedule state: ${String(err)}`);
+  }
+  await refreshSchedulerState();
+}
+
+function trayIconPath(): string {
+  return app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '..', 'build', 'icon.png');
+}
+
+function updateTrayMenu(): void {
+  if (!tray) return;
+  const accel = registeredHotkey ? registeredHotkey.replace('CommandOrControl', 'Ctrl').replace(/\+/g, '+') : '';
+  tray.setToolTip(schedulerState.paused ? 'Star Desk — schedules paused' : 'Star Desk');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open Star Desk', click: () => showMain() },
+      { label: accel ? `Quick-Prompt\t${accel}` : 'Quick-Prompt', click: () => toggleQuick() },
+      { type: 'separator' },
+      {
+        label: 'Pause Schedules',
+        type: 'checkbox',
+        checked: schedulerState.paused,
+        click: (item) => void setSchedulesPaused(item.checked),
+      },
+      { type: 'separator' },
+      { label: 'Quit Star Desk', click: () => app.quit() },
+    ]),
+  );
+}
+
+function createTray(): void {
+  if (process.env.STARDESK_NO_TRAY === '1') return;
+  try {
+    let img = nativeImage.createFromPath(trayIconPath());
+    if (img.isEmpty()) {
+      log('tray icon missing; no tray');
+      return;
+    }
+    img = img.resize({ width: process.platform === 'win32' ? 16 : 22, height: process.platform === 'win32' ? 16 : 22 });
+    tray = new Tray(img);
+    tray.on('click', () => showMain());
+    tray.on('double-click', () => showMain());
+    updateTrayMenu();
+    log('tray ready');
+  } catch (err) {
+    tray = null;
+    log(`no system tray: ${String(err)}`);
+  }
+}
+
+/** Follow the backend's /api/events stream: desktop notifications for Tier 3 pauses and failed runs. */
+async function followEvents(): Promise<void> {
+  while (!quitting) {
+    if (backendStatus !== 'ready') {
+      await new Promise((r) => setTimeout(r, 2000));
+      continue;
+    }
+    eventsAbort = new AbortController();
+    try {
+      const res = await fetch(`${baseUrl()}/api/events`, {
+        headers: { 'X-Cowork-Token': backendToken, Accept: 'text/event-stream' },
+        signal: eventsAbort.signal,
+      });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+        let i: number;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const chunk = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          let event = 'message';
+          const data: string[] = [];
+          for (const line of chunk.split('\n')) {
+            if (line.startsWith('event:')) event = line.slice(6).trim();
+            else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+          }
+          if (event !== 'notification' || !data.length) continue;
+          try {
+            const n = JSON.parse(data.join('\n')) as { title?: string; body?: string; thread_id?: string | null };
+            notify(n.title || 'Star Desk', n.body || '', n.thread_id);
+            void refreshSchedulerState();
+          } catch {
+            /* malformed event */
+          }
+        }
+      }
+    } catch (err) {
+      if (quitting) return;
+      log(`events stream: ${String(err)}`);
+    }
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+}
+
 // ---------- lifecycle ----------
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
+  app.on('second-instance', () => showMain());
 
   app.whenReady().then(async () => {
     openLog();
@@ -520,7 +708,11 @@ if (!app.requestSingleInstanceLock()) {
     const err = registerHotkey(prefs.hotkey);
     if (err) log(`quick prompt shortcut not registered: ${err}`);
     updatePillPolling();
+    createTray();
     await startBackend();
+    await refreshSchedulerState();
+    setInterval(() => void refreshSchedulerState(), 30_000);
+    void followEvents();
   });
 
   app.on('will-quit', () => globalShortcut.unregisterAll());
@@ -529,6 +721,9 @@ if (!app.requestSingleInstanceLock()) {
     if (quitting) return;
     quitting = true;
     e.preventDefault();
+    eventsAbort?.abort();
+    tray?.destroy();
+    tray = null;
     void stopBackend().finally(() => {
       setStatus('stopped');
       logStream?.end();

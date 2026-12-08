@@ -20,6 +20,10 @@ import type {
   TestLlmResult,
   ThreadDetail,
   ThreadSummary,
+  Schedule,
+  ScheduleInput,
+  SchedulerState,
+  AppNotification,
   TreeNode,
   Workspace,
 } from './types';
@@ -174,7 +178,10 @@ export const api = {
 
   // chat
   createThread: (title?: string) => request<{ thread_id: string }>('POST', '/api/chat/threads', { title }),
-  threads: () => request<ThreadSummary[]>('GET', '/api/chat/threads'),
+  threads: (search?: string) =>
+    request<ThreadSummary[]>('GET', `/api/chat/threads${search?.trim() ? q({ q: search.trim() }) : ''}`),
+  patchThread: (id: string, patch: { pinned?: boolean; title?: string }) =>
+    request<ThreadSummary>('PATCH', `/api/chat/threads/${encodeURIComponent(id)}`, patch),
   thread: (id: string) => request<ThreadDetail>('GET', `/api/chat/threads/${encodeURIComponent(id)}`),
   chatStream: (
     body: { thread_id: string; message: string; context_files: string[]; live_office_context?: LiveOfficeContext | null },
@@ -237,6 +244,22 @@ export const api = {
     request<HistoryEntry[]>('GET', `/api/history${q({ workspace_id, limit, offset })}`),
   undo: (op_id: string) =>
     request<{ restored: string[]; conflicts: string[] }>('POST', `/api/history/${encodeURIComponent(op_id)}/undo`),
+  // schedules (v1.5)
+  schedules: () => request<Schedule[]>('GET', '/api/schedules'),
+  schedulerState: () => request<SchedulerState>('GET', '/api/schedules/state'),
+  setSchedulerPaused: (paused: boolean) => request<SchedulerState>('PUT', '/api/schedules/state', { paused }),
+  createSchedule: (body: ScheduleInput) => request<Schedule>('POST', '/api/schedules', body),
+  updateSchedule: (id: string, patch: Partial<ScheduleInput>) =>
+    request<Schedule>('PATCH', `/api/schedules/${encodeURIComponent(id)}`, patch),
+  deleteSchedule: (id: string) => request<void>('DELETE', `/api/schedules/${encodeURIComponent(id)}`),
+  runScheduleNow: (id: string) => request<{ started: boolean }>('POST', `/api/schedules/${encodeURIComponent(id)}/run-now`),
+  notifications: (after = 0) =>
+    request<{ items: AppNotification[]; last_id: number }>('GET', `/api/notifications${q({ after })}`),
+  events: (onEvent: (event: string, data: any) => void, signal?: AbortSignal) =>
+    stream('GET', '/api/events', undefined, onEvent, signal),
+  uploadClipboard: (data_base64: string, mime: string) =>
+    request<{ path: string; name: string; bytes: number }>('POST', '/api/uploads/clipboard', { data_base64, mime }),
+
   diff: (op_id: string) => request<Preview>('GET', `/api/history/${encodeURIComponent(op_id)}/diff`),
 };
 

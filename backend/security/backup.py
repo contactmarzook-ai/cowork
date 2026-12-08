@@ -123,10 +123,15 @@ class Operation:
 
     # ---- recording -----------------------------------------------------
     def _history_dir(self, ws: Path) -> Path:
-        d = ws / HISTORY_DIRNAME
-        if not d.exists():
-            d.mkdir(parents=True, exist_ok=True)
-            _hide(d)
+        root = self.svc.history_root
+        if root is None:  # legacy layout (only when no app data folder is configured)
+            d = ws / HISTORY_DIRNAME
+            if not d.exists():
+                d.mkdir(parents=True, exist_ok=True)
+                _hide(d)
+            return d
+        d = root / self.svc.workspace_key(ws)
+        d.mkdir(parents=True, exist_ok=True)
         return d
 
     def _backup_target(self, ws: Path, name: str) -> Path:
@@ -134,7 +139,8 @@ class Operation:
         return self._history_dir(ws) / f"{ts}_{self.op_id[3:11]}_{name}"
 
     def backup(self, path: Path, action: str = "modified") -> str | None:
-        """Copy an existing file (or zip a directory) into ``.cowork_history`` before it is changed."""
+        """Copy an existing file (or zip a directory) into the history folder before it is changed
+        (``%APPDATA%\\StarDesk\\history\\<workspace_id>``, SPEC §20.6)."""
         path = Path(path)
         ws = self.svc.sandbox.workspace_for(path)
         rec = _FileRec(str(ws), str(path), action)
@@ -202,8 +208,16 @@ class Operation:
         return self.op_id
 
 
+def default_workspace_key(ws: Path) -> str:
+    return "ws_" + hashlib.sha1(os.path.normcase(str(ws)).encode("utf-8")).hexdigest()[:8]
+
+
 class BackupService:
-    def __init__(self, db: Database, sandbox: Sandbox):
+    def __init__(self, db: Database, sandbox: Sandbox, history_root: Path | None = None,
+                 workspace_key: Callable[[Path], str] | None = None):
+        """``history_root``: where backups go (SPEC §20.6). ``None`` keeps the v1.0 ``<ws>/.cowork_history``."""
+        self.history_root = Path(history_root) if history_root else None
+        self.workspace_key = workspace_key or default_workspace_key
         self.db = db
         self.sandbox = sandbox
         self.undo_handlers: dict[str, Callable[[dict], None]] = {}

@@ -16,6 +16,7 @@ from send2trash import send2trash
 
 from core.paths import IS_WINDOWS
 from security.backup import unique_path
+from core.errors import SandboxViolation
 from security.sandbox import HISTORY_DIRNAME
 from tools.base import ToolContext, ToolResult, tool
 from tools.preview import build_preview, table_preview, text_preview
@@ -385,6 +386,8 @@ def move_path(ctx: ToolContext, a: CopyMoveArgs) -> ToolResult:
     src, dest = _target(ctx, a)
     if src in ctx.sandbox.roots():
         return ToolResult(False, "A workspace root folder cannot be moved")
+    if ctx.sandbox.is_read_only(src):
+        return ToolResult(False, "Pasted screenshots are read-only here: copy it into a workspace instead")
     op = ctx.begin_op("move_path", 3 if dest.exists() else 2, a.model_dump())
     if dest.exists():
         op.backup(dest, "overwritten")
@@ -434,6 +437,8 @@ class OrganizeArgs(BaseModel):
 
 def _organize_plan(ctx: ToolContext, a: OrganizeArgs) -> tuple[Path, list[tuple[Path, Path]]]:
     root = ctx.path(a.root, must_exist=True)
+    if ctx.sandbox.is_read_only(root):
+        raise SandboxViolation(a.root, "This folder is read-only")
     plan = []
     for p in sorted(root.iterdir()):
         if not p.is_file() or is_hidden(p):

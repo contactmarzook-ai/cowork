@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { native } from './api/client';
+import { api, native } from './api/client';
+import type { AppNotification } from './api/types';
 import { ChatView } from './components/center/ChatView';
 import { Spinner } from './components/common/Spinner';
 import { Toasts } from './components/common/Toasts';
@@ -8,9 +9,11 @@ import { LeftPane } from './components/left/LeftPane';
 import { Wizard } from './components/onboarding/Wizard';
 import { RightPane } from './components/right/RightPane';
 import { SettingsDrawer } from './components/settings/SettingsDrawer';
+import { ScheduleModal } from './components/schedules/ScheduleModal';
 import { SkillEditorModal, SkillRunModal } from './components/skills/SkillModals';
 import { useApp } from './state/app';
 import { useChat } from './state/chat';
+import { useSchedules } from './state/schedules';
 import { useUi } from './state/ui';
 
 function Starting() {
@@ -55,6 +58,37 @@ export default function App() {
     void init();
     return () => off?.();
   }, [init, setBackendStatus]);
+
+  // v1.5: live notifications (scheduled runs paused for approval, failures) → toast + refresh lists
+  useEffect(() => {
+    if (!connected) return;
+    const ab = new AbortController();
+    let stopped = false;
+    const onEvent = (event: string, data: AppNotification) => {
+      if (event !== 'notification') return;
+      useUi.getState().toast(data.kind === 'failed' ? 'error' : 'info', `${data.title}: ${data.body}`);
+      void useSchedules.getState().refresh();
+      void useChat.getState().refreshThreads();
+      void window.cowork?.schedulesChanged?.();
+    };
+    const loop = async () => {
+      while (!stopped) {
+        try {
+          await api.events(onEvent, ab.signal);
+        } catch {
+          /* engine restarting */
+        }
+        if (!stopped) await new Promise((r) => setTimeout(r, 3000));
+      }
+    };
+    void loop();
+    const offTray = window.cowork?.onSchedulesChanged?.(() => void useSchedules.getState().refresh());
+    return () => {
+      stopped = true;
+      ab.abort();
+      offTray?.();
+    };
+  }, [connected]);
 
   // Global file drop → context pills.
   useEffect(() => {
@@ -103,6 +137,7 @@ export default function App() {
       <SettingsDrawer />
       <SkillRunModal />
       <SkillEditorModal />
+      <ScheduleModal />
       <Toasts />
     </div>
   );

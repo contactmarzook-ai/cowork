@@ -46,6 +46,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "ocr": {"min_chars_per_page": 25, "dpi": 250},
     "secrets": {},
     "telemetry": False,
+    "scheduler": {"paused": False},
 }
 
 

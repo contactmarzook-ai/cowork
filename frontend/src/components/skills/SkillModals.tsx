@@ -6,7 +6,7 @@ import { useChat } from '../../state/chat';
 import { initialInputs, useSkills } from '../../state/skills';
 import { useUi } from '../../state/ui';
 
-function Shell({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+export function Shell({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-6"

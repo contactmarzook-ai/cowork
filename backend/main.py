@@ -190,6 +190,27 @@ def self_test() -> int:
         mem.put(str(tmp), "Sign emails as the finance team.")
         notes = mem.prompt_notes([{"path": str(tmp), "label": "Self-test"}])
         results["memory"] = "ok" if notes == "[Self-test]\nSign emails as the finance team." else f"failed: {notes!r}"
+        # Scheduler (SPEC §20.1): presets parse and the next run lands where expected
+        from datetime import datetime, timedelta, timezone
+
+        from core.scheduler import parse_when
+
+        ist = timezone(timedelta(hours=5, minutes=30))
+        nxt = parse_when("Every Friday at 17:00").next_after(datetime(2026, 12, 14, 8, 0, tzinfo=ist))  # a Monday
+        cron = parse_when("30 9 1 * *").next_after(datetime(2026, 12, 14, 8, 0, tzinfo=ist))
+        ok = nxt == datetime(2026, 12, 18, 17, 0, tzinfo=ist) and cron == datetime(2027, 1, 1, 9, 30, tzinfo=ist)
+        results["scheduler"] = "ok" if ok else f"failed: {nxt} / {cron}"
+        # Backups live under the app's history folder, not inside the workspace (SPEC §20.6)
+        ws = tmp / "ws"
+        ws.mkdir()
+        (ws / "a.txt").write_text("v1")
+        hist = tmp / "appdata" / "history"
+        bsb = Sandbox([str(ws)])
+        bk = BackupService(Database(tmp / "b.db"), bsb, history_root=hist)
+        bctx = ToolContext(sandbox=bsb, backup=bk, settings=settings)
+        r = execute_call(bctx, "write_text_file", {"path": str(ws / "a.txt"), "content": "v2"})
+        ok = r.ok and any(hist.rglob("*")) and not (ws / ".cowork_history").exists()
+        results["backup_location"] = "ok" if ok else f"failed: {r.summary}"
         import langgraph  # noqa: F401
         import langchain_openai  # noqa: F401
         import send2trash  # noqa: F401

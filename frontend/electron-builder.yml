@@ -11,6 +11,8 @@ files:
   - dist-electron/**
   - package.json
 extraResources:
+  - from: build/icon.png
+    to: icon.png
   - from: ../backend/dist/cowork-backend
     to: backend
   - from: ../resources/bin

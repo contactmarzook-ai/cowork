@@ -100,8 +100,55 @@ class AgentService:
                         (tid, title or "New chat", now, now))
         return {"thread_id": tid, "title": title or "New chat", "updated_at": now}
 
-    def list_threads(self) -> list[dict]:
-        return self.db.query("SELECT thread_id,title,created_at,updated_at FROM threads ORDER BY updated_at DESC")
+    def list_threads(self, q: str | None = None) -> list[dict]:
+        """Pinned first, then most recent. ``q`` searches titles and message text (SPEC §20.5)."""
+        cols = "thread_id,title,created_at,updated_at,pinned,source"
+        order = "ORDER BY pinned DESC, updated_at DESC, created_at DESC, rowid DESC"
+        q = (q or "").strip()
+        if not q:
+            rows = self.db.query(f"SELECT {cols} FROM threads {order}")
+        else:
+            self._backfill_search()
+            like = "%" + q.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            rows = self.db.query(f"SELECT {cols} FROM threads WHERE lower(coalesce(title,'')) LIKE ? ESCAPE '\\' "
+                                 f"OR lower(coalesce(search_text,'')) LIKE ? ESCAPE '\\' {order}", (like, like))
+        for r in rows:
+            r["pinned"] = bool(r["pinned"])
+        return rows
+
+    def update_thread(self, tid: str, pinned: bool | None = None, title: str | None = None) -> dict:
+        if not self.db.one("SELECT 1 AS x FROM threads WHERE thread_id=?", (tid,)):
+            raise NotFound(f"Thread {tid} not found")
+        if pinned is not None:
+            self.db.execute("UPDATE threads SET pinned=? WHERE thread_id=?", (int(bool(pinned)), tid))
+        if title is not None and title.strip():
+            self.db.execute("UPDATE threads SET title=? WHERE thread_id=?", (title.strip()[:120], tid))
+        row = self.db.one("SELECT thread_id,title,created_at,updated_at,pinned,source FROM threads WHERE thread_id=?",
+                          (tid,))
+        row["pinned"] = bool(row["pinned"])
+        return row
+
+    def _append_search(self, tid: str, text: str) -> None:
+        if text and text.strip():
+            if self.db.one("SELECT 1 AS x FROM threads WHERE thread_id=? AND search_text IS NULL", (tid,)):
+                self._backfill_one(tid)  # a pre-v1.5 thread: keep its older messages searchable
+            self.db.execute("UPDATE threads SET search_text=substr(coalesce(search_text,'') || char(10) || ?, -65536) "
+                            "WHERE thread_id=?", (text.strip()[:8000], tid))
+
+    def _backfill_one(self, tid: str) -> None:
+        parts = []
+        try:
+            for m in self.get_thread(tid)["messages"]:
+                if m["role"] in ("user", "assistant") and isinstance(m.get("content"), str):
+                    parts.append(m["content"])
+        except Exception:
+            log.debug("backfill failed for %s", tid, exc_info=True)
+        self.db.execute("UPDATE threads SET search_text=? WHERE thread_id=?", ("\n".join(parts)[-65536:], tid))
+
+    def _backfill_search(self) -> None:
+        """Threads from before v1.5 have no search text yet: build it once from their checkpoints."""
+        for r in self.db.query("SELECT thread_id FROM threads WHERE search_text IS NULL"):
+            self._backfill_one(r["thread_id"])
 
     def delete_thread(self, tid: str) -> None:
         self.db.execute("DELETE FROM threads WHERE thread_id=?", (tid,))
@@ -152,7 +199,8 @@ class AgentService:
     # ------------------------------------------------------------------
     # dependencies per run
     # ------------------------------------------------------------------
-    def _deps(self, handle: RunHandle | None, groups: set[str] | None, prompt: str = "") -> AgentDeps:
+    def _deps(self, handle: RunHandle | None, groups: set[str] | None, prompt: str = "",
+              gate_tier2: bool | None = None) -> AgentDeps:
         def make_ctx(call_id: str | None) -> ToolContext:
             return ToolContext(sandbox=self.sandbox, backup=self.backup, settings=self.settings,
                                run_id=handle.run_id if handle else None, thread_id=handle.thread_id if handle else None,
@@ -166,7 +214,8 @@ class AgentService:
 
         return AgentDeps(llm=llm, tools=available_specs(groups), make_ctx=make_ctx, system_prompt=prompt,
                          max_iterations=int(self.settings.get("llm.max_tool_iterations", 15)),
-                         gate_tier2=bool(self.settings.get("hitl.tier2_requires_approval")),
+                         gate_tier2=bool(self.settings.get("hitl.tier2_requires_approval"))
+                         if gate_tier2 is None else gate_tier2,
                          is_cancelled=(lambda: handle.cancel.is_set()) if handle else (lambda: False))
 
     def _progress_cb(self, call_id):
@@ -312,14 +361,20 @@ class AgentService:
             graph.update_state(config, {"messages": msgs, "pending": []}, as_node=node)
 
     def stream_chat(self, tid: str, message: str, context_files: list[str] | None = None,
-                    live_office_context: dict | None = None, display: str | None = None) -> Iterator[str]:
-        """``display``: what the chat shows as the user's message (skills show '▶ <name>', SPEC §15.7)."""
+                    live_office_context: dict | None = None, display: str | None = None,
+                    auto_tier2: bool = False, source: str | None = None) -> Iterator[str]:
+        """``display``: what the chat shows as the user's message (skills show '▶ <name>', SPEC §15.7).
+        ``auto_tier2``: run Tier 2 without asking even if the setting says ask (scheduled runs, SPEC §20.1);
+        Tier 3 always waits for the user. ``source``: chat | skill | schedule (stored on the thread)."""
         if not message or not message.strip():
             raise ValidationFailed("Message is empty")
         self._check_idle(tid)
         context = self._context_info(context_files or [])
         router.endpoint(self.settings, self.llama) if not self.llm_override else None  # fail fast if no model
         self._ensure_thread(tid, display or message)
+        if source:
+            self.db.execute("UPDATE threads SET source=coalesce(source, ?) WHERE thread_id=?", (source, tid))
+        self._append_search(tid, display or message)
         text = message
         if context:
             text = message + "\n\n(Attached files: " + "; ".join(c["path"] for c in context) + ")"
@@ -332,7 +387,8 @@ class AgentService:
             kwargs["live_office"] = live
         human = HumanMessage(content=text, additional_kwargs=kwargs)
         return self._run(tid, {"messages": [human], "pending": [], "iteration": 0}, groups, context,
-                         repair="The user sent a new message instead of answering this request.", live=live)
+                         repair="The user sent a new message instead of answering this request.", live=live,
+                         gate_tier2=False if auto_tier2 else None)
 
     def stream_approve(self, tid: str, approval_id: str, decision: str, edited_args: dict | None = None,
                        comment: str | None = None) -> Iterator[str]:
@@ -371,7 +427,7 @@ class AgentService:
 
     def _run(self, tid: str, graph_input: dict | None, groups: set[str] | None, context: list[dict], *,
              approved: bool = False, overrides: dict | None = None, rejected: list[dict] | None = None,
-             repair: str | None = None, live: dict | None = None) -> Iterator[str]:
+             repair: str | None = None, live: dict | None = None, gate_tier2: bool | None = None) -> Iterator[str]:
         handle = RunHandle("run_" + uuid.uuid4().hex[:10], tid)
         with self._lock:
             if tid in self.active:
@@ -387,7 +443,7 @@ class AgentService:
         def worker() -> None:
             try:
                 self._work(handle, graph_input, groups, context, approved, overrides or {}, rejected or [], repair,
-                           emit, live)
+                           emit, live, gate_tier2)
             except CoworkError as e:
                 emit("error", {"code": e.code, "message": e.message, "recoverable": True})
             except Exception as e:  # LLM/network errors etc.
@@ -415,11 +471,11 @@ class AgentService:
         return gen()
 
     def _work(self, handle: RunHandle, graph_input, groups, context, approved, overrides, rejected, repair, emit,
-              live=None):
+              live=None, gate_tier2: bool | None = None):
         tid = handle.thread_id
         desc = router.describe(self.settings, self.llama)
         emit("run.started", {"model": desc.get("model"), "mode": desc.get("mode")})
-        deps = self._deps(handle, groups, self._prompt(context, groups, live))
+        deps = self._deps(handle, groups, self._prompt(context, groups, live), gate_tier2)
         graph = self._graph(deps)
         config = self._config(tid, approved=approved, overrides=overrides)
         if graph_input is not None and repair:
@@ -484,6 +540,7 @@ class AgentService:
                 final = strip_think(m.content) if isinstance(m.content, str) else str(m.content)
                 break
         outputs = [o for o in outputs if Path(o).exists()]
+        self._append_search(tid, final)
         emit("message.final", {"text": final, "outputs": outputs})
         emit("run.completed", {})
 

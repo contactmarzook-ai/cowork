@@ -19,7 +19,19 @@ CREATE INDEX IF NOT EXISTS ix_op_files_op ON op_files(op_id);
 CREATE TABLE IF NOT EXISTS threads (
   thread_id TEXT PRIMARY KEY, title TEXT, created_at TEXT, updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS schedules (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, skill_id TEXT NOT NULL, workspace_id TEXT,
+  inputs_json TEXT NOT NULL DEFAULT '{}', cron_or_preset TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT, next_run_at TEXT, last_status TEXT, last_thread_id TEXT, created_at TEXT
+);
 """
+
+# columns added after v1.0 (table, column, DDL) — applied with ALTER TABLE when missing
+MIGRATIONS = [
+    ("threads", "pinned", "INTEGER NOT NULL DEFAULT 0"),
+    ("threads", "search_text", "TEXT"),
+    ("threads", "source", "TEXT"),
+]
 
 
 class Database:
@@ -30,6 +42,10 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        for table, col, ddl in MIGRATIONS:
+            cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            if col not in cols:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
 
     def execute(self, sql: str, params: tuple | dict = ()) -> sqlite3.Cursor:
         with self._lock:

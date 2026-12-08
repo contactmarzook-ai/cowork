@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Records the Star Desk product demo (SPEC §17):
-//   demo/cowork-demo.mp4  — 1920×1080, ~50 s, H.264
-//   demo/cowork-demo.gif  — 960 px wide, 12 fps (README)
+//   demo/stardesk-demo.mp4  — 1920×1080, ~50 s, H.264
+//   demo/stardesk-demo.gif  — 960 px wide, 12 fps (README)
 //
 //   cd frontend && npm run record-demo          (needs backend/.venv, Playwright + Chromium, FFmpeg)
 //
@@ -317,8 +317,8 @@ async function main() {
     // 5. encode
     fs.mkdirSync(OUT, { recursive: true });
     const src = path.join(videoDir, webm);
-    const mp4 = path.join(OUT, 'cowork-demo.mp4');
-    const gif = path.join(OUT, 'cowork-demo.gif');
+    const mp4 = path.join(OUT, 'stardesk-demo.mp4');
+    const gif = path.join(OUT, 'stardesk-demo.gif');
     const ss = trimStart.toFixed(2);
     const run = (args) => {
       const r = spawnSync(ffmpeg, ['-y', '-loglevel', 'error', ...args], { stdio: 'inherit' });

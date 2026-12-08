@@ -4,6 +4,8 @@ from __future__ import annotations
 import logging
 import os
 import platform
+import asyncio
+import base64
 import secrets as pysecrets
 import threading
 import time
@@ -21,13 +23,15 @@ from agent.service import AgentService, sse
 from core.db import Database
 from core.errors import CoworkError, NotFound, ValidationFailed
 from core.memory import MemoryStore
+from core.notify import NotificationHub
+from core.scheduler import PRESETS, Scheduler, run_skill_schedule
 from core.skills import SkillStore, draft_from_thread, render as render_skill
 from core.paths import IS_WINDOWS, data_dir, logs_dir
 from core.settings import PROVIDERS, Settings
 from llm import router as llm_router
 from llm.llama_manager import LlamaManager
 from llm.models import ModelManager
-from security.backup import BackupService
+from security.backup import BackupService, default_workspace_key
 from security.sandbox import Sandbox, _norm
 from tools import mcp_client
 from tools import office_live
@@ -37,7 +41,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -48,8 +52,11 @@ class Container:
         d = data or data_dir()
         self.settings = Settings(d / "config.json")
         self.db = Database(d / "cowork.db")
-        self.sandbox = Sandbox(self.settings.workspace_roots)
-        self.backup = BackupService(self.db, self.sandbox)
+        self.clipboard_dir = d / "clipboard_uploads"
+        self.clipboard_dir.mkdir(parents=True, exist_ok=True)
+        self.sandbox = Sandbox(self.settings.workspace_roots, read_only_roots=[str(self.clipboard_dir)])
+        self.backup = BackupService(self.db, self.sandbox, history_root=d / "history",
+                                    workspace_key=self._workspace_key)
         self.llama = LlamaManager(self.settings)
         self.models = ModelManager(self.settings, self.llama)
         load_all_tools()
@@ -66,10 +73,48 @@ class Container:
         self.skills = SkillStore(d / "skills")
         self.memory = MemoryStore(d / "memory")
         self.agent.memory = self.memory
+        self.notify = NotificationHub()
+        self.scheduler = Scheduler(self.db, self.settings,
+                                   lambda sch: run_skill_schedule(self.agent, self.skills, self.settings, sch),
+                                   notify=self.notify, validate=self._validate_schedule)
         self.start_llama = start_llama
         self.server = None  # uvicorn.Server, set by main.py
 
+    def _workspace_key(self, ws: Path) -> str:
+        n = _norm(ws)
+        for w in self.settings.workspaces():
+            try:
+                if _norm(Path(w["path"]).resolve()) == n:
+                    return w["id"]
+            except OSError:
+                continue
+        return default_workspace_key(ws)
+
+    def _validate_schedule(self, rec: dict) -> None:
+        sk = self.skills.skill(rec["skill_id"]) if rec.get("skill_id") else None
+        if sk is None:
+            raise ValidationFailed("Pick a skill for the schedule")
+        if rec.get("workspace_id") and not any(w["id"] == rec["workspace_id"] for w in self.settings.workspaces()):
+            raise ValidationFailed("Unknown workspace")
+        render_skill(sk, rec.get("inputs") or {})  # every input filled (or has a default)
+
+    def clean_clipboard(self, days: int = 7) -> int:
+        cutoff = time.time() - days * 86400
+        n = 0
+        for p in self.clipboard_dir.glob("*"):
+            try:
+                if p.is_file() and p.stat().st_mtime < cutoff:
+                    p.unlink()
+                    n += 1
+            except OSError:
+                pass
+        return n
+
     def startup(self) -> None:
+        try:
+            self.clean_clipboard()
+        except Exception:
+            log.exception("clipboard cleanup failed")
         try:
             added = self.skills.install_builtins()
             if added:
@@ -189,6 +234,38 @@ class MemoryIn(BaseModel):
     text: str
 
 
+class ThreadPatch(BaseModel):
+    pinned: Optional[bool] = None
+    title: Optional[str] = None
+
+
+class ScheduleIn(BaseModel):
+    name: str
+    skill_id: str
+    workspace_id: Optional[str] = None
+    inputs: dict[str, Any] = {}
+    cron_or_preset: str
+    enabled: bool = True
+
+
+class SchedulePatch(BaseModel):
+    name: Optional[str] = None
+    skill_id: Optional[str] = None
+    workspace_id: Optional[str] = None
+    inputs: Optional[dict[str, Any]] = None
+    cron_or_preset: Optional[str] = None
+    enabled: Optional[bool] = None
+
+
+class SchedulerStateIn(BaseModel):
+    paused: bool
+
+
+class ClipboardIn(BaseModel):
+    data_base64: str
+    mime: str = "image/png"
+
+
 class McpConfigIn(BaseModel):
     text: str
 
@@ -263,7 +340,9 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         c.startup()
+        c.scheduler.start()
         yield
+        await c.scheduler.stop()
         c.shutdown()
 
     app = FastAPI(title="Star Desk backend", version=VERSION, lifespan=lifespan)
@@ -483,8 +562,12 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         return c.agent.create_thread(body.title if body else None)
 
     @app.get("/api/chat/threads")
-    def threads():
-        return c.agent.list_threads()
+    def threads(q: Optional[str] = None):
+        return c.agent.list_threads(q)
+
+    @app.patch("/api/chat/threads/{tid}")
+    def patch_thread(tid: str, body: ThreadPatch):
+        return c.agent.update_thread(tid, body.pinned, body.title)
 
     @app.get("/api/chat/threads/{tid}")
     def thread(tid: str):
@@ -597,6 +680,86 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     @app.post("/api/mcp/servers/{sid}/restart")
     def mcp_restart(sid: str):
         return c.mcp.restart(sid)
+
+    # ---------------- schedules (SPEC §20.1) ----------------
+    @app.get("/api/schedules")
+    def schedules_list():
+        skills = {s["id"]: s["name"] for s in c.skills.list()}
+        ws = {w["id"]: w["label"] for w in c.settings.workspaces()}
+        out = []
+        for s in c.scheduler.list():
+            out.append({**s, "skill_name": skills.get(s["skill_id"]), "workspace_label": ws.get(s["workspace_id"])})
+        return JSONResponse(out, headers={"X-Schedules-Paused": "1" if c.scheduler.paused else "0"})
+
+    @app.get("/api/schedules/state")
+    def schedules_state():
+        return {"paused": c.scheduler.paused, "presets": PRESETS, "has_enabled": c.scheduler.has_enabled()}
+
+    @app.put("/api/schedules/state")
+    def schedules_set_state(body: SchedulerStateIn):
+        c.scheduler.set_paused(body.paused)
+        return schedules_state()
+
+    @app.post("/api/schedules")
+    def schedules_create(body: ScheduleIn):
+        return c.scheduler.create(body.model_dump())
+
+    @app.patch("/api/schedules/{sid}")
+    def schedules_patch(sid: str, body: SchedulePatch):
+        return c.scheduler.update(sid, body.model_dump(exclude_none=True))
+
+    @app.delete("/api/schedules/{sid}", status_code=204)
+    def schedules_delete(sid: str):
+        c.scheduler.delete(sid)
+        return Response(status_code=204)
+
+    @app.post("/api/schedules/{sid}/run-now")
+    def schedules_run_now(sid: str):
+        c.scheduler.run_in_background(sid)
+        return {"started": True, "id": sid}
+
+    # ---------------- notifications (SPEC §20.2) ----------------
+    @app.get("/api/notifications")
+    def notifications(after: int = 0):
+        return {"items": c.notify.since(after), "last_id": c.notify.last_id}
+
+    @app.get("/api/events")
+    async def events(after: Optional[int] = None):
+        start = c.notify.last_id if after is None else after
+
+        async def gen():
+            last = start
+            yield sse("hello", {"last_id": last})
+            while True:
+                items = await asyncio.to_thread(c.notify.wait, last, 15.0)
+                if not items:
+                    yield ": ping\n\n"
+                    continue
+                for n in items:
+                    last = max(last, n["id"])
+                    yield sse("notification", n)
+
+        return StreamingResponse(gen(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+    # ---------------- clipboard screenshots (SPEC §20.4) ----------------
+    @app.post("/api/uploads/clipboard")
+    def clipboard_upload(body: ClipboardIn):
+        ext = {"image/png": ".png", "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/webp": ".webp",
+               "image/gif": ".gif", "image/bmp": ".bmp"}.get(body.mime.lower())
+        if not ext:
+            raise ValidationFailed("Only images can be pasted (PNG, JPEG, WebP, GIF, BMP)")
+        try:
+            raw = base64.b64decode(body.data_base64.split(",", 1)[-1], validate=True)
+        except ValueError:
+            raise ValidationFailed("The pasted image could not be read") from None
+        if not raw or len(raw) > 15 * 1024 * 1024:
+            raise ValidationFailed("Pasted images are limited to 15 MB")
+        from datetime import datetime
+
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
+        p = c.clipboard_dir / f"{stamp}{ext}"
+        p.write_bytes(raw)
+        return {"path": str(p), "name": p.name, "bytes": len(raw)}
 
     # ---------------- history ----------------
     @app.get("/api/history")

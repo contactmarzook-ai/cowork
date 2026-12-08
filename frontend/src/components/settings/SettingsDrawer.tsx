@@ -5,6 +5,7 @@ import { useUi } from '../../state/ui';
 import { CloudConfig } from '../common/CloudConfig';
 import { ModelManager } from '../common/ModelManager';
 import { LiveOfficeSettings } from './LiveOfficeSettings';
+import { TraySettings } from './TraySettings';
 import { McpSettings } from './McpSettings';
 import { ThemePicker } from '../layout/ThemeToggle';
 
@@ -205,6 +206,10 @@ export function SettingsDrawer() {
 
               <Section title="Live Office">
                 <LiveOfficeSettings />
+              </Section>
+
+              <Section title="Background & tray">
+                <TraySettings />
               </Section>
 
               <Section title="External tools (MCP)">

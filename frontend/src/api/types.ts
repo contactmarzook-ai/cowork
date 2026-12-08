@@ -16,6 +16,9 @@ export interface CoworkBridge {
   getDesktopPrefs?(): Promise<DesktopPrefs>;
   setDesktopPrefs?(p: Partial<DesktopPrefs>): Promise<DesktopPrefs & { hotkeyError?: string | null }>;
   onOpenThread?(cb: (threadId: string) => void): () => void;
+  // v1.5 tray / schedules
+  schedulesChanged?(): Promise<void>;
+  onSchedulesChanged?(cb: () => void): () => void;
   setTheme?(pref: 'system' | 'light' | 'dark'): Promise<void>;
   quick?: {
     hide(): Promise<void>;
@@ -29,6 +32,10 @@ export interface CoworkBridge {
 export interface DesktopPrefs {
   hotkey: string;
   pill: boolean;
+  /** v1.5: keep running in the system tray when the window is closed; null = automatic (on while schedules exist) */
+  closeToTray?: boolean | null;
+  trayAvailable?: boolean;
+  hasSchedules?: boolean;
 }
 
 export interface OfficeAppInfo {
@@ -229,6 +236,55 @@ export interface ThreadSummary {
   thread_id: string;
   title: string;
   updated_at: string;
+  created_at?: string;
+  pinned?: boolean;
+  /** 'schedule' for threads started by the local scheduler */
+  source?: string | null;
+}
+
+export interface Schedule {
+  id: string;
+  name: string;
+  skill_id: string;
+  skill_name?: string | null;
+  workspace_id: string | null;
+  workspace_label?: string | null;
+  inputs: Record<string, string>;
+  cron_or_preset: string;
+  description: string;
+  enabled: boolean;
+  running: boolean;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  /** ok | needs_approval | missed | running | failed: … */
+  last_status: string | null;
+  last_thread_id: string | null;
+  created_at: string;
+}
+
+export interface ScheduleInput {
+  name: string;
+  skill_id: string;
+  workspace_id: string | null;
+  inputs: Record<string, string>;
+  cron_or_preset: string;
+  enabled: boolean;
+}
+
+export interface SchedulerState {
+  paused: boolean;
+  presets: string[];
+  has_enabled: boolean;
+}
+
+export interface AppNotification {
+  id: number;
+  kind: string;
+  title: string;
+  body: string;
+  thread_id: string | null;
+  created_at: string;
+  schedule_id?: string;
 }
 
 export interface ApprovalAction {
