@@ -77,7 +77,8 @@ def get_chat_model(settings: Settings, llama: LlamaManager, *, streaming: bool =
         **extra,
         model=ep["model"], base_url=ep["base_url"], api_key=ep["api_key"],
         temperature=float(settings.get("llm.temperature", 0.2)), streaming=streaming,
-        use_responses_api=False, max_retries=1, timeout=600 if ep["provider"] == "local" else 120,
+        use_responses_api=False, max_retries=1, stream_usage=True,  # token counts for run metrics (SPEC §24.2)
+        timeout=600 if ep["provider"] == "local" else 120,
         max_tokens=2048 if ep["provider"] == "local" else 4096, default_headers=headers or None,
     )
 

@@ -6,7 +6,19 @@ import { useChat } from '../../state/chat';
 import { initialInputs, useSkills } from '../../state/skills';
 import { useUi } from '../../state/ui';
 
-export function Shell({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+export function Shell({
+  title,
+  onClose,
+  children,
+  wide,
+  xwide,
+}: {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+  wide?: boolean;
+  xwide?: boolean;
+}) {
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-6"
@@ -16,7 +28,7 @@ export function Shell({ title, onClose, children, wide }: { title: string; onClo
       onKeyDown={(e) => e.key === 'Escape' && onClose()}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-xl bg-surface shadow-2xl ${wide ? 'max-w-3xl' : 'max-w-lg'}`}>
+      <div className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-xl bg-surface shadow-2xl ${xwide ? 'max-w-6xl' : wide ? 'max-w-3xl' : 'max-w-lg'}`}>
         <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3">
           <div className="text-base font-semibold text-slate-800">{title}</div>
           <button className="ml-auto rounded px-2 text-lg text-slate-400 hover:bg-slate-100" onClick={onClose} aria-label="Close">

@@ -54,6 +54,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "pii": {"mode": "warn", "contacts": True, "allowed_email_domains": []},
     # offline speech-to-text (SPEC §22.2): installed Whisper model folder name under <models>/whisper
     "audio": {"whisper_model": None},
+    # v1.9 audit log retention (SPEC §24.1)
+    "audit": {"retention_days": 90},
     "brand": {"word_template_path": None, "ppt_template_path": None, "logo_path": None, "email_signature": None},
 }
 
@@ -123,6 +125,15 @@ class Settings:
         pii = patch.get("pii")
         if isinstance(pii, dict) and pii.get("mode") not in (None, "warn", "auto_mask", "off"):
             raise ValidationFailed("pii.mode must be 'warn', 'auto_mask' or 'off'")
+        audit = patch.get("audit")
+        if isinstance(audit, dict) and "retention_days" in audit:
+            try:
+                days = int(audit["retention_days"])
+            except (TypeError, ValueError):
+                raise ValidationFailed("audit.retention_days must be a number of days")
+            if not 1 <= days <= 3650:
+                raise ValidationFailed("Keep the audit log between 1 and 3650 days")
+            audit["retention_days"] = days
         prov = (patch.get("llm", {}) or {}).get("cloud", {}) or {}
         if isinstance(prov, dict) and prov.get("provider") not in (None, *PROVIDERS):
             raise ValidationFailed(f"Unknown provider {prov.get('provider')}")

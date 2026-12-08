@@ -1283,3 +1283,176 @@ A pack is a zip file:
   - **Packs:** export/import round trip, the preview, refusing zip-slip and executables, ignored extras, version gating, and skill conflicts.
   - **Outputs:** origin recording and the refresh stream.
 - `--self-test` adds `hot_folders` (debounce + ignore + fake trigger), `diff` (docx pair → redline runs) and `packs` (round trip + rejecting a `.exe`).
+
+## 24. v1.9 — Observability, Audit Logs & Self-Diagnostics
+
+All of it is local: nothing is sent anywhere. Version **1.9.0**.
+
+### 24.1 Audit log — `backend/core/audit.py`
+
+An append-only `audit_log` table in `cowork.db`:
+- Columns: `id, created_at, run_id, thread_id, source (chat|quick_prompt|skill|schedule|hot_folder|mcp), llm_mode (local|cloud), model, tool, tier, target_paths_json, approval_status (auto|approved|rejected|edited), ok, error_code, duration_ms, summary`.
+- A SQLite trigger refuses every `UPDATE`. Rows are only added, or removed by retention.
+
+**What is recorded** (`agent/service.py`):
+- **Every tool call:**
+  - `target_paths` are the path-like arguments (path, folder, file, dest, src, output…).
+  - `duration_ms` is measured from `tool.call` to `tool.result`.
+  - `error_code` is derived from the failure text: `SANDBOX_VIOLATION`, `NOT_FOUND`, `PERMISSION_DENIED`, `UNKNOWN_TOOL`, `INVALID_ARGS`, `CANCELLED`, `TIMEOUT`, `UNAVAILABLE`, `REJECTED`, `TOOL_FAILED`.
+  - MCP tools are logged with source `mcp`.
+- **Approval decisions:**
+  - approved calls → `approved`;
+  - calls approved with edited args → `edited` (the edited args are the ones audited);
+  - rejected calls → `rejected` (ok = false, `REJECTED`);
+  - everything that ran without asking → `auto`.
+- **Privacy guard (cloud mode):** a `pii_guard` row with categories and counts only, never the values.
+  - auto-mask → `auto`;
+  - **Mask & Send** → `edited`;
+  - **Send Anyway** → `approved`.
+- Quick-Prompt sends `source: "quick_prompt"` on `/api/chat/stream`.
+- Auditing never breaks a run: a failed insert is only logged.
+
+**Retention:** `audit.retention_days` (default 90, 1–3650). Pruning runs at startup and at most hourly when the log is read; run metrics follow the same window.
+
+**API:**
+- `GET /api/audit`
+  - Filters: `from`, `to` (a bare date covers the whole day), `source`, `tool`, `tier`, `ok`, `q` (summary / tool / paths / error code, with LIKE wildcards escaped), `approval_status`, `run_id`, `limit` (≤ 1000), `offset`.
+  - Returns `{items, total, tools, retention_days}`, newest first.
+- `GET /api/audit/export?format=csv|json` takes the same filters and is a download.
+  - The CSV has a UTF-8 BOM for Excel, and cells starting `= + - @` are prefixed with `'`.
+
+### 24.2 Structured observability & Run Inspector — `backend/core/observability.py`
+
+- **JSON-line logs:**
+  - `logs/backend.jsonl` (rotating 5 × 5 MB) is written next to the human-readable `backend.log`.
+  - One object per line: `ts, level, logger, msg`, plus `run_id, thread_id, tool, latency_ms, error_code, source, status, model` where known, and `exc` for tracebacks.
+  - The same secret-redacting filter as `backend.log` applies.
+  - A line is written for every finished tool call and run.
+- **`run_metrics` table**, one row per run:
+  - `model, mode, prompt_tokens, completion_tokens, tokens_estimated, tokens_per_sec, tool_calls_count, retries_count, peak_ram_mb, total_ms, llm_ms, status (completed|paused|cancelled|error), error_trace, timeline_json`.
+  - Token counts come from the model's usage data (`stream_usage` on). Without it, completion tokens are estimated from the streamed text (chars / 4) and flagged `tokens_estimated`.
+  - `tokens_per_sec` = completion tokens / (total − tool time).
+  - `retries_count` counts calls of a tool that already failed earlier in the run.
+  - `peak_ram_mb` is the backend + llama-server RSS, sampled at each tool result.
+- **API:**
+  - `GET /api/diagnostics/runs/{run_id}` → the metrics, plus:
+    - `timeline` (run.started, tool.call, tool.result with latency, approval.required, tool.rejected, run.finished; ≤ 400 entries);
+    - `tools` (per-call latency / ok / error_code);
+    - the run's `audit` rows;
+    - any `error_trace`.
+  - `GET /api/diagnostics/runs` lists recent runs.
+  - `GET /api/diagnostics/stats` → `{tokens_per_sec (mean of the last 5 runs), backend_ram_mb, engine_ram_mb, system_ram_used_pct, system_ram_gb, uptime_s, engine_state, runs_total}`.
+
+### 24.3 Doctor & 1-click fixes — `backend/core/doctor.py`
+
+`GET /api/diagnostics/doctor` returns `{status, checks: [{id, name, status: ok|warn|fail, message, fix_id?, details?}], elapsed_ms}`:
+- Checks run in parallel under a 2.6 s budget.
+- A check that doesn't finish in time reports `warn`, "took too long".
+- Every check is read-only.
+- `?deep=true` also verifies the active model's SHA-256 against the catalog, when the catalog has one.
+
+The checks:
+1. `llama_engine`:
+   - binary present;
+   - a stale `llama.pid` (a PID that isn't this backend's engine) → warn, `restart_llama`;
+   - state `error` → fail, `restart_llama`;
+   - `/health` answers within 1 s.
+   - Online mode → ok, but it still flags a stale PID.
+2. `model_ram_fit`:
+   - The estimated need is the active `.gguf` size × 1.15 plus the KV cache (≈ 1 GB per 16K context for 7B-class, 0.5 GB for smaller models).
+   - Over 90 % of RAM → fail.
+   - Over 60 %, or a ≥ 3.5 GB (7B-class) model on an ≤ 8 GB PC → warn.
+   - Offers `lower_ctx_size` while the context is above 4096.
+3. `model_integrity`:
+   - Every `*.gguf` must start with `GGUF`; otherwise → fail.
+   - Leftover `*.part` files (models and `whisper/`) that are not active downloads → warn, `clean_partial_downloads`.
+4. `db_health`:
+   - `PRAGMA integrity_check` on `cowork.db` and `checkpoints.db` (read-only connections).
+   - **Stuck runs:** among the 100 most recent threads, those whose checkpoint has a next step other than `tools_gated` and that aren't running. Also schedules / hot folders with `last_status = running` that nothing is running. → warn, `clear_stuck_runs`.
+5. `workspaces`:
+   - Every approved folder must exist; otherwise → fail, naming the folder.
+   - OneDrive folders: on Windows, up to 300 files are sampled for online-only attributes (`RECALL_ON_DATA_ACCESS`, `RECALL_ON_OPEN`, `OFFLINE`) → warn with "Always keep on this device".
+6. `outlook_com`:
+   - Email turned off → ok.
+   - Otherwise the Classic Outlook COM probe on the STA thread (status cached for 60 s).
+7. `disk_space`:
+   - Under 1 GB free on the data drive → fail.
+   - Undo backups over the 2 GB cap, or older than the 30-day retention → warn, `prune_old_backups`.
+
+`POST /api/diagnostics/fix/{fix_id}` → `{fix_id, ok, message, report}`; `report` is a fresh Doctor run. The fixes:
+- `restart_llama`: kill the stale PID (only if it is a llama-server), remove `llama.pid`, and restart the engine in local mode.
+- `clean_partial_downloads`: delete orphaned `.part` files; active downloads are kept.
+- `clear_stuck_runs`:
+  - close each stuck thread's dangling tool calls with "Interrupted: Star Desk was closed or stopped during this step." so the chat accepts new messages;
+  - mark stuck schedules / hot folders `failed: interrupted`.
+- `lower_ctx_size`: set `llm.local.ctx_size` to 4096 and restart the engine.
+- `prune_old_backups`: run the backup retention (age + size cap).
+
+Unknown fix → 404.
+
+### 24.4 Redacted support bundle — `backend/core/support_bundle.py`
+
+`POST /api/diagnostics/support-bundle` writes `stardesk-support-<stamp>.zip` in `%TEMP%`. It returns the zip (`application/zip`) with its location in `X-Bundle-Path`. Contents:
+- `doctor.json`;
+- `system_info.json`;
+- `config_sanitized.json`: the config plus `mcp_servers.json` with:
+  - `secrets` values, every MCP `env` / `headers` value and every string under a key that looks secret (key, token, secret, password, auth, credential, cookie, bearer, dpapi) replaced by `<redacted>`;
+  - numeric settings kept;
+- the last 2000 lines of `backend.jsonl` and `llama.log`;
+- the last 20 failed `audit_log` rows (`audit_failed.json`);
+- a README.
+
+**Redaction pass** over every file:
+- `C:\Users\<name>\` and `/home/<name>/` → `<USER>`; the current Windows user name anywhere → `<USER>`.
+- Bearer / API-key / `X-Cowork-Token` values and `sk-…`, `hf_…`, `gh?_…` tokens → `<redacted>`.
+- E-mail addresses → `<EMAIL>`.
+- PAN, Aadhaar, passport, card, IFSC, bank account and phone (reusing `pii_guard.detect`) → `<CATEGORY>`.
+
+No documents are included.
+
+### 24.5 UI
+
+- **Settings → Audit Log:**
+  - the retention setting;
+  - **Open audit log**, a wide modal with:
+    - search;
+    - filters (source, tool, result, tier, from/to dates);
+    - a paged table (time, source, tool, tier, approval, result, duration, summary + paths);
+    - **Export CSV** / **Export JSON**.
+  - Clicking a row with a run opens the **Run Inspector**: metrics (model, tokens, tokens/s, tool calls, retries, peak RAM, total time), the timeline with per-tool latency, and any error trace.
+- **Settings → Diagnostics & Repair:**
+  - a compact live stats bar (tokens/s, engine + backend RAM, uptime), refreshed every 5 s while the drawer is open;
+  - Doctor checks with green / amber / red badges and messages;
+  - a **Fix** button on checks that offer one; the list refreshes from the fix's report;
+  - **Run checks again**;
+  - **Export Support Bundle (.zip)**: shows where it was saved, with **Show in folder**, **Copy path** and **Save a copy…**.
+
+### 24.6 Verification
+
+- **pytest (`tests/test_v19.py`):**
+  - **Audit:**
+    - auto / approved / edited (the edited path is audited) / rejected rows;
+    - the error code for a failed call;
+    - the append-only trigger;
+    - filters, `q`, escaped wildcards, dates;
+    - CSV export (BOM, formula neutralised, UTF-8) and JSON export;
+    - retention and the setting's validation;
+    - privacy-guard rows without values;
+    - the `quick_prompt` source.
+  - **Run metrics:**
+    - completed / paused / error runs;
+    - retries, the timeline and tool latencies;
+    - the Run Inspector API;
+    - JSON-line logs.
+  - **Doctor:**
+    - shape and the < 3 s budget;
+    - time-boxed slow checks;
+    - partial downloads + fix (an active download is kept);
+    - invalid GGUF;
+    - stuck runs + `clear_stuck_runs` (the chat works again; a thread waiting for approval is not stuck);
+    - a stale PID + `restart_llama`;
+    - RAM fit + `lower_ctx_size`;
+    - disk, missing workspace;
+    - `prune_old_backups`.
+  - **Support bundle:** redaction and secret stripping, the file list, the 2000-line tail.
+- `--self-test` adds `doctor` (a full Doctor run on a temporary app + audit CSV export) and `audit_redaction`.

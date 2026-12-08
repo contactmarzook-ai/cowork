@@ -192,6 +192,7 @@ export interface Settings {
   hitl: { tier2_requires_approval: boolean; tier3_requires_approval: boolean };
   /** cloud-mode sensitive data guard (v1.7, SPEC §22.1) */
   pii?: { mode: PiiMode; contacts: boolean; allowed_email_domains: string[] };
+  audit?: { retention_days: number };
   audio?: { whisper_model: string | null };
   [k: string]: unknown;
 }
@@ -490,4 +491,101 @@ export interface BrandKit {
   logo_path: string | null;
   email_signature: string | null;
   exists: { word_template_path: boolean; ppt_template_path: boolean; logo_path: boolean };
+}
+
+// ---- v1.9 audit log & diagnostics (SPEC §24) ----
+export type AuditSource = 'chat' | 'quick_prompt' | 'skill' | 'schedule' | 'hot_folder' | 'mcp';
+export interface AuditRow {
+  id: number;
+  created_at: string;
+  run_id: string | null;
+  thread_id: string | null;
+  source: AuditSource;
+  llm_mode: 'local' | 'cloud' | null;
+  model: string | null;
+  tool: string;
+  tier: number | null;
+  target_paths: string[];
+  approval_status: 'auto' | 'approved' | 'rejected' | 'edited';
+  ok: boolean | null;
+  error_code: string | null;
+  duration_ms: number | null;
+  summary: string;
+}
+export interface AuditPage {
+  items: AuditRow[];
+  total: number;
+  limit: number;
+  offset: number;
+  tools: string[];
+  retention_days: number;
+}
+export interface AuditFilters {
+  q?: string;
+  source?: string;
+  tool?: string;
+  tier?: string;
+  ok?: string;
+  from?: string;
+  to?: string;
+}
+export interface DoctorCheck {
+  id: string;
+  name: string;
+  status: 'ok' | 'warn' | 'fail';
+  message: string;
+  fix_id?: string;
+  details?: Record<string, unknown>;
+}
+export interface DoctorReport {
+  status: 'ok' | 'warn' | 'fail';
+  checks: DoctorCheck[];
+  elapsed_ms: number;
+  checked_at: string;
+}
+export interface EngineStats {
+  tokens_per_sec: number | null;
+  backend_ram_mb: number;
+  engine_ram_mb: number | null;
+  system_ram_used_pct: number;
+  system_ram_gb: number;
+  uptime_s: number;
+  engine_state: string | null;
+  runs_total: number;
+}
+export interface RunTimelineEntry {
+  t_ms: number;
+  event: string;
+  call_id?: string;
+  tool?: string;
+  tier?: number;
+  ok?: boolean;
+  latency_ms?: number;
+  error_code?: string;
+  summary?: string;
+  status?: string;
+  model?: string;
+  mode?: string;
+}
+export interface RunDetail {
+  run_id: string;
+  thread_id: string;
+  source: string | null;
+  model: string | null;
+  mode: string | null;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  tokens_estimated: number;
+  tokens_per_sec: number | null;
+  tool_calls_count: number;
+  retries_count: number;
+  peak_ram_mb: number | null;
+  total_ms: number;
+  llm_ms: number | null;
+  status: string;
+  error_trace: string | null;
+  started_at: string;
+  timeline: RunTimelineEntry[];
+  tools: { call_id: string; tool: string; ok: boolean; latency_ms: number | null; error_code: string | null }[];
+  audit: AuditRow[];
 }

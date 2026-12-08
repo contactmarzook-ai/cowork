@@ -37,6 +37,11 @@ import type {
   PackInstallResult,
   PackManifest,
   PackPreview,
+  AuditFilters,
+  AuditPage,
+  DoctorReport,
+  EngineStats,
+  RunDetail,
 } from './types';
 
 export class ApiError extends Error {
@@ -116,6 +121,19 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
+}
+
+/** A download (blob) plus the response headers — audit exports and the support bundle. */
+async function fetchBlob(method: string, path: string): Promise<{ blob: Blob; headers: Headers }> {
+  const { baseUrl, token } = c();
+  let res: Response;
+  try {
+    res = await fetch(baseUrl + path, { method, headers: { 'X-Cowork-Token': token } });
+  } catch (err) {
+    throw new ApiError(0, 'NETWORK', `Cannot reach the local engine (${String((err as Error).message ?? err)})`);
+  }
+  if (!res.ok) throw await toError(res);
+  return { blob: await res.blob(), headers: res.headers };
 }
 
 async function stream(
@@ -207,6 +225,7 @@ export const api = {
       context_files: string[];
       live_office_context?: LiveOfficeContext | null;
       pii_decision?: PiiDecision;
+      source?: 'chat' | 'quick_prompt';
     },
     onEvent: (event: string, data: any) => void,
     signal?: AbortSignal,
@@ -322,6 +341,19 @@ export const api = {
       if (tid) onThread?.(tid);
     }),
 
+  // v1.9 audit log & diagnostics (SPEC §24)
+  audit: (f: AuditFilters, limit = 50, offset = 0) => request<AuditPage>('GET', `/api/audit${q({ ...f, limit, offset })}`),
+  auditExport: (f: AuditFilters, format: 'csv' | 'json') => fetchBlob('GET', `/api/audit/export${q({ ...f, format })}`),
+  doctor: () => request<DoctorReport>('GET', '/api/diagnostics/doctor'),
+  doctorFix: (fixId: string) =>
+    request<{ fix_id: string; ok: boolean; message: string; report: DoctorReport }>(
+      'POST',
+      `/api/diagnostics/fix/${encodeURIComponent(fixId)}`,
+    ),
+  engineStats: () => request<EngineStats>('GET', '/api/diagnostics/stats'),
+  runDetail: (runId: string) => request<RunDetail>('GET', `/api/diagnostics/runs/${encodeURIComponent(runId)}`),
+  supportBundle: () => fetchBlob('POST', '/api/diagnostics/support-bundle'),
+
   diff: (op_id: string) => request<Preview>('GET', `/api/history/${encodeURIComponent(op_id)}/diff`),
 };
 
@@ -350,6 +382,24 @@ export const native = {
     return (f as File & { path?: string }).path ?? '';
   },
 };
+
+/** Hand a blob to the browser's / Electron's save dialog. */
+export function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** File name from a Content-Disposition header. */
+export function fileNameFrom(headers: Headers, fallback: string): string {
+  const m = /filename="?([^";]+)"?/i.exec(headers.get('content-disposition') ?? '');
+  return m ? m[1] : fallback;
+}
 
 export function errMsg(e: unknown): string {
   if (e instanceof ApiError) return e.message;

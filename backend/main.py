@@ -33,6 +33,10 @@ def setup_logging(verbose: bool = False) -> None:
     fh.setFormatter(fmt)
     fh.addFilter(RedactFilter())
     root.addHandler(fh)
+    # structured twin for diagnostics (SPEC §24.2): backend.jsonl, 5 × 5 MB
+    from core.observability import setup_jsonl
+
+    setup_jsonl(logs_dir()).addFilter(RedactFilter())
     if sys.stderr is not None:
         sh = logging.StreamHandler()
         sh.setFormatter(fmt)
@@ -350,6 +354,21 @@ def self_test() -> int:
             refused = True
         ok = inst["skills"] == ["weekly-status-deck"] and refused
         results["packs"] = "ok" if ok else f"failed: {inst} refused={refused}"
+        # v1.9 (SPEC §24): quick Doctor run, audit log + CSV export, support-bundle redaction
+        from api.app import Container as _Container
+        from core.support_bundle import redact as _redact
+
+        dc = _Container(data=tmp / "doctor_app", start_llama=False)
+        rep = dc.doctor.run()
+        dc.agent.audit.record(tool="self_test", tier=1, paths=["C:/w/a.xlsx"], summary="=1+1")
+        csv_bytes = dc.agent.audit.export("csv")[0].decode("utf-8")
+        ok = len(rep["checks"]) == 7 and rep["elapsed_ms"] < 3000 and "self_test" in csv_bytes and "'=1+1" in csv_bytes
+        results["doctor"] = "ok" if ok else f"failed: {[(x['id'], x['status']) for x in rep['checks']]}"
+        red = _redact(r"C:\Users\jdoe\Desktop\a.xlsx jdoe@corp.com ABCPE1234F Bearer sk-abcdefghijkl")
+        results["audit_redaction"] = "ok" if not any(x in red for x in ("jdoe", "corp.com", "ABCPE", "sk-abc")) \
+            else f"failed: {red}"
+        dc.shutdown()
+        dc.db.close()
         import langgraph  # noqa: F401
         import langchain_openai  # noqa: F401
         import fastembed  # noqa: F401  (v1.6 RAG: ONNX embedding runtime bundled)

@@ -13,5 +13,6 @@ each in its own work session. The next session is scheduled only after the previ
 | Icon: golden glowing sparkle star (after v1.9) | [icon.md](icon.md) | queued |
 | Live Meeting Recorder & Auto-MoM (after the icon) | [meeting-recorder.md](meeting-recorder.md) | queued |
 | Deterministic Flows, Step-Flow Editor, HITL Checkpoints & Low-RAM (after the meeting recorder; stop with test results) | [flows.md](flows.md) | queued |
+| Startup splash screen & slow-start handling (after Flows) | [splash.md](splash.md) | queued |
 
 When a version ships, its row becomes `done (<commit>)`.

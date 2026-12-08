@@ -16,7 +16,7 @@ from typing import Any, Optional
 import psutil
 from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from agent.service import AgentService, sse
@@ -42,7 +42,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -51,6 +51,8 @@ class Container:
 
     def __init__(self, data: Path | None = None, start_llama: bool = True):
         d = data or data_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        self.data_path = d
         self.settings = Settings(d / "config.json")
         self.db = Database(d / "cowork.db")
         self.clipboard_dir = d / "clipboard_uploads"
@@ -96,6 +98,10 @@ class Container:
 
         self.rag = rag.RagIndex(self.db, self.settings)
         rag.set_index(self.rag)
+        from core.doctor import Doctor
+
+        self.doctor = Doctor(self)  # SPEC §24.3
+        self._audit_pruned_at = 0.0
         self.start_llama = start_llama
         self.server = None  # uvicorn.Server, set by main.py
 
@@ -149,6 +155,7 @@ class Container:
                 log.info("installed built-in skills: %s", ", ".join(added))
         except Exception:
             log.exception("built-in skills could not be installed")
+        self.prune_audit()
         try:
             self.backup.prune()
             office_live.prune_snapshots()
@@ -163,6 +170,19 @@ class Container:
             self.rag.refresh_enabled()  # opted-in folders: one incremental pass, later, in the background
         else:
             self.llama.state = "mock"
+
+    def prune_audit(self) -> None:
+        """Retention (SPEC §24.1): at startup, then at most hourly when the log is read."""
+        if time.time() - self._audit_pruned_at < 3600:
+            return
+        self._audit_pruned_at = time.time()
+        try:
+            n = self.agent.audit.prune()
+            self.agent.metrics.prune(self.agent.audit.retention_days())
+            if n:
+                log.info("audit log: pruned %s row(s)", n)
+        except Exception:
+            log.exception("audit prune failed")
 
     def shutdown(self) -> None:
         self.rag.stop()
@@ -231,6 +251,7 @@ class ChatIn(BaseModel):
     context_files: list[str] = []
     live_office_context: Optional[dict[str, Any]] = None
     pii_decision: Optional[str] = None  # answer to a pii.review event: mask | send (SPEC §22.1)
+    source: Optional[str] = None  # chat | quick_prompt (audit log, SPEC §24.1)
 
 
 class ApproveIn(BaseModel):
@@ -429,7 +450,7 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     app = FastAPI(title="Star Desk backend", version=VERSION, lifespan=lifespan)
     app.state.c = c
     app.state.token = tok
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], expose_headers=["X-Thread-Id"],
+    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], expose_headers=["X-Thread-Id", "X-Bundle-Path"],
                        allow_credentials=False)
 
     @app.middleware("http")
@@ -472,6 +493,60 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
 
         threading.Thread(target=later, daemon=True).start()
         return {"ok": True}
+
+    # ---------------- audit log & diagnostics (SPEC §24) ----------------
+    def _audit_filters(request: Request) -> dict:
+        qp = request.query_params
+        return {k: qp.get(k) for k in ("from", "to", "source", "tool", "tier", "ok", "q", "approval_status", "run_id")
+                if qp.get(k) not in (None, "")}
+
+    @app.get("/api/audit")
+    def audit_list(request: Request, limit: int = 100, offset: int = 0):
+        c.prune_audit()
+        try:
+            return {**c.agent.audit.query(limit=limit, offset=offset, **_audit_filters(request)),
+                    "tools": c.agent.audit.tools(), "retention_days": c.agent.audit.retention_days()}
+        except ValueError as e:
+            raise ValidationFailed(f"Bad filter: {e}")
+
+    @app.get("/api/audit/export")
+    def audit_export(request: Request, format: str = "csv"):
+        data, media, name = c.agent.audit.export(format, **_audit_filters(request))
+        return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.get("/api/diagnostics/doctor")
+    def diag_doctor(deep: bool = False):
+        rep_ = c.doctor.run()
+        if deep:  # optional SHA-256 of the active model (slow; outside the 3 s budget)
+            rep_["checks"] = [c.doctor.check_model_integrity(deep=True) if x["id"] == "model_integrity" else x
+                              for x in rep_["checks"]]
+        return rep_
+
+    @app.post("/api/diagnostics/fix/{fix_id}")
+    def diag_fix(fix_id: str):
+        out = c.doctor.fix(fix_id)
+        out["report"] = c.doctor.run()
+        return out
+
+    @app.get("/api/diagnostics/stats")
+    def diag_stats():
+        return c.agent.metrics.engine_stats(c.llama)
+
+    @app.get("/api/diagnostics/runs")
+    def diag_runs(limit: int = 20, thread_id: Optional[str] = None):
+        return c.agent.metrics.recent(max(1, min(limit, 200)), thread_id)
+
+    @app.get("/api/diagnostics/runs/{run_id}")
+    def diag_run(run_id: str):
+        return c.agent.metrics.detail(run_id, c.agent.audit)
+
+    @app.post("/api/diagnostics/support-bundle")
+    def diag_bundle():
+        from core import support_bundle
+
+        path = support_bundle.build(c, c.doctor.run(), system_info())
+        return FileResponse(path, media_type="application/zip", filename=path.name,
+                            headers={"X-Bundle-Path": str(path)})
 
     # ---------------- onboarding ----------------
     @app.get("/api/onboarding/status")
@@ -721,7 +796,8 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     def chat_stream(body: ChatIn):
         tid = body.thread_id or c.agent.create_thread()["thread_id"]
         gen = c.agent.stream_chat(tid, body.message, body.context_files, body.live_office_context,
-                                  pii_decision=body.pii_decision)
+                                  pii_decision=body.pii_decision,
+                                  source="quick_prompt" if body.source == "quick_prompt" else "chat")
         return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Thread-Id": tid})
 
     # ---------------- refreshable outputs (SPEC §23.4) ----------------

@@ -17,7 +17,9 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 from agent.graph import GATED, AgentDeps, build_graph, select_tools
 from agent.prompts import system_prompt
+from core.audit import AuditLog, error_code_for, target_paths
 from core.db import Database
+from core.observability import Metrics, RunRecorder
 from core.errors import Conflict, CoworkError, NotFound, ValidationFailed
 from core.settings import Settings
 from llm import router
@@ -27,7 +29,7 @@ from security import pii_guard as pii
 from security.backup import BackupService, now_iso
 from security.sandbox import Sandbox
 from tools import outlook as outlook_mod
-from tools.base import Classified, ToolContext, available_specs, describe_call
+from tools.base import REGISTRY, Classified, ToolContext, available_specs, describe_call
 
 log = logging.getLogger(__name__)
 HEARTBEAT_S = 15
@@ -42,6 +44,10 @@ class RunHandle:
     run_id: str
     thread_id: str
     cancel: threading.Event = field(default_factory=threading.Event)
+    # SPEC §24: which pending calls the user approved / approved with edits (resumed runs), and the run recorder
+    approved_ids: set = field(default_factory=set)
+    edited_ids: set = field(default_factory=set)
+    rec: RunRecorder | None = None
 
 
 class _DeltaFilter:
@@ -90,6 +96,23 @@ class AgentService:
         self._lock = threading.Lock()
         self.llm_override: Callable[[], Any] | None = None  # tests
         self.memory = None  # core.memory.MemoryStore, wired by the app (SPEC §15.8)
+        self.audit = AuditLog(db, settings)  # SPEC §24.1
+        self.metrics = Metrics(db)  # SPEC §24.2
+
+    def _source(self, tid: str) -> str:
+        r = self.db.one("SELECT source FROM threads WHERE thread_id=?", (tid,))
+        return (r or {}).get("source") or "chat"
+
+    def _audit_pii(self, tid: str, run_id: str | None, action: str, items: dict | list, total: int) -> None:
+        """Cloud-mode privacy guard actions (SPEC §22.1) go to the audit log: auto | approved | edited."""
+        desc = router.describe(self.settings, self.llama)
+        labels = ", ".join(i["label"] if isinstance(i, dict) else str(i) for i in items) if items else ""
+        text = {"auto": f"Masked {total} sensitive item(s) before sending online",
+                "edited": f"You chose Mask & Send: {total} sensitive item(s) masked",
+                "approved": f"You chose Send Anyway: {total} sensitive item(s) sent unmasked"}[action]
+        self.audit.record(tool="pii_guard", run_id=run_id, thread_id=tid, source=self._source(tid),
+                          llm_mode=desc.get("mode"), model=desc.get("model"), tier=None, approval_status=action,
+                          ok=True, summary=f"{text}{f' ({labels})' if labels else ''}")
 
     # ------------------------------------------------------------------
     # threads
@@ -479,6 +502,12 @@ class AgentService:
                     return self._pii_review(tid, findings)
                 if warn and pii_decision == "send":
                     self._vault(tid).allow(f.value for f in findings)
+                if warn and pii_decision in ("send", "mask"):
+                    self._ensure_thread(tid, display or message)
+                    if source:
+                        self.db.execute("UPDATE threads SET source=coalesce(source, ?) WHERE thread_id=?", (source, tid))
+                    self._audit_pii(tid, None, "approved" if pii_decision == "send" else "edited",
+                                    pii.labels(_count(findings)), len(findings))
         self._ensure_thread(tid, display or message)
         if source:
             self.db.execute("UPDATE threads SET source=coalesce(source, ?) WHERE thread_id=?", (source, tid))
@@ -515,7 +544,8 @@ class AgentService:
             overrides = {k: v for k, v in (edited_args or {}).items() if k in ids and isinstance(v, dict)}
             groups, context = self._resume_scope(tid)
             return self._run(tid, None, groups, context, approved=True, overrides=overrides,
-                             live=self._last_kwargs(tid).get("live_office"))
+                             live=self._last_kwargs(tid).get("live_office"),
+                             approved_ids=ids - set(overrides), edited_ids=set(overrides))
         if decision != "reject":
             raise ValidationFailed("decision must be 'approve' or 'reject'")
         note = "User rejected this action" + (f": {comment}" if comment else "") + \
@@ -523,7 +553,8 @@ class AgentService:
         msgs = [ToolMessage(content=json.dumps({"ok": False, "summary": note}), tool_call_id=p["id"], name=p["name"],
                             status="error") for p in pending]
         graph.update_state(config, {"messages": msgs, "pending": []}, as_node=GATED)
-        rejected = [{"call_id": p["id"], "tool": p["name"]} for p in pending]
+        rejected = [{"call_id": p["id"], "tool": p["name"], "tier": p.get("tier"), "args": p.get("args")}
+                    for p in pending]
         groups, context = self._resume_scope(tid)
         return self._run(tid, None, groups, context, rejected=rejected, live=self._last_kwargs(tid).get("live_office"))
 
@@ -536,8 +567,10 @@ class AgentService:
 
     def _run(self, tid: str, graph_input: dict | None, groups: set[str] | None, context: list[dict], *,
              approved: bool = False, overrides: dict | None = None, rejected: list[dict] | None = None,
-             repair: str | None = None, live: dict | None = None, gate_tier2: bool | None = None) -> Iterator[str]:
-        handle = RunHandle("run_" + uuid.uuid4().hex[:10], tid)
+             repair: str | None = None, live: dict | None = None, gate_tier2: bool | None = None,
+             approved_ids: set | None = None, edited_ids: set | None = None) -> Iterator[str]:
+        handle = RunHandle("run_" + uuid.uuid4().hex[:10], tid, approved_ids=approved_ids or set(),
+                           edited_ids=edited_ids or set())
         with self._lock:
             if tid in self.active:
                 raise Conflict("This chat is still working.")
@@ -554,10 +587,16 @@ class AgentService:
                 self._work(handle, graph_input, groups, context, approved, overrides or {}, rejected or [], repair,
                            emit, live, gate_tier2)
             except CoworkError as e:
+                if handle.rec:
+                    handle.rec.finish("error", error_trace=f"{e.code}: {e.message}")
                 emit("error", {"code": e.code, "message": e.message, "recoverable": True})
             except Exception as e:  # LLM/network errors etc.
-                log.exception("run failed")
+                log.exception("run failed", extra={"run_id": handle.run_id, "thread_id": tid, "error_code": "RUN_FAILED"})
                 err = router.wrap_llm_error(e)
+                if handle.rec:
+                    import traceback
+
+                    handle.rec.finish("error", error_trace=f"{err.code}: {err.message}\n\n{traceback.format_exc()[-6000:]}")
                 emit("error", {"code": err.code, "message": err.message, "recoverable": True})
             finally:
                 with self._lock:
@@ -584,12 +623,29 @@ class AgentService:
         tid = handle.thread_id
         desc = router.describe(self.settings, self.llama)
         emit("run.started", {"model": desc.get("model"), "mode": desc.get("mode")})
+        source = self._source(tid)
+        rec = handle.rec = self.metrics.recorder(handle.run_id, tid, source, desc.get("model"), desc.get("mode"),
+                                                 llama_pid=lambda: self.llama.proc.pid if self.llama.proc else None)
+        rec.add("run.started", model=desc.get("model"), mode=desc.get("mode"), resumed=graph_input is None)
+        calls: dict[str, dict] = {}
+
+        def audit_tool(cid: str, tool: str, ok: bool, summary: str, latency: int | None, approval: str,
+                       tier=None, args=None) -> None:
+            c = calls.get(cid, {})
+            spec = REGISTRY.get(tool)
+            is_mcp = tool.startswith("mcp_") or (spec is not None and spec.group.startswith("mcp:"))
+            self.audit.record(tool=tool, run_id=handle.run_id, thread_id=tid, source="mcp" if is_mcp else source,
+                              llm_mode=desc.get("mode"), model=desc.get("model"), tier=tier or c.get("tier"),
+                              paths=target_paths(args if args is not None else c.get("args")),
+                              approval_status=approval, ok=ok, error_code=None if ok else error_code_for(summary),
+                              duration_ms=latency, summary=summary)
         guard = self._guard(tid)
         deps = self._deps(handle, groups, self._prompt(context, groups, live), gate_tier2, guard)
         graph = self._graph(deps)
         config = self._config(tid, approved=approved, overrides=overrides)
         if graph_input is not None and repair:
             self._repair(graph, self._config(tid), repair)
+        before = len((graph.get_state(self._config(tid)).values or {}).get("messages", []))
         plan: list[dict] = []
         outputs: list[str] = []
 
@@ -600,6 +656,8 @@ class AgentService:
             emit("step.updated", {"step_id": step_id, "status": status})
 
         for r in rejected:
+            audit_tool(r["call_id"], r["tool"], False, "Rejected by you", None, "rejected", r.get("tier"), r.get("args"))
+            rec.add("tool.rejected", call_id=r["call_id"], tool=r["tool"])
             emit("tool.result", {"call_id": r["call_id"], "tool": r["tool"], "ok": False, "summary": "Rejected by you",
                                  "preview": None, "op_id": None, "outputs": []})
             emit("step.updated", {"step_id": r["call_id"], "status": "skipped"})
@@ -615,6 +673,7 @@ class AgentService:
                 if meta.get("langgraph_node") != "agent":
                     continue
                 if isinstance(msg, (AIMessageChunk, AIMessage)) and isinstance(msg.content, str) and msg.content:
+                    rec.streamed_chars += len(msg.content)
                     out = dfilter.push(meta.get("langgraph_step"), msg.content)
                     if out and unmasker:
                         out = unmasker.push(out)
@@ -627,30 +686,55 @@ class AgentService:
                         plan.append({**s, "status": "pending"})
                     emit("plan", {"steps": [dict(s) for s in plan]})
                 elif kind == "tool.call":
+                    calls[chunk["call_id"]] = {"tier": chunk.get("tier"), "args": chunk.get("args")}
+                    rec.tool_started(chunk["call_id"], chunk["tool"], chunk.get("tier"), chunk.get("summary"))
                     emit("tool.call", {k: v for k, v in chunk.items() if k != "type"})
                     set_status(chunk["call_id"], "running")
                 elif kind == "tool.progress":
                     emit("tool.progress", {k: v for k, v in chunk.items() if k != "type"})
                 elif kind == "tool.result":
+                    cid = chunk["call_id"]
+                    code = None if chunk["ok"] else error_code_for(chunk.get("summary"))
+                    latency = rec.tool_finished(cid, chunk["tool"], chunk["ok"], chunk.get("summary"), code)
+                    audit_tool(cid, chunk["tool"], chunk["ok"], chunk.get("summary") or "", latency,
+                               "edited" if cid in handle.edited_ids else
+                               "approved" if cid in handle.approved_ids else "auto")
                     emit("tool.result", {k: v for k, v in chunk.items() if k != "type"})
                     set_status(chunk["call_id"], "done" if chunk["ok"] else "failed")
                     for o in chunk.get("outputs") or []:
                         if o not in outputs:
                             outputs.append(o)
         state = graph.get_state(self._config(tid))
+
+        def finish(status: str) -> None:
+            usage_in = usage_out = 0
+            seen = False
+            for m in (state.values or {}).get("messages", [])[before:]:
+                um = getattr(m, "usage_metadata", None) if isinstance(m, AIMessage) else None
+                if um:
+                    seen = True
+                    usage_in += int(um.get("input_tokens") or 0)
+                    usage_out += int(um.get("output_tokens") or 0)
+            rec.finish(status, prompt_tokens=usage_in if seen else None, completion_tokens=usage_out if seen else None)
+
         def masked_notice() -> None:  # sent after the answer so the streamed bubble stays one bubble
             if guard and guard.masked:
                 emit("pii.masked", {"items": pii.labels(guard.masked), "total": sum(guard.masked.values())})
+                self._audit_pii(tid, handle.run_id, "auto", pii.labels(guard.masked), sum(guard.masked.values()))
 
         if cancelled:
             self._repair(graph, self._config(tid), "Cancelled by user.")
             emit("message.final", {"text": "Stopped.", "outputs": outputs, "cancelled": True})
             masked_notice()
+            finish("cancelled")
             emit("run.completed", {"cancelled": True})
             return
         if state.next and GATED in state.next:
             masked_notice()
-            emit("approval.required", self._approval_payload(tid, state))
+            payload = self._approval_payload(tid, state)
+            rec.add("approval.required", tools=[a.get("tool") for a in payload["actions"]], tier=payload["tier"])
+            finish("paused")
+            emit("approval.required", payload)
             emit("run.paused", {"reason": "approval"})
             return
         final = ""
@@ -664,6 +748,7 @@ class AgentService:
         self._append_search(tid, final)
         emit("message.final", {"text": final, "outputs": outputs})
         masked_notice()
+        finish("completed")
         emit("run.completed", {})
 
 
@@ -677,3 +762,10 @@ def _clean_live(live: dict | None) -> dict | None:
         if v is not None and isinstance(v, (str, int)):
             out[k] = str(v)[:200]
     return out if out.get("app") in ("excel", "powerpoint", "word", "outlook") else None
+
+
+def _count(findings: list) -> dict:
+    out: dict = {}
+    for f in findings:
+        out[f.category] = out.get(f.category, 0) + 1
+    return out

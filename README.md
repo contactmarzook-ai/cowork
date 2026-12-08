@@ -137,6 +137,18 @@ Run any skill on a schedule from the left pane: **Every weekday at 09:00**, **Ev
 |---|---|---|
 | ![](docs/screenshots/49-schedules-triggers-refresh.png) | ![](docs/screenshots/51-role-pack-import.png) | ![](docs/screenshots/50-compare-documents-dark.png) |
 
+### Audit log, diagnostics and one-click repair (v1.9)
+
+- **Audit log:** Settings → Audit Log → **Open audit log**. Every tool the assistant ran is listed: when, from where (chat, Quick-Prompt, skill, schedule, hot folder, MCP), the files it touched, its safety tier, whether you approved, edited or rejected it, the result and how long it took. Privacy-guard decisions are listed too. Filter by date, source, tool, tier or result, search the text, and **Export CSV / JSON**. Entries can't be changed afterwards; they are kept 90 days by default (Settings → Audit Log → Keep for).
+- **Run Inspector:** click any row to see the whole run: model, total and model time, tokens in / out, speed, tool calls and retries, peak memory, and a step-by-step timeline with each tool's result and error code.
+- **Diagnostics & Repair:** Settings → Diagnostics & Repair shows live speed, memory and uptime, then runs seven health checks in under 3 seconds: local AI engine, model fits in memory, model files, databases & runs, approved folders, Classic Outlook, disk space & backups. Problems come with a one-click fix: **Restart engine**, **Remove leftovers** (unfinished downloads), **Unlock runs** (runs stuck after a crash), **Use less memory** (smaller context) and **Clean old backups**.
+- **Support bundle:** **Export Support Bundle (.zip)** gathers the checks, system info, settings and recent logs for IT. API keys are removed; user names, e-mail addresses and ID numbers are masked. No documents are included.
+- Logs are also written as JSON lines (`logs\backend.jsonl`, 5 files × 5 MB) with the run, chat, tool, time taken and error code on each line.
+
+| Audit log | Run Inspector (dark) | Diagnostics & Repair (dark) |
+|---|---|---|
+| ![](docs/screenshots/53-audit-log.png) | ![](docs/screenshots/54-run-inspector-dark.png) | ![](docs/screenshots/55-diagnostics-dark.png) |
+
 ## How it works
 
 ```
@@ -164,7 +176,7 @@ backend/            Python 3.11 sidecar
   core/             settings, paths, db, errors · skills.py (playbooks) · memory.py (workspace notes)
                     scheduler.py · hot_folders.py (v1.8 watch folders) · packs.py (v1.8 .stardesk-pack)
   skills_builtin/   the 5 built-in skills (copied to %APPDATA%\StarDesk\skills on first start)
-  tests/            pytest suite (280 tests) + fake llama-server
+  tests/            pytest suite (297 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge
@@ -228,5 +240,6 @@ It needs `backend/.venv`, Playwright with Chromium, and FFmpeg on `PATH`. The sc
 - Meeting transcripts are cached in `%APPDATA%\StarDesk\transcripts\` and speech models live in `%APPDATA%\StarDesk\models\whisper\`; audio never leaves the PC.
 - In online mode the privacy guard keeps a per-chat placeholder map (`[PAN_1]` → value) in `cowork.db` so answers can show real values; it is deleted with the chat.
 - Pasted screenshots are saved in `%APPDATA%\StarDesk\clipboard_uploads\` and deleted after 7 days.
+- The audit log and per-run metrics live in `cowork.db` (audit entries kept 90 days by default, adjustable 1–3650). Support bundles are written to your temp folder with secrets and personal details removed.
 - API keys are encrypted with Windows DPAPI for your user account.
 - In offline mode nothing leaves the PC. There is no telemetry.

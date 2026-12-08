@@ -12,6 +12,8 @@ import { SearchSettings } from './SearchSettings';
 import { McpSettings } from './McpSettings';
 import { PrivacySettings } from './PrivacySettings';
 import { RolePacks } from './RolePacks';
+import { AuditLogSettings } from './AuditLogSettings';
+import { DiagnosticsSettings } from './DiagnosticsSettings';
 import { ThemePicker } from '../layout/ThemeToggle';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -292,6 +294,14 @@ export function SettingsDrawer() {
                   </span>
                   <input type="checkbox" className="h-4 w-4" checked disabled />
                 </label>
+              </Section>
+
+              <Section title="Audit Log">
+                <AuditLogSettings settings={settings} patch={patch} />
+              </Section>
+
+              <Section title="Diagnostics & Repair">
+                <DiagnosticsSettings />
               </Section>
             </>
           )}

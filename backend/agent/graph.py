@@ -233,7 +233,8 @@ def build_graph(deps: AgentDeps, checkpointer):
         calls = []
         for tc in (ai.tool_calls if not final_only else []):
             calls.append({**tc, "id": tc.get("id") or "call_" + uuid.uuid4().hex[:12]})
-        ai = AIMessage(content=content, tool_calls=calls, id=ai.id or None)
+        usage = getattr(ai, "usage_metadata", None)  # token counts for run metrics (SPEC §24.2)
+        ai = AIMessage(content=content, tool_calls=calls, id=ai.id or None, usage_metadata=usage or None)
         ctx = deps.make_ctx(None)
         pending = [classify_call(ctx, c["id"], c["name"], c["args"]).to_dict() for c in calls]
         if pending:

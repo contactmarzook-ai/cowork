@@ -153,7 +153,7 @@ export function QuickPrompt() {
     const files = images.map((i) => i.path);
     setImages([]);
     await run((signal) =>
-      api.chatStream({ thread_id: id, message: t, context_files: files, live_office_context: live }, onEvent, signal),
+      api.chatStream({ thread_id: id, message: t, context_files: files, live_office_context: live, source: 'quick_prompt' }, onEvent, signal),
     );
   };
 
