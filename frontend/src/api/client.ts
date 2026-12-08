@@ -24,6 +24,8 @@ import type {
   ScheduleInput,
   SchedulerState,
   AppNotification,
+  RagStatus,
+  BrandKit,
   TreeNode,
   Workspace,
 } from './types';
@@ -259,6 +261,14 @@ export const api = {
     stream('GET', '/api/events', undefined, onEvent, signal),
   uploadClipboard: (data_base64: string, mime: string) =>
     request<{ path: string; name: string; bytes: number }>('POST', '/api/uploads/clipboard', { data_base64, mime }),
+
+  // semantic search index + Brand Kit (v1.6)
+  ragStatus: () => request<RagStatus>('GET', '/api/rag/status'),
+  ragIndex: (wsId: string) => request<RagStatus>('POST', `/api/rag/workspaces/${encodeURIComponent(wsId)}/index`),
+  ragRemove: (wsId: string) => request<RagStatus>('DELETE', `/api/rag/workspaces/${encodeURIComponent(wsId)}`),
+  ragCancel: () => request<RagStatus>('POST', '/api/rag/cancel'),
+  brand: () => request<BrandKit>('GET', '/api/brand'),
+  setBrand: (patch: Partial<Omit<BrandKit, 'exists'>>) => request<BrandKit>('PUT', '/api/brand', patch),
 
   diff: (op_id: string) => request<Preview>('GET', `/api/history/${encodeURIComponent(op_id)}/diff`),
 };

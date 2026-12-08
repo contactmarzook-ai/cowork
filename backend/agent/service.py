@@ -201,16 +201,17 @@ class AgentService:
     # ------------------------------------------------------------------
     def _deps(self, handle: RunHandle | None, groups: set[str] | None, prompt: str = "",
               gate_tier2: bool | None = None) -> AgentDeps:
-        def make_ctx(call_id: str | None) -> ToolContext:
-            return ToolContext(sandbox=self.sandbox, backup=self.backup, settings=self.settings,
-                               run_id=handle.run_id if handle else None, thread_id=handle.thread_id if handle else None,
-                               call_id=call_id, cancel=handle.cancel if handle else None,
-                               progress_cb=self._progress_cb(call_id))
-
         def llm():
             if self.llm_override:
                 return self.llm_override()
             return router.get_chat_model(self.settings, self.llama)
+
+        def make_ctx(call_id: str | None) -> ToolContext:
+            # extras["llm"]: tools that need the model themselves (batch_process_folder, SPEC §21.1)
+            return ToolContext(sandbox=self.sandbox, backup=self.backup, settings=self.settings,
+                               run_id=handle.run_id if handle else None, thread_id=handle.thread_id if handle else None,
+                               call_id=call_id, cancel=handle.cancel if handle else None,
+                               progress_cb=self._progress_cb(call_id), extras={"llm": llm})
 
         return AgentDeps(llm=llm, tools=available_specs(groups), make_ctx=make_ctx, system_prompt=prompt,
                          max_iterations=int(self.settings.get("llm.max_tool_iterations", 15)),

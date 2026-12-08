@@ -119,7 +119,7 @@ function ToolBadge({ it }: { it: Extract<ChatItem, { kind: 'tool' }> }) {
         </button>
         {it.status === 'running' && typeof it.pct === 'number' && (
           <div className="mx-2.5 mb-1.5 h-1 overflow-hidden rounded bg-slate-100">
-            <div className="h-full bg-indigo-500 transition-all" style={{ width: `${Math.min(100, it.pct)}%` }} />
+            <div className="h-full bg-indigo-500 transition-all" style={{ width: `${Math.min(100, Math.max(0, it.pct <= 1 ? it.pct * 100 : it.pct))}%` }} />
           </div>
         )}
         {open && (

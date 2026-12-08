@@ -51,6 +51,14 @@ GROUP_KEYWORDS: dict[str, tuple[str, str]] = {
     "ppt": (r"powerpoint|pptx|potx|\bppt\b|slides?|deck|presentation", r"\bpitch\b|keynote"),
     "archive": (r"\bzip\b|\.zip|unzip|archive", r"compress|bundle"),
     "outlook": (r"outlook|e-?mails?|\bmail\b|inbox", r"drafts?\b|\bsend\b|attachments?|reply|sender|forward"),
+    "batch": (r"\b(every|each|all (the |my |of the )?)\s*(\w+ )?(files?|pdfs?|invoices?|documents?|docs|contracts?|"
+              r"resumes?|cvs?|receipts?|statements?|reports?|scans?|letters?)\b|\bbatch\b|\bbulk\b|in bulk",
+              r"\b\d{2,}\s+(files|pdfs|invoices|documents|contracts|resumes|cvs|receipts)|one row per|"
+              r"whole folder|entire folder|folder of"),
+    "rag": (r"semantic|which (files?|documents?|docs|contracts?|reports?|pdfs?|decks?|policies|policy)\b|"
+            r"where (do|did|does|is|are|was)\b.*\b(mention|say|said|talk|discuss|cover|defined)|"
+            r"\bmentions?\b|indexed|knowledge base|across (all )?(my )?(files|documents|folders)",
+            r"\bfind\b|search|look up|policy|policies|clause|cite|sources?|according to|what does .* say"),
     "calendar": (r"calendar|invite|appointment|meetings? (today|tomorrow|this|next)|my meetings|book a meeting|"
                  r"schedule a meeting|set up a meeting",
                  r"meeting(?!\s*(notes|minutes))|agenda|\bevents?\b|availability|free slot|this week|next week"),

@@ -8,6 +8,7 @@ resources/bin/*
 !resources/bin/.gitkeep
 !resources/bin/README.md
 resources/models/*
+resources/embeddings/
 !resources/models/.gitkeep
 
 # --- Python ---

@@ -103,6 +103,16 @@ Run any skill on a schedule from the left pane: **Every weekday at 09:00**, **Ev
 |---|---|---|
 | ![](docs/screenshots/31-schedule-form.png) | ![](docs/screenshots/34-chat-search-pin.png) | ![](docs/screenshots/35-settings-tray.png) |
 
+### Many files, document search and your Brand Kit (v1.6)
+
+- **Batch folder processing:** "Extract invoice number, date, vendor and total from every PDF in Invoices into a table." The assistant reads each file in turn, asks the model one short question per file (so small local models with an 8K context can handle 50+ files), and writes one row per file plus a **Status / Error** column to Excel or CSV. You see "Processing file 4/22…" as it goes. A bad file is noted in its row and the batch carries on. **Stop** keeps the rows already done.
+- **Semantic search:** hover a folder → 🔍 **Index workspace** (or Settings → Semantic search). Then ask "which contracts mention a termination notice?". Answers cite the file and page, slide or sheet. Everything is indexed and searched on this PC with an ONNX embedding model shipped in the installer; only changed files are re-read.
+- **Brand Kit** (Settings): a Word letterhead, a PowerPoint master deck, a logo for PDF reports and an email signature, applied automatically to new documents, decks, reports and Outlook drafts.
+
+| Folder indexed (left pane) | Settings → Semantic search | Settings → Brand Kit |
+|---|---|---|
+| ![](docs/screenshots/41-left-pane-indexed.png) | ![](docs/screenshots/42-settings-search.png) | ![](docs/screenshots/43-settings-brand-kit.png) |
+
 ## How it works
 
 ```
@@ -129,7 +139,7 @@ backend/            Python 3.11 sidecar
   security/         sandbox.py · backup.py (undo) · secrets.py (DPAPI)
   core/             settings, paths, db, errors · skills.py (playbooks) · memory.py (workspace notes)
   skills_builtin/   the 5 built-in skills (copied to %APPDATA%\StarDesk\skills on first start)
-  tests/            pytest suite (192 tests) + fake llama-server
+  tests/            pytest suite (212 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge
@@ -148,7 +158,7 @@ resources/bin/      llama-server.exe + DLLs (downloaded at build time)
 cd backend
 python3.11 -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest -q                                            # 192 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API, live Office, MCP, skills, memory, scheduler…)
+pytest -q                                            # 212 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API, live Office, MCP, skills, memory, scheduler, batch, RAG, Brand Kit…)
 python main.py --self-test                           # checks OCR, Excel, PDF, Word, PowerPoint, zip and imports
 COWORK_DEV=1 python main.py --port 8765              # mock LLM if no llama-server is present
 
@@ -189,6 +199,7 @@ It needs `backend/.venv`, Playwright with Chromium, and FFmpeg on `PATH`. The sc
 
 - Settings, history index and chats: `%APPDATA%\StarDesk\` (moved automatically from `%APPDATA%\CoworkDesktop\` on the first start after the rename). Models: `%APPDATA%\StarDesk\models\`. Logs: `%APPDATA%\StarDesk\logs\`.
 - Backups for Undo live in `%APPDATA%\StarDesk\history\<workspace id>\`, outside your folders (before v1.5 they were in a hidden `.cowork_history` folder inside each workspace; those older backups can still be undone). They are kept 30 days or up to 2 GB per workspace.
+- The semantic search index lives in `cowork.db` and the embedding model in `%APPDATA%\StarDesk\embeddings\`; nothing is uploaded. Removing a folder (or its index) deletes its index entries.
 - Pasted screenshots are saved in `%APPDATA%\StarDesk\clipboard_uploads\` and deleted after 7 days.
 - API keys are encrypted with Windows DPAPI for your user account.
 - In offline mode nothing leaves the PC. There is no telemetry.

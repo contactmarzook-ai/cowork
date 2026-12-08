@@ -354,3 +354,31 @@ export interface WorkspaceMemory {
   injected_bytes_limit: number;
   updated_at: string | null;
 }
+
+// ---- v1.6 semantic search index + Brand Kit (SPEC §21) ----
+export interface RagWorkspaceStatus {
+  enabled: boolean;
+  state: 'idle' | 'queued' | 'indexing' | 'done' | 'error' | 'cancelled';
+  files_total: number;
+  files_done: number;
+  current: string | null;
+  error: string | null;
+  failed: string[];
+  files: number;
+  chunks: number;
+  last_indexed: string | null;
+}
+
+export interface RagStatus {
+  embedder: string | null;
+  semantic: boolean;
+  workspaces: Record<string, RagWorkspaceStatus>;
+}
+
+export interface BrandKit {
+  word_template_path: string | null;
+  ppt_template_path: string | null;
+  logo_path: string | null;
+  email_signature: string | null;
+  exists: { word_template_path: boolean; ppt_template_path: boolean; logo_path: boolean };
+}

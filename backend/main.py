@@ -211,9 +211,46 @@ def self_test() -> int:
         r = execute_call(bctx, "write_text_file", {"path": str(ws / "a.txt"), "content": "v2"})
         ok = r.ok and any(hist.rglob("*")) and not (ws / ".cowork_history").exists()
         results["backup_location"] = "ok" if ok else f"failed: {r.summary}"
+        # Batch folder processor (SPEC §21.1): two files, one JSON call each, one table out
+        from langchain_core.messages import AIMessage
+
+        class _Llm:
+            def invoke(self, msgs):
+                name = msgs[1].content.split("File: ", 1)[1].split("\n", 1)[0]
+                return AIMessage(content=json.dumps({"Name": name, "Pages": 1}))
+
+        bdir = tmp / "batch"
+        bdir.mkdir()
+        for nm in ("a", "b"):
+            execute_call(ctx, "word_create", {"output_path": str(bdir / f"{nm}.docx"), "title": nm, "content": "x"})
+        ctx.extras["llm"] = lambda: _Llm()
+        r = execute_call(ctx, "batch_process_folder", {"folder_path": str(bdir), "glob_pattern": "*.docx",
+                                                       "instruction": "name", "output_schema": ["Name", "Pages"],
+                                                       "output_path": str(tmp / "batch.xlsx")})
+        results["batch"] = "ok" if r.ok and "2 OK" in r.summary else f"failed: {r.summary}"
+        # Offline RAG (SPEC §21.2): index → semantic search (the bundled ONNX model when it is required)
+        from core import rag as rag_mod
+
+        ws_rag = tmp / "ragws"
+        ws_rag.mkdir()
+        (ws_rag / "policy.txt").write_text("Employees may work from home two days a week.", encoding="utf-8")
+        (ws_rag / "travel.txt").write_text("Book economy flights for trips under six hours.", encoding="utf-8")
+        rsettings = Settings(tmp / "rag_config.json")
+        ws_entry = rsettings.add_workspace(str(ws_rag), "rag", "local")
+        rsettings.update({"rag": {"workspaces": [ws_entry["id"]]}})
+        need_model = os.environ.get("STARDESK_REQUIRE_EMBED_MODEL") == "1"
+        ix = rag_mod.RagIndex(Database(tmp / "rag.db"), rsettings)
+        st = ix.index_workspace(ws_entry["id"])
+        hits = ix.search("remote work rules", 1)
+        emb = ix.embedder.name
+        ok = st.state == "done" and hits and hits[0]["file"] == "policy.txt" and (emb != "hash-v1" or not need_model)
+        results["rag"] = "ok" if ok else f"failed: {st.state} {hits[:1]} embedder={emb}"
+        print(f"rag embedder: {emb}", file=sys.stderr)
         import langgraph  # noqa: F401
         import langchain_openai  # noqa: F401
+        import fastembed  # noqa: F401  (v1.6 RAG: ONNX embedding runtime bundled)
         import send2trash  # noqa: F401
+        import tokenizers  # noqa: F401
         import uvicorn  # noqa: F401
 
         results["imports"] = "ok"

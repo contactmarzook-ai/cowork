@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Any, Sequence
 
@@ -30,6 +31,17 @@ class MockChatModel(BaseChatModel):
 
     def _generate(self, messages: list[BaseMessage], stop=None, run_manager=None, **kwargs) -> ChatResult:
         last = messages[-1]
+        first = messages[0].content if messages and isinstance(messages[0].content, str) else ""
+        keys = re.search(r"^Keys \(exactly\): (\[.*\])$", first, re.M)
+        if keys:  # batch_process_folder asks for one JSON row per file
+            import json
+
+            try:
+                cols = json.loads(keys.group(1))
+            except ValueError:
+                cols = []
+            row = {c: "(mock mode)" for c in cols}
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=json.dumps(row)))])
         if isinstance(last, ToolMessage):
             msg = AIMessage(content=(
                 "**Mock mode** — here is what the tool returned:\n\n" + str(last.content)[:1500] +

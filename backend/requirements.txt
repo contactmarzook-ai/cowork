@@ -29,3 +29,7 @@ jsonschema==4.26.0
 pywin32==311; sys_platform == "win32"
 # v1.1 skills (YAML front matter) — SPEC §15.7
 PyYAML==6.0.4
+# v1.6 offline semantic search (ONNX embeddings) — SPEC §21.2
+fastembed==0.9.1
+tokenizers==0.23.3
+huggingface_hub==1.33.0

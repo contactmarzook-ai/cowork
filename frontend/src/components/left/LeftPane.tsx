@@ -3,6 +3,7 @@ import { api, errMsg, native } from '../../api/client';
 import type { ThreadSummary, TreeNode, Workspace } from '../../api/types';
 import { useApp } from '../../state/app';
 import { useChat } from '../../state/chat';
+import { ragLabel, useRag } from '../../state/rag';
 import { useUi } from '../../state/ui';
 import { Spinner } from '../common/Spinner';
 import { SchedulesSection } from '../schedules/SchedulesSection';
@@ -106,6 +107,10 @@ function TreeItem({ ws, node, depth, filter }: { ws: Workspace; node: TreeNode; 
 function WorkspaceNode({ ws, filter }: { ws: Workspace; filter: string }) {
   const [open, setOpen] = useState(true);
   const addContext = useUi((s) => s.addContext);
+  const rag = useRag((s) => s.status?.workspaces[ws.id]);
+  const index = useRag((s) => s.index);
+  const label = ragLabel(rag);
+  const indexing = rag?.state === 'indexing' || rag?.state === 'queued';
   return (
     <div className="mb-1">
       <div className="group flex items-center gap-1 rounded px-1 py-1 text-sm font-medium text-slate-800 hover:bg-slate-200/60">
@@ -115,10 +120,28 @@ function WorkspaceNode({ ws, filter }: { ws: Workspace; filter: string }) {
           <span className="truncate">{ws.label}</span>
           {!ws.exists && <span className="text-[10px] text-red-500">missing</span>}
         </button>
+        {ws.exists && !indexing && (
+          <button
+            className="hidden rounded px-1 text-xs text-slate-500 hover:bg-indigo-100 group-hover:block"
+            title={rag?.enabled ? 'Update the search index (only changed files are read)' : 'Index workspace — lets the assistant search these documents by meaning, offline'}
+            aria-label={`${rag?.enabled ? 'Re-index' : 'Index'} ${ws.label}`}
+            onClick={() => void index(ws.id)}
+          >
+            🔍
+          </button>
+        )}
         <button className="hidden rounded px-1 text-xs text-indigo-600 hover:bg-indigo-100 group-hover:block" title="Add folder as context" onClick={() => addContext([ws.path])}>
           +
         </button>
       </div>
+      {label && (
+        <div
+          className={`-mt-0.5 pb-0.5 pl-9 text-[10px] ${rag?.state === 'error' ? 'text-red-500' : 'text-slate-400'}`}
+          title={rag?.failed?.length ? `Could not read:\n${rag.failed.join('\n')}` : rag?.current ?? undefined}
+        >
+          🔍 {label}
+        </div>
+      )}
       {open && ws.exists && <TreeLevel ws={ws} rel="" depth={1} filter={filter} />}
     </div>
   );
@@ -218,6 +241,10 @@ function ChatsSection() {
 }
 
 export function LeftPane() {
+  const refreshRag = useRag((s) => s.refresh);
+  useEffect(() => {
+    void refreshRag();
+  }, [refreshRag]);
   const workspaces = useApp((s) => s.workspaces);
   const refreshWorkspaces = useApp((s) => s.refreshWorkspaces);
   const contextFiles = useUi((s) => s.contextFiles);

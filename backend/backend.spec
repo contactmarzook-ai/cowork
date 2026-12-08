@@ -33,6 +33,12 @@ for pkg in (
     "lxml",
     "jsonschema",
     "jsonschema_specifications",  # ships its metaschemas as data files
+    # v1.6 offline RAG (SPEC §21.2): ONNX text embeddings
+    "fastembed",
+    "tokenizers",
+    "huggingface_hub",
+    "py_rust_stemmers",
+    "mmh3",
 ):
     try:
         d, b, h = collect_all(pkg)
@@ -58,7 +64,8 @@ hiddenimports += [
     "core.settings", "llm.llama_manager", "llm.models", "llm.router", "llm.mock", "security.backup",
     "security.sandbox", "security.secrets", "tools.base", "tools.excel", "tools.files", "tools.outlook",
     "tools.pdf_ocr", "tools.preview", "tools.word", "tools.ppt",
-    "tools.mcp_client", "tools.office_live", "core.skills", "core.memory", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
+    "tools.mcp_client", "tools.office_live", "core.skills", "core.memory",
+    "core.notify", "core.scheduler", "core.rag", "core.brand", "tools.batch", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
 ]
 if sys.platform == "win32":
     hiddenimports += ["win32com", "win32com.client", "pythoncom", "pywintypes", "win32timezone", "win32crypt",

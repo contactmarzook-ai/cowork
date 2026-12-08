@@ -21,6 +21,8 @@ extraResources:
       - "**/*"
       - "!.gitkeep"
       - "!README.md"
+  - from: ../resources/embeddings
+    to: embeddings
   - from: ../resources/models
     to: models
     filter:

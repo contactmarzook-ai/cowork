@@ -7,7 +7,8 @@
   2. Creates backend\.venv and installs pinned dependencies + PyInstaller
   3. Runs the backend test suite (skip with -SkipTests)
   4. Downloads + SHA-256-verifies the llama.cpp Windows release into resources\bin (if missing)
-  5. Builds the PyInstaller --onedir backend and runs its --self-test
+  5. Downloads the offline embedding model into resources\embeddings (v1.6 semantic search, if missing)
+  6. Builds the PyInstaller --onedir backend and runs its --self-test
   6. Builds the Electron/React frontend and packages the NSIS installer with electron-builder
   Output: release\StarDesk-Setup-<version>.exe and release\win-unpacked\ (portable folder)
 
@@ -22,6 +23,7 @@ param(
   [string] $BundleModel = "",           # optional .gguf baked into the installer
   [switch] $SkipTests,
   [switch] $ForceLlama,                 # re-download llama.cpp even if present
+  [string] $EmbedModel = "BAAI/bge-small-en-v1.5",  # v1.6 semantic search model, bundled in resources\embeddings
   [switch] $Sign                        # code-sign (needs CSC_LINK / CSC_KEY_PASSWORD env vars)
 )
 
@@ -124,6 +126,18 @@ if ($BundleModel) {
   Copy-Item $BundleModel $ModelsRes
 }
 
+# ---------------------------------------------------------------- v1.6 embedding model (offline semantic search)
+$Embed = Join-Path $Root "resources\embeddings"
+Step "Preparing the offline embedding model ($EmbedModel)"
+if (-not (Get-ChildItem $Embed -Recurse -Filter *.onnx -ErrorAction SilentlyContinue)) {
+  New-Item -ItemType Directory -Force -Path $Embed | Out-Null
+  # one-time download at BUILD time; the app itself never downloads (local_files_only)
+  Run $venvPy @("-c", "from fastembed import TextEmbedding as T; T(r'$EmbedModel', cache_dir=r'$Embed')")
+}
+$onnx = Get-ChildItem $Embed -Recurse -Filter *.onnx | Select-Object -First 1
+if (-not $onnx) { Fail "Embedding model missing in $Embed" }
+Write-Host ("  {0} ({1:N0} MB)" -f $onnx.FullName, ($onnx.Length / 1MB))
+
 # ---------------------------------------------------------------- PyInstaller backend
 Step "Building backend sidecar (PyInstaller --onedir)"
 Push-Location $Backend
@@ -131,8 +145,13 @@ try {
   Run $venvPy @("-m", "PyInstaller", "backend.spec", "--noconfirm", "--clean", "--log-level", "WARN")
   $backendExe = Join-Path $Backend "dist\cowork-backend\cowork-backend.exe"
   if (-not (Test-Path $backendExe)) { Fail "PyInstaller output missing: $backendExe" }
-  Step "Backend self-test (frozen bundle: OCR models, Excel, PDF, pywin32)"
-  Run $backendExe @("--self-test")
+  Step "Backend self-test (frozen bundle: OCR models, Excel, PDF, pywin32, embedding model)"
+  $env:COWORK_RESOURCES_DIR = Join-Path $Root "resources"
+  $env:STARDESK_REQUIRE_EMBED_MODEL = "1"
+  try { Run $backendExe @("--self-test") } finally {
+    Remove-Item Env:COWORK_RESOURCES_DIR -ErrorAction SilentlyContinue
+    Remove-Item Env:STARDESK_REQUIRE_EMBED_MODEL -ErrorAction SilentlyContinue
+  }
 } finally { Pop-Location }
 
 # ---------------------------------------------------------------- Electron frontend + installer

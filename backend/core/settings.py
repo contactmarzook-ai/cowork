@@ -47,6 +47,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "secrets": {},
     "telemetry": False,
     "scheduler": {"paused": False},
+    # v1.6 (SPEC §21)
+    "rag": {"workspaces": [], "embedder": "auto"},
+    "batch": {"max_chars_per_file": 6000},
+    "brand": {"word_template_path": None, "ppt_template_path": None, "logo_path": None, "email_signature": None},
 }
 
 

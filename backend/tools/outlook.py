@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from core.errors import OutlookUnavailable
 from core.paths import IS_WINDOWS
@@ -377,19 +378,29 @@ class DraftArgs(BaseModel):
     subject: str
     body: str = Field(..., description="Plain text, or simple HTML")
     attachments: list[str] = Field(default_factory=list, description="Workspace file paths to attach")
+    use_brand_kit: SkipJsonSchema[bool] = True  # Brand Kit defaults (SPEC §21.3); not shown to the model
 
 
-def _email_preview(a: DraftArgs) -> dict:
-    return {"kind": "email", "subject": a.subject, "to": a.to, "cc": a.cc, "body_text": a.body,
+def _signed_body(ctx: ToolContext | None, a: DraftArgs) -> str:
+    if ctx is None or not getattr(a, "use_brand_kit", True):
+        return a.body
+    from core import brand
+
+    return brand.apply_signature(a.body, brand.brand(ctx.settings).get("email_signature"))
+
+
+def _email_preview(a: DraftArgs, ctx: ToolContext | None = None) -> dict:
+    return {"kind": "email", "subject": a.subject, "to": a.to, "cc": a.cc, "body_text": _signed_body(ctx, a),
             "attachments": [Path(x).name for x in a.attachments]}
 
 
 @tool("outlook_create_draft", tier=2, risk="create", group="outlook", available=_available,
-      describe=lambda c, a: {"title": f"Create draft to {', '.join(a.to)}", "preview": _email_preview(a)},
+      describe=lambda c, a: {"title": f"Create draft to {', '.join(a.to)}", "preview": _email_preview(a, c)},
       editable_fields=["to", "cc", "subject", "body"], summarize=lambda a: f"Draft email: {a.subject}")
 def outlook_create_draft(ctx: ToolContext, a: DraftArgs) -> ToolResult:
     """Create an email draft in Outlook's Drafts folder (it is NOT sent). The user can review and send it from Outlook."""
     atts = [str(ctx.path(p, must_exist=True)) for p in a.attachments]
+    body = _signed_body(ctx, a)
     op = ctx.begin_op("outlook_create_draft", 2, a.model_dump())
 
     def run(app, ns):
@@ -398,10 +409,10 @@ def outlook_create_draft(ctx: ToolContext, a: DraftArgs) -> ToolResult:
         if a.cc:
             mail.CC = "; ".join(a.cc)
         mail.Subject = a.subject
-        if re.search(r"<(p|br|div|table|b|ul|html)\b", a.body, re.I):
-            mail.HTMLBody = a.body
+        if re.search(r"<(p|br|div|table|b|ul|html)\b", body, re.I):
+            mail.HTMLBody = body
         else:
-            mail.Body = a.body
+            mail.Body = body
         for p in atts:
             mail.Attachments.Add(p)
         mail.Save()
@@ -409,8 +420,11 @@ def outlook_create_draft(ctx: ToolContext, a: DraftArgs) -> ToolResult:
 
     entry_id = _bridge().call(run)
     op.external("outlook_draft_created", entry_id, subject=a.subject)
-    return ToolResult(True, f"Draft '{a.subject}' saved in Outlook Drafts (not sent)", data={"entry_id": entry_id},
-                      preview=_email_preview(a), op_id=op.commit(f"Created Outlook draft '{a.subject}'"))
+    signed = body != a.body
+    return ToolResult(True, f"Draft '{a.subject}' saved in Outlook Drafts (not sent)"
+                      + (" with your signature" if signed else ""),
+                      data={"entry_id": entry_id, **({"brand": ["signature"]} if signed else {})},
+                      preview=_email_preview(a, ctx), op_id=op.commit(f"Created Outlook draft '{a.subject}'"))
 
 
 class SendArgs(BaseModel):

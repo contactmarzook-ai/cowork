@@ -6,6 +6,8 @@ import { CloudConfig } from '../common/CloudConfig';
 import { ModelManager } from '../common/ModelManager';
 import { LiveOfficeSettings } from './LiveOfficeSettings';
 import { TraySettings } from './TraySettings';
+import { BrandKitSettings } from './BrandKitSettings';
+import { SearchSettings } from './SearchSettings';
 import { McpSettings } from './McpSettings';
 import { ThemePicker } from '../layout/ThemeToggle';
 
@@ -202,6 +204,14 @@ export function SettingsDrawer() {
                 <button className="btn-secondary !py-1 text-xs" onClick={addFolder}>
                   + Add folder…
                 </button>
+              </Section>
+
+              <Section title="Semantic search">
+                <SearchSettings />
+              </Section>
+
+              <Section title="Brand Kit">
+                <BrandKitSettings />
               </Section>
 
               <Section title="Live Office">

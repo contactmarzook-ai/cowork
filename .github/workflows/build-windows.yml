@@ -65,6 +65,12 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
+      - name: Cache embedding model (v1.6 semantic search)
+        uses: actions/cache@v4
+        with:
+          path: resources/embeddings
+          key: fastembed-bge-small-en-v1.5
+
       - name: Build installer (tests, llama.cpp, PyInstaller, electron-builder)
         shell: pwsh
         env:
@@ -102,6 +108,8 @@ jobs:
           if (-not (Test-Path "$inst\resources\backend\cowork-backend.exe")) { throw "backend missing from install" }
           if (-not (Test-Path "$inst\resources\bin\llama-server.exe")) { throw "llama-server missing from install" }
           if (-not (Test-Path "$env:APPDATA\StarDesk\models")) { throw "models folder not created by installer" }
+          if (-not (Get-ChildItem "$inst\resources\embeddings" -Recurse -Filter *.onnx)) { throw "embedding model missing from install" }
+          $env:STARDESK_REQUIRE_EMBED_MODEL = "1"
           & "$inst\resources\backend\cowork-backend.exe" --self-test
           if ($LASTEXITCODE -ne 0) { throw "installed backend self-test failed" }
 

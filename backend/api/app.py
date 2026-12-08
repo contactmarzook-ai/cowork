@@ -23,6 +23,7 @@ from agent.service import AgentService, sse
 from core.db import Database
 from core.errors import CoworkError, NotFound, ValidationFailed
 from core.memory import MemoryStore
+from core import brand as brand_mod
 from core.notify import NotificationHub
 from core.scheduler import PRESETS, Scheduler, run_skill_schedule
 from core.skills import SkillStore, draft_from_thread, render as render_skill
@@ -41,7 +42,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -77,6 +78,10 @@ class Container:
         self.scheduler = Scheduler(self.db, self.settings,
                                    lambda sch: run_skill_schedule(self.agent, self.skills, self.settings, sch),
                                    notify=self.notify, validate=self._validate_schedule)
+        from core import rag
+
+        self.rag = rag.RagIndex(self.db, self.settings)
+        rag.set_index(self.rag)
         self.start_llama = start_llama
         self.server = None  # uvicorn.Server, set by main.py
 
@@ -132,10 +137,12 @@ class Container:
             log.exception("MCP servers failed to start")
         if self.start_llama:
             self.llama.start_async()
+            self.rag.refresh_enabled()  # opted-in folders: one incremental pass, later, in the background
         else:
             self.llama.state = "mock"
 
     def shutdown(self) -> None:
+        self.rag.stop()
         self.llama.stop()
         self.mcp.shutdown()
 
@@ -436,9 +443,45 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
 
     @app.delete("/api/workspaces/{ws_id}", status_code=204)
     def remove_workspace(ws_id: str):
+        if any(w["id"] == ws_id for w in c.settings.workspaces()):
+            c.rag.disable(ws_id)  # drop its search index too
         if not c.settings.remove_workspace(ws_id):
             raise NotFound("Workspace not found")
         return Response(status_code=204)
+
+    # ---------------- v1.6 semantic search index (SPEC §21.2) ----------------
+    @app.get("/api/rag/status")
+    def rag_status():
+        return c.rag.status()
+
+    @app.post("/api/rag/workspaces/{ws_id}/index")
+    def rag_index(ws_id: str):
+        if not any(w["id"] == ws_id for w in c.settings.workspaces()):
+            raise NotFound("Workspace not found")
+        c.rag.enable(ws_id)
+        return c.rag.status()
+
+    @app.delete("/api/rag/workspaces/{ws_id}")
+    def rag_remove(ws_id: str):
+        c.rag.disable(ws_id)
+        return c.rag.status()
+
+    @app.post("/api/rag/cancel")
+    def rag_cancel():
+        c.rag.cancel()
+        return c.rag.status()
+
+    # ---------------- v1.6 Brand Kit (SPEC §21.3) ----------------
+    @app.get("/api/brand")
+    def brand_get():
+        return brand_mod.public(c.settings)
+
+    @app.put("/api/brand")
+    def brand_put(body: dict[str, Any]):
+        clean = brand_mod.validate(body or {})
+        if clean:
+            c.settings.update({"brand": clean})
+        return brand_mod.public(c.settings)
 
     @app.get("/api/workspaces/{ws_id}/tree")
     def workspace_tree(ws_id: str, path: str = "", depth: int = 1):

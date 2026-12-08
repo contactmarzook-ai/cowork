@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Literal, Optional, Union
 
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from tools.base import ToolContext, ToolResult, tool
 from tools.preview import text_preview
@@ -122,6 +123,7 @@ class CreateArgs(BaseModel):
     subtitle: Optional[str] = Field(None, description="e.g. date / team / author")
     slides: list[SlideSpec] = Field(..., description="Content slides in order")
     template_path: Optional[str] = Field(None, description="Optional .pptx/.potx whose theme and layouts are used")
+    use_brand_kit: SkipJsonSchema[bool] = True  # Brand Kit defaults (SPEC §21.3); not shown to the model
 
 
 def _tier(ctx: ToolContext, path: str) -> tuple[int, str]:
@@ -335,6 +337,13 @@ def ppt_create(ctx: ToolContext, a: CreateArgs) -> ToolResult:
     template = ctx.path(a.template_path, must_exist=True) if a.template_path else None
     if template is not None and template.suffix.lower() not in PPT_EXT:
         return ToolResult(False, "template_path must be a .pptx/.potx file")
+    brand_used, brand_note = [], None
+    if template is None and a.use_brand_kit:
+        from core import brand
+
+        template, brand_note = brand.file_for(ctx.settings, "ppt_template_path")
+        if template is not None:
+            brand_used.append("master deck")
     existed = dest.exists()
     op = ctx.begin_op("ppt_create", 3 if existed else 2, {"output_path": str(dest)})
     if existed:
@@ -343,6 +352,9 @@ def ppt_create(ctx: ToolContext, a: CreateArgs) -> ToolResult:
     if not existed:
         op.created(dest)
     op_id = op.commit(f"{'Overwrote' if existed else 'Created'} {dest.name}")
-    return ToolResult(True, f"{'Overwrote' if existed else 'Created'} {dest.name} ({n} slides)",
-                      data={"path": str(dest), "slides": n}, op_id=op_id, outputs=[str(dest)],
+    data = {"path": str(dest), "slides": n, **({"brand": brand_used} if brand_used else {}),
+            **({"brand_note": brand_note} if brand_note else {})}
+    return ToolResult(True, f"{'Overwrote' if existed else 'Created'} {dest.name} ({n} slides)"
+                      + (" with the company master deck" if brand_used else ""),
+                      data=data, op_id=op_id, outputs=[str(dest)],
                       preview=pptx_preview(dest))

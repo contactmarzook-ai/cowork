@@ -15,6 +15,7 @@ from typing import Any, Literal, Optional
 import numpy as np
 import pymupdf
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from core.errors import ValidationFailed
 from tools.base import ToolContext, ToolResult, tool
@@ -449,6 +450,8 @@ class ReportArgs(BaseModel):
     blocks: Optional[list[dict[str, Any]]] = Field(
         None, description="Alternative to content: [{type:'heading'|'paragraph'|'bullets'|'table'|'image', text, items, columns, rows, path}]")
     page_size: Literal["A4", "Letter"] = "A4"
+    logo_path: Optional[str] = Field(None, description="One-off logo image")
+    use_brand_kit: SkipJsonSchema[bool] = True  # Brand Kit defaults (SPEC §21.3); not shown to the model
 
 
 @tool("pdf_create_report", tier=2, risk="create", group="pdf", classify=lambda c, a: _new_output_tier(c, a.output_path),
@@ -522,12 +525,45 @@ def pdf_create_report(ctx: ToolContext, a: ReportArgs) -> ToolResult:
         elif b.get("text"):
             story.append(Paragraph(_esc(b["text"]), body))
 
+    # logo: a one-off logo_path, else the Brand Kit logo (top-right of page 1)
+    logo, brand_note, brand_used = None, None, []
+    if a.logo_path:
+        logo = ctx.path(a.logo_path, must_exist=True)
+        if logo.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+            return ToolResult(False, "logo_path must be a .png or .jpg image")
+    elif a.use_brand_kit:
+        from core import brand
+
+        logo, brand_note = brand.file_for(ctx.settings, "logo_path")
+        if logo is not None:
+            brand_used.append("logo")
+    logo_size = None
+    if logo is not None:
+        try:
+            from PIL import Image as PILImage
+
+            with PILImage.open(logo) as im:
+                lw, lh = im.size
+            sc = min(40 * mm / lw, 18 * mm / lh)
+            logo_size = (lw * sc, lh * sc)
+        except Exception as e:  # a broken logo must not break the report
+            brand_note, logo, brand_used = f"Logo could not be read ({e.__class__.__name__}) — skipped", None, []
+    if logo is not None:
+        story.insert(0, Spacer(1, 12 * mm))  # keep the title clear of the logo
+
     def footer(canvas, doc):
         canvas.saveState()
         canvas.setFont(reg, 8)
         canvas.setFillColor(colors.grey)
         canvas.drawRightString(pagesize[0] - 18 * mm, 10 * mm, f"Page {doc.page}")
         canvas.restoreState()
+
+    def first_page(canvas, doc):
+        if logo is not None and logo_size:
+            w, h = logo_size
+            canvas.drawImage(str(logo), pagesize[0] - 18 * mm - w, pagesize[1] - 8 * mm - h, width=w, height=h,
+                             mask="auto", preserveAspectRatio=True)
+        footer(canvas, doc)
 
     op = ctx.begin_op("pdf_create_report", 3 if dest.exists() else 2, {"output_path": str(dest), "title": a.title})
     existed = dest.exists()
@@ -537,11 +573,14 @@ def pdf_create_report(ctx: ToolContext, a: ReportArgs) -> ToolResult:
     tmp = dest.with_name(dest.name + ".tmp")
     SimpleDocTemplate(str(tmp), pagesize=pagesize, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=18 * mm,
                       bottomMargin=18 * mm, title=a.title, author="Star Desk").build(
-        story, onFirstPage=footer, onLaterPages=footer)
+        story, onFirstPage=first_page, onLaterPages=footer)
     os.replace(tmp, dest)
     if not existed:
         op.created(dest)
     n, thumbs = pdf_thumbnails(dest)
-    return ToolResult(True, f"Created report {dest.name} ({n} page(s))", data={"path": str(dest), "pages": n},
+    data = {"path": str(dest), "pages": n, **({"brand": brand_used} if brand_used else {}),
+            **({"brand_note": brand_note} if brand_note else {})}
+    return ToolResult(True, f"Created report {dest.name} ({n} page(s))" + (" with the company logo" if brand_used else ""),
+                      data=data,
                       outputs=[str(dest)], preview={"kind": "pdf", "path": str(dest), "pages": n, "thumbnails": thumbs},
                       op_id=op.commit(f"Created report {dest.name}"))

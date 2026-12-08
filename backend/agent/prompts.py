@@ -29,6 +29,10 @@ GROUP_HINTS = {
     "ppt": "PowerPoint: ppt_read to read; ppt_create builds a deck (title + slides with bullets/tables/notes).",
     "archive": "Zip: zip_extract unpacks into a new folder; zip_create bundles files/folders.",
     "outlook": "Email: outlook_search → outlook_read; outlook_create_draft (never send unless asked).",
+    "batch": "Many files (more than ~5): batch_process_folder reads each file and writes one row per file to an "
+             ".xlsx/.csv table — use it instead of reading the files one by one.",
+    "rag": "Search by meaning: semantic_search finds passages in the user's indexed folders; cite file name and "
+           "page/slide/sheet in the answer. If nothing is indexed, use search_files.",
     "calendar": "Calendar: outlook_list_events (today/this_week/…); outlook_create_draft_invite saves an UNSENT invite.",
     "office_live": "Live Office: office_get_active_context shows what is open. Edits appear in the open file at once; "
                    "never save (office_live_save) unless the user asked.",

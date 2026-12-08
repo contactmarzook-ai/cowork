@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import contextmanager
+from typing import Iterator
 from pathlib import Path
 
 SCHEMA = """
@@ -58,6 +60,22 @@ class Database:
     def one(self, sql: str, params: tuple | dict = ()) -> dict | None:
         rows = self.query(sql, params)
         return rows[0] if rows else None
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Run several statements atomically (the connection is in autocommit mode otherwise)."""
+        with self._lock:
+            self.conn.execute("BEGIN")
+            try:
+                yield self.conn
+            except BaseException:
+                self.conn.execute("ROLLBACK")
+                raise
+            self.conn.execute("COMMIT")
+
+    def script(self, sql: str) -> None:
+        with self._lock:
+            self.conn.executescript(sql)
 
     def close(self) -> None:
         with self._lock:

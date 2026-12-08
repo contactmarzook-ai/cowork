@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Optional, Union
 
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from security.backup import unique_path
 from tools.base import ToolContext, ToolResult, tool
@@ -164,6 +165,7 @@ class CreateArgs(BaseModel):
     content: Optional[str] = Field(None, description="Body in simple Markdown: # headings, paragraphs, - bullets, 1. numbered, | tables |")
     sections: Optional[list[Section]] = Field(None, description="Alternative to content: structured sections")
     template_path: Optional[str] = Field(None, description="Optional existing .docx whose styles/letterhead are reused")
+    use_brand_kit: SkipJsonSchema[bool] = True  # Brand Kit defaults (SPEC §21.3); not shown to the model
 
 
 def _new_output_tier(ctx: ToolContext, path: str) -> tuple[int, str]:
@@ -311,13 +313,23 @@ def word_create(ctx: ToolContext, a: CreateArgs) -> ToolResult:
     template = ctx.path(a.template_path, must_exist=True) if a.template_path else None
     if template is not None and template.suffix.lower() not in WORD_EXT:
         return ToolResult(False, "template_path must be a .docx/.dotx file")
+    brand_used, brand_note = [], None
+    if template is None and a.use_brand_kit:
+        from core import brand
+
+        template, brand_note = brand.file_for(ctx.settings, "word_template_path")
+        if template is not None:
+            brand_used.append("letterhead")
     blocks = _sections_to_blocks(a.sections) if a.sections else _md_sections(a.content or "")
     if not blocks and not a.title:
         return ToolResult(False, "Nothing to write: give a title and content or sections")
     op_id, existed = _write_output(ctx, "word_create", dest, {"output_path": str(dest)},
                                    lambda: build_docx(dest, a.title, a.subtitle, blocks, template))
-    return ToolResult(True, f"{'Overwrote' if existed else 'Created'} {dest.name} ({len(blocks)} block(s))",
-                      data={"path": str(dest)}, op_id=op_id, outputs=[str(dest)], preview=docx_preview(dest))
+    data = {"path": str(dest), **({"brand": brand_used} if brand_used else {}),
+            **({"brand_note": brand_note} if brand_note else {})}
+    return ToolResult(True, f"{'Overwrote' if existed else 'Created'} {dest.name} ({len(blocks)} block(s))"
+                      + (" on the company letterhead" if brand_used else ""),
+                      data=data, op_id=op_id, outputs=[str(dest)], preview=docx_preview(dest))
 
 
 # ---------------------------------------------------------------------------

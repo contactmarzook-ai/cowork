@@ -741,3 +741,41 @@ def onedrive_locations() -> list[dict]:
         except OSError:
             pass
     return list(found.values())
+
+
+# ---------------------------------------------------------------------------
+# v1.6 offline semantic search over indexed workspaces (SPEC §21.2)
+# ---------------------------------------------------------------------------
+class SemanticSearchArgs(BaseModel):
+    query: str = Field(..., min_length=2, description="What to look for, in plain words (meaning, not exact text)")
+    top_k: int = Field(5, ge=1, le=20, description="How many passages to return")
+    folder: Optional[str] = Field(None, description="Optional folder to search within (default: all indexed folders)")
+
+
+@tool("semantic_search", tier=1, risk="read", group="rag", summarize=lambda a: f"Search documents for “{a.query}”")
+def semantic_search(ctx: ToolContext, a: SemanticSearchArgs) -> ToolResult:
+    """Find passages by meaning across the user's indexed folders (PDF, Word, PowerPoint, Excel, text).
+    Returns file path, page/slide/sheet reference and a snippet for each hit — cite them in the answer."""
+    from core.rag import get_index
+
+    ix = get_index()
+    if ix is None or not ix.enabled_ids():
+        return ToolResult(False, "No folders are indexed for search yet. Ask the user to click “Index workspace” "
+                                 "(hover a folder in the left pane, or Settings → Semantic search). "
+                                 "Meanwhile use search_files / read the files directly.")
+    under = str(ctx.path(a.folder, must_exist=True)) if a.folder else None
+
+    def allowed(p: str) -> bool:
+        try:
+            ctx.sandbox.resolve(p)
+            return True
+        except Exception:
+            return False
+
+    hits = ix.search(a.query, a.top_k, allow=allowed, under=under)
+    pending = [w for w, s in ix.status()["workspaces"].items() if s["enabled"] and s["state"] in ("queued", "indexing")]
+    note = " (indexing is still running, so results may be incomplete)" if pending else ""
+    if not hits:
+        return ToolResult(True, f"No matching passages for “{a.query}”{note}", data={"results": []})
+    return ToolResult(True, f"{len(hits)} passage(s) for “{a.query}”{note}",
+                      data={"results": hits, "embedder": ix.embedder.name})

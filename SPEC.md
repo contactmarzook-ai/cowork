@@ -975,3 +975,75 @@ The demo output is now `demo/stardesk-demo.mp4` / `.gif`. The default Anthropic 
 ### 20.8 Tests
 
 `tests/test_v15.py`: cron/preset parsing and next-run maths (weekday/Friday/monthly/31st/DST-free), schedule CRUD and validation, a scheduled run that auto-runs Tier 2 with the Tier 2 prompt on, a Tier 3 pause → `needs_approval` + notification + approve completes it, missed runs, pause flag, chat search incl. back-fill and pin order, backups under `history/<ws_id>` + undo, undo of a legacy `.cowork_history` entry, clipboard upload + read-only sandbox root + 7-day cleanup. `--self-test` adds `scheduler` (parse + next run) and `backup_location`.
+
+## 21. v1.6 — Heavy Document Scale & Brand Polish
+
+Request: `docs/roadmap/v1.6.md`. Three features let small local models (3B–7B, 8K context) work on many files and produce on-brand output. All three are fully offline.
+
+### 21.1 Batch folder processor — `backend/tools/batch.py`
+
+`batch_process_folder` (group `batch`): Tier 2 (`create`); **Tier 3 (`overwrite`)** when `output_path` already exists.
+
+| Arg | Default | Notes |
+|---|---|---|
+| `folder_path` | — | inside an approved workspace |
+| `glob_pattern` | `*.pdf` | e.g. `*.pdf`, `*.docx`, `inv_*.pdf`; `**/` recurses; one pattern or several separated by `;` |
+| `instruction` | — | what to extract / check in each file |
+| `output_schema` | — | list of column names (1–30) |
+| `output_path` | — | `.xlsx` or `.csv` |
+| `max_files` | 50 | 1–200; files are taken in name order; skipped ones are reported |
+
+Map step: for each file, in Python, read its text with the existing tools (`pdf_extract_text` for PDFs and images, with OCR for scans; `word_read`; `excel_inspect`; `ppt_read`; plain read for `.txt/.md/.csv`). The text is cut to `batch.max_chars_per_file` (default 6 000) so one call fits an 8K context. Then make **one** LLM call: a system prompt asking for a single JSON object with exactly the schema keys, plus the file name, instruction and text. Temperature 0. The reply is parsed leniently: the first `{…}` block, code fences stripped, keys matched case- and space-insensitively, missing keys left empty, values flattened to strings or numbers. If parsing fails there is one retry with a stricter "JSON only" prompt.
+
+Reduce step: rows are written as `File | <schema…> | Status / Error`. Status is `OK`, `Error: …` (unreadable file, LLM failure, bad JSON) or `Cancelled`. `.xlsx` output gets a bold filled header, frozen header row, auto-filter, column widths, wrapped text and red status cells for errors. `.csv` output is UTF-8 with BOM.
+
+Progress: the tool emits `tool.progress` before each file ("Processing file 4/22: inv_04.pdf", pct). A per-file failure is recorded in its row and the batch continues. **Cancel:** the run's cancel flag is checked between files and between the read and the LLM call. On cancel, the rows done so far are written, the rest are marked `Cancelled`, and the result is `ok=false` with "Cancelled after 4 of 22 files — partial results saved". Undo follows §8: the output is backed up if it is overwritten, or deleted on undo if it was new.
+
+The LLM is reached through `ToolContext.extras["llm"]` (the run's chat-model factory). Without it, the tool fails with a clear message.
+
+### 21.2 Offline folder RAG — `backend/core/rag.py` + `semantic_search` in `tools/files.py`
+
+**Embedders.** `FastEmbedder`: fastembed (ONNX Runtime, CPU) with `BAAI/bge-small-en-v1.5` (384-d), loaded with `local_files_only=True` from `%APPDATA%\StarDesk\embeddings\`. The installer bundles the model in `resources\embeddings\`, which is copied to `%APPDATA%` on first use; nothing is downloaded at runtime. `HashEmbedder` (`hash-v1`, 384-d): a deterministic signed feature-hashing embedder over normalized words and word bigrams. It is used when the model is not present (dev machines, tests, or a stripped install) so search still works offline; it matches wording, not meaning. `rag.embedder`: `auto` (fastembed if loadable, else hash) | `hash`. The active embedder's name is stored with every file row; if it changes, everything is re-indexed.
+
+**Storage** (in `cowork.db`):
+`rag_files(path PK, workspace_id, mtime, size, chunks, embedder, indexed_at, error)`,
+`rag_chunks(id, path, workspace_id, ref, text, vec BLOB float32)`.
+
+**Indexing** is opt-in per workspace (`rag.workspaces`: list of workspace ids). It starts from **Index workspace** in the Left Pane (hover a workspace) or in Settings → Semantic search, and runs in one background worker thread. Supported: `.pdf` (text layer, per page), `.docx` (paragraphs and tables, ~1 000-char chunks), `.pptx` (per slide including notes), `.txt/.md` (line ranges), `.xlsx/.xlsm` (one summary per sheet: size, header, first rows). Hidden folders, `.cowork_history`, files > 50 MB and more than 5 000 files per workspace are skipped. **Incremental:** a file is re-indexed only if its `mtime`, `size` or the embedder changed, and rows of deleted files are removed. Opted-in workspaces get one incremental refresh in the background 20 s after startup, so startup is not slowed. Status: `GET /api/rag/status` → per workspace `{enabled, state: idle|queued|indexing|done|error, files_total, files_done, chunks, current, last_indexed, error}` plus `embedder`. `POST /api/rag/workspaces/{id}/index` (enable and start), `DELETE /api/rag/workspaces/{id}` (disable and drop the index), `POST /api/rag/cancel`.
+
+**Tool** `semantic_search` (Tier 1, group `rag`): `query`, `top_k` (default 5, max 20), optional `folder` to restrict the search. It returns `[{path, ref ("page 3", "slide 2", "sheet Q3", "paragraphs 12–20", "lines 1–40"), snippet (≤ 400 chars), score}]`, cosine-ranked, only from paths still inside approved workspaces. If nothing is indexed it says how to index a folder. The prompt hint asks the model to cite file and reference.
+
+**Packaging:** `fastembed` (plus `tokenizers`, `huggingface_hub`) is in `requirements.txt`. `backend.spec` collects `fastembed` submodules and data plus `tokenizers`. `onnxruntime` was already bundled for OCR. The Windows build downloads the model into `resources\embeddings\` and checks it with `--self-test` and `STARDESK_REQUIRE_EMBED_MODEL=1`.
+
+### 21.3 Brand Kit — `core/brand.py`, Settings → Brand Kit
+
+`config.json` → `brand: {word_template_path, ppt_template_path, logo_path, email_signature}` (all optional). `PUT /api/brand` validates and saves:
+- each path must exist with the right type: `.docx/.dotx`, `.pptx/.potx`, `.png/.jpg/.jpeg` (logo ≤ 5 MB);
+- the signature is plain text or simple HTML, ≤ 10 000 chars;
+- `""` / `null` clears a field.
+
+`GET /api/brand` returns the values plus `{exists}` per file. Brand files are user-chosen settings, so they are read directly even when they sit outside a workspace (the model cannot change them).
+
+Defaults are applied when the call does not give a one-off value and `use_brand_kit` is true (the default). `use_brand_kit` is accepted as an argument but hidden from the schema sent to the model (`SkipJsonSchema`), so the tool-schema budget (§7) stays within limits for 8K-context models:
+- `word_create`: `template_path` falls back to `word_template_path`.
+- `ppt_create`: `template_path` falls back to `ppt_template_path`.
+- `pdf_create_report`: draws `logo_path` top-right on the first page (≤ 40 mm wide, ≤ 18 mm high); a one-off `logo_path` arg overrides it.
+- `outlook_create_draft`: appends `email_signature` unless the body already contains it. HTML bodies get `<br><br>` plus the signature (plain text converted to HTML); plain bodies get a blank line plus the signature (HTML tags stripped). The approval preview shows the signed body.
+
+A missing brand file is skipped with a note in the result (`brand_note`), never an error. Results report `brand: [...]` with what was applied.
+
+### 21.4 UI
+
+- Left Pane: hovering a workspace shows 🔍 **Index**; an indexed workspace shows a small status ("indexed · 182 chunks", "indexing 12/40…").
+- Settings → **Semantic search**: embedder in use, per-workspace Index / Re-index / Remove, progress.
+- Settings → **Brand Kit**: three file pickers (Browse… / Clear, with a warning if the file went missing) and a signature box.
+- The chat shows `tool.progress` lines for the batch ("Processing file 4/22: …").
+
+### 21.5 Tests
+
+`tests/test_v16.py`:
+- **Batch:** a fake LLM covers the happy path (rows, Status, xlsx formatting, progress events), a bad file plus bad JSON recorded per row while the run continues, cancel mid-batch writing partial rows, an existing output classified as Tier 3, CSV output and `max_files`.
+- **RAG:** indexing docx/pptx/pdf/xlsx/txt; a re-index touches only changed files and drops deleted ones; `semantic_search` returns path, ref and snippet with the best match first; `folder` filter; a non-approved workspace is excluded; status and API endpoints.
+- **Brand Kit:** validation, the Word/PPT template fallback and its override, the logo on the PDF, the signature on drafts (preview included), a missing file noted rather than raised, and `use_brand_kit=false`.
+
+`--self-test` adds `batch` (fake LLM over two files) and `rag` (index + search; requires the bundled model when `STARDESK_REQUIRE_EMBED_MODEL=1`).
