@@ -10,7 +10,7 @@ each in its own work session. The next session is scheduled only after the previ
 | v1.7 Trust & Audio | [v1.7.md](v1.7.md) | done (fed713e) |
 | v1.8 Hot Folders, Document Diff, Role Packs & Prompt Gallery | [v1.8.md](v1.8.md) | done (2fc33cc) |
 | v1.9 Observability, Audit Logs & Self-Diagnostics | [v1.9.md](v1.9.md) | done (b2f6db4) |
-| Icon: golden glowing sparkle star (after v1.9) | [icon.md](icon.md) | queued |
+| Icon: golden glowing sparkle star (after v1.9) | [icon.md](icon.md) | done (b93fd00) |
 | Live Meeting Recorder & Auto-MoM (after the icon) | [meeting-recorder.md](meeting-recorder.md) | queued |
 | Deterministic Flows, Step-Flow Editor, HITL Checkpoints & Low-RAM (after the meeting recorder; stop with test results) | [flows.md](flows.md) | queued |
 | Startup splash screen & slow-start handling (after Flows) | [splash.md](splash.md) | queued |
