@@ -68,8 +68,8 @@ export function ModelManager({ compact = false }: { compact?: boolean }) {
     }
   };
 
-  const importFile = async () => {
-    const files = await native.pickFiles([{ name: 'GGUF model', extensions: ['gguf'] }]);
+  const importFile = async (preset?: string) => {
+    const files = preset ? [preset] : await native.pickFiles([{ name: 'GGUF model', extensions: ['gguf'] }]);
     if (!files.length) return;
     setBusy('import');
     try {
@@ -154,10 +154,21 @@ export function ModelManager({ compact = false }: { compact?: boolean }) {
       <div>
         <div className="mb-1.5 flex items-center justify-between">
           <span className="label mb-0">Installed models</span>
-          <button className="btn-secondary !py-1 text-xs" onClick={importFile} disabled={busy === 'import'}>
+          <button className="btn-secondary !py-1 text-xs" onClick={() => importFile()} disabled={busy === 'import'}>
             {busy === 'import' ? <Spinner className="h-3 w-3" /> : '⬆'} Import .gguf file…
           </button>
         </div>
+        {(data.importable ?? []).filter((p) => !installedFiles.has(p.split(/[\\/]/).pop() ?? '')).map((p) => (
+          <div key={p} className="mb-2 flex items-center justify-between rounded-md border border-emerald-200 bg-emerald-50 p-2.5 text-sm">
+            <div className="min-w-0">
+              <div className="font-medium text-emerald-900">Model found on this PC</div>
+              <div className="truncate text-xs text-emerald-700" title={p}>{p}</div>
+            </div>
+            <button className="btn-primary !py-1 text-xs" onClick={() => importFile(p)} disabled={busy === 'import'}>
+              Use this model
+            </button>
+          </div>
+        ))}
         {data.installed.length === 0 ? (
           <div className="rounded-md border border-dashed border-slate-300 p-3 text-sm text-slate-500">
             No models yet. Download a recommended model below, or import a <code>.gguf</code> file you already have

@@ -181,7 +181,7 @@ class LlamaManager:
                 self.error = "llama-server exited during startup. " + self._log_tail()
                 return
             try:
-                r = httpx.get(url, timeout=2)
+                r = httpx.get(url, timeout=2, trust_env=False)
                 if r.status_code == 200:
                     self.state = "ready"
                     log.info("llama-server ready on port %s with %s", self.port, self.model_file)

@@ -7,6 +7,8 @@ models/*
 resources/bin/*
 !resources/bin/.gitkeep
 !resources/bin/README.md
+resources/models/*
+!resources/models/.gitkeep
 
 # --- Python ---
 __pycache__/

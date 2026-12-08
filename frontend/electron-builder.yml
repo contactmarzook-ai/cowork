@@ -19,6 +19,10 @@ extraResources:
       - "**/*"
       - "!.gitkeep"
       - "!README.md"
+  - from: ../resources/models
+    to: models
+    filter:
+      - "*.gguf"
 asar: true
 win:
   icon: build/icon.png

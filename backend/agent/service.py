@@ -353,6 +353,13 @@ class AgentService:
             self._repair(graph, self._config(tid), repair)
         plan: list[dict] = []
         outputs: list[str] = []
+
+        def set_status(step_id: str, status: str) -> None:
+            for s in plan:
+                if s["id"] == step_id:
+                    s["status"] = status
+            emit("step.updated", {"step_id": step_id, "status": status})
+
         for r in rejected:
             emit("tool.result", {"call_id": r["call_id"], "tool": r["tool"], "ok": False, "summary": "Rejected by you",
                                  "preview": None, "op_id": None, "outputs": []})
@@ -376,15 +383,15 @@ class AgentService:
                 if kind == "plan_add":
                     for s in chunk["steps"]:
                         plan.append({**s, "status": "pending"})
-                    emit("plan", {"steps": plan})
+                    emit("plan", {"steps": [dict(s) for s in plan]})
                 elif kind == "tool.call":
                     emit("tool.call", {k: v for k, v in chunk.items() if k != "type"})
-                    emit("step.updated", {"step_id": chunk["call_id"], "status": "running"})
+                    set_status(chunk["call_id"], "running")
                 elif kind == "tool.progress":
                     emit("tool.progress", {k: v for k, v in chunk.items() if k != "type"})
                 elif kind == "tool.result":
                     emit("tool.result", {k: v for k, v in chunk.items() if k != "type"})
-                    emit("step.updated", {"step_id": chunk["call_id"], "status": "done" if chunk["ok"] else "failed"})
+                    set_status(chunk["call_id"], "done" if chunk["ok"] else "failed")
                     for o in chunk.get("outputs") or []:
                         if o not in outputs:
                             outputs.append(o)

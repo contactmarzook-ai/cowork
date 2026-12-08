@@ -62,6 +62,8 @@ export interface ModelsResponse {
   models_dir: string;
   installed: ModelInfo[];
   catalog: CatalogEntry[];
+  /** .gguf files found next to the app/installer (air-gapped installs) that are not imported yet */
+  importable?: string[];
 }
 
 export interface OnboardingStatus {

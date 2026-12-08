@@ -14,6 +14,11 @@ ap.add_argument("-m")
 ap.add_argument("--help-flag", action="store_true")
 args, _unknown = ap.parse_known_args()
 START = time.time()
+# Optional scripted mode for UI end-to-end tests: FAKE_LLAMA_SCRIPT=steps.json where each step is
+# {"tool": name, "args": {...}} or {"text": "..."}; one step is consumed per completion request.
+import os  # noqa: E402
+
+SCRIPT = json.load(open(os.environ["FAKE_LLAMA_SCRIPT"])) if os.environ.get("FAKE_LLAMA_SCRIPT") else None
 
 
 class H(BaseHTTPRequestHandler):
@@ -42,7 +47,15 @@ class H(BaseHTTPRequestHandler):
         last = msgs[-1]
         tools = req.get("tools") or []
         call = None
-        if last["role"] == "user" and tools and any(t["function"]["name"] == "list_dir" for t in tools):
+        if SCRIPT is not None and tools:
+            step = SCRIPT.pop(0) if SCRIPT else {"text": "All done."}
+            if "tool" in step:
+                call = {"id": f"call_{len(SCRIPT)}_{int(time.time()*1000)}", "type": "function",
+                        "function": {"name": step["tool"], "arguments": json.dumps(step["args"])}}
+                text = ""
+            else:
+                text = step["text"]
+        elif last["role"] == "user" and tools and any(t["function"]["name"] == "list_dir" for t in tools):
             call = {"id": "call_fake1", "type": "function",
                     "function": {"name": "list_dir", "arguments": json.dumps({"path": "."})}}
             text = ""
@@ -70,7 +83,7 @@ class H(BaseHTTPRequestHandler):
         chunk({"role": "assistant", "content": ""})
         if call:
             chunk({"tool_calls": [{"index": 0, "id": call["id"], "type": "function",
-                                   "function": {"name": "list_dir", "arguments": ""}}]})
+                                   "function": {"name": call["function"]["name"], "arguments": ""}}]})
             a = call["function"]["arguments"]
             chunk({"tool_calls": [{"index": 0, "function": {"arguments": a[:5]}}]})
             chunk({"tool_calls": [{"index": 0, "function": {"arguments": a[5:]}}]})

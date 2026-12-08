@@ -6,6 +6,7 @@ import { useUi } from '../../state/ui';
 import { Spinner } from '../common/Spinner';
 import { basename, fileIcon, TIER_CLASS, TIER_LABEL } from '../common/util';
 import { ApprovalModal } from './ApprovalModal';
+import { Markdown } from '../common/Markdown';
 
 const EXAMPLES = [
   'Clean this Excel sheet: trim spaces, remove duplicate rows and save a cleaned copy.',
@@ -151,8 +152,8 @@ function Message({ it }: { it: ChatItem }) {
     case 'assistant':
       return (
         <div className="mx-auto w-full max-w-3xl">
-          <div className="max-w-[90%] whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
-            {it.text}
+          <div className="max-w-[90%] text-sm leading-relaxed text-slate-800">
+            {it.streaming ? <span className="whitespace-pre-wrap">{it.text}</span> : <Markdown text={it.text} />}
             {it.streaming && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-indigo-400 align-middle" />}
           </div>
           {it.outputs && it.outputs.length > 0 && (

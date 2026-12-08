@@ -163,7 +163,11 @@ class ModelManager:
         part = dest.with_name(dest.name + ".part")
         url = f"{self._hf_base()}/{entry['repo']}/resolve/main/{entry['file']}"
         try:
-            with httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=120)) as client:
+            from urllib.parse import urlparse
+
+            loopback = urlparse(self._hf_base()).hostname in ("127.0.0.1", "localhost", "::1")
+            with httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=120),
+                              trust_env=not loopback) as client:  # honour corporate proxies for real HF
                 expected = self._expected_sha(client, entry)
                 for attempt in range(5):
                     have = part.stat().st_size if part.exists() else 0

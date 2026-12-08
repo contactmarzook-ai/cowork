@@ -227,7 +227,13 @@ export const useChat = create<ChatState>((set, get) => {
         case 'run.started':
           break;
         case 'plan':
-          set({ plan: (data.steps ?? []) as PlanStep[], planOpen: true });
+          {
+            // merge by id: keep earlier steps (e.g. from before an approval), take latest statuses
+            const incoming = (data.steps ?? []) as PlanStep[];
+            const merged = get().plan.map((s) => incoming.find((n) => n.id === s.id) ?? s);
+            for (const n of incoming) if (!merged.some((s) => s.id === n.id)) merged.push(n);
+            set({ plan: merged, planOpen: true });
+          }
           break;
         case 'step.updated':
           set({ plan: get().plan.map((s) => (s.id === data.step_id ? { ...s, status: data.status } : s)) });

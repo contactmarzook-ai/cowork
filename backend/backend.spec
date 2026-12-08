@@ -1,0 +1,83 @@
+# -*- mode: python ; coding: utf-8 -*-
+# PyInstaller --onedir spec for the Cowork Desktop backend sidecar (SPEC §11.1).
+#   cd backend && pyinstaller backend.spec --noconfirm --clean
+# Output: backend/dist/cowork-backend/cowork-backend.exe (+ _internal/)
+# Verify: dist/cowork-backend/cowork-backend.exe --self-test
+import sys
+
+from PyInstaller.utils.hooks import collect_all, collect_submodules
+
+datas = [("llm/catalog.json", "llm")]
+binaries = []
+hiddenimports = []
+
+# Packages with data files (ONNX OCR models, fonts, encodings) or dynamic imports.
+for pkg in (
+    "rapidocr_onnxruntime",  # bundled det/rec/cls ONNX models + config.yaml
+    "onnxruntime",
+    "langgraph",
+    "langgraph.checkpoint.sqlite",
+    "langchain_core",
+    "langchain_openai",
+    "openai",
+    "tiktoken",
+    "tiktoken_ext",
+    "reportlab",
+    "pdfplumber",
+    "pdfminer",
+    "pymupdf",
+    "openpyxl",
+    "send2trash",
+):
+    try:
+        d, b, h = collect_all(pkg)
+        datas += d
+        binaries += b
+        hiddenimports += h
+    except Exception as e:  # optional packages
+        print(f"[backend.spec] skip {pkg}: {e}")
+
+hiddenimports += collect_submodules("uvicorn")
+hiddenimports += [
+    "uvicorn.logging",
+    "uvicorn.loops.auto",
+    "uvicorn.protocols.http.auto",
+    "uvicorn.protocols.websockets.auto",
+    "uvicorn.lifespan.on",
+    "aiosqlite",
+    # our own top-level packages (imported lazily in places)
+    "api.app", "agent.graph", "agent.service", "agent.prompts", "core.db", "core.errors", "core.paths",
+    "core.settings", "llm.llama_manager", "llm.models", "llm.router", "llm.mock", "security.backup",
+    "security.sandbox", "security.secrets", "tools.base", "tools.excel", "tools.files", "tools.outlook",
+    "tools.pdf_ocr", "tools.preview",
+]
+if sys.platform == "win32":
+    hiddenimports += ["win32com", "win32com.client", "pythoncom", "pywintypes", "win32timezone", "win32crypt",
+                      "win32job", "win32api", "win32con", "winreg"]
+
+a = Analysis(
+    ["main.py"],
+    pathex=["."],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    runtime_hooks=[],
+    excludes=["tkinter", "matplotlib", "IPython", "pytest", "notebook", "jupyter", "PyQt5", "PySide6", "torch",
+              "tensorflow"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="cowork-backend",
+    debug=False,
+    strip=False,
+    upx=False,
+    # console=True keeps stdout/stderr usable (Electron spawns it hidden with windowsHide)
+    console=True,
+)
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="cowork-backend")

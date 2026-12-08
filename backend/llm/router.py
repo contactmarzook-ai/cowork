@@ -67,7 +67,14 @@ def get_chat_model(settings: Settings, llama: LlamaManager, *, streaming: bool =
     headers = {}
     if ep["provider"] == "openrouter":
         headers = {"HTTP-Referer": "https://localhost/cowork-desktop", "X-Title": "CoworkDesktop"}
+    extra: dict[str, Any] = {}
+    if ep["provider"] == "local":
+        # never route loopback traffic through a corporate HTTP(S)_PROXY
+        import httpx
+
+        extra["http_client"] = httpx.Client(trust_env=False, timeout=httpx.Timeout(600, connect=10))
     return ChatOpenAI(
+        **extra,
         model=ep["model"], base_url=ep["base_url"], api_key=ep["api_key"],
         temperature=float(settings.get("llm.temperature", 0.2)), streaming=streaming,
         use_responses_api=False, max_retries=1, timeout=600 if ep["provider"] == "local" else 120,
