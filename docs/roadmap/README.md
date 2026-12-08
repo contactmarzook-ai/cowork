@@ -10,5 +10,6 @@ each in its own work session. The next session is scheduled only after the previ
 | v1.7 Trust & Audio | [v1.7.md](v1.7.md) | queued |
 | v1.8 Hot Folders, Document Diff, Role Packs & Prompt Gallery | [v1.8.md](v1.8.md) | queued |
 | v1.9 Observability, Audit Logs & Self-Diagnostics | [v1.9.md](v1.9.md) | queued |
+| Icon: golden glowing sparkle star (after v1.9) | [icon.md](icon.md) | queued |
 
 When a version ships, its row becomes `done (<commit>)`.
