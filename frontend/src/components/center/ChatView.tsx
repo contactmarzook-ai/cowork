@@ -5,6 +5,7 @@ import { useChat, type ChatItem, type PlanStep } from '../../state/chat';
 import { useUi } from '../../state/ui';
 import { Spinner } from '../common/Spinner';
 import { basename, fileIcon, TIER_CLASS, TIER_LABEL } from '../common/util';
+import { ChatOptionsBar } from './ChatOptionsBar';
 import { ApprovalModal } from './ApprovalModal';
 import { PiiReviewModal } from './PiiReviewModal';
 import { PlanReviewModal } from './PlanReviewModal';
@@ -483,9 +484,10 @@ export function ChatView() {
             )}
           </div>
           <div className="mt-1.5 flex items-center gap-2 px-2 text-[11px] text-slate-400">
-            <span>Enter to send · Shift+Enter for a new line · hold 🎙 to talk · drop files anywhere to add context</span>
+            <span className="hidden truncate 2xl:inline">Enter to send · Shift+Enter for a new line · hold 🎙 to talk</span>
+            <ChatOptionsBar />
             <button
-              className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
+              className={`ml-auto inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 ${
                 liveOn ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-500 hover:bg-slate-50'
               }`}
               title="Live Office: work on the Excel / PowerPoint / Word / Outlook window that is open right now"

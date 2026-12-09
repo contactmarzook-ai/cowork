@@ -10,8 +10,8 @@ Each release ships `StarDesk-<version>.msi` next to the per-user `StarDesk-Setup
 **per machine** into `C:\Program Files\StarDesk` and adds Start-menu and desktop shortcuts for every user.
 
 ```powershell
-msiexec /i StarDesk-2.7.0.msi /qn /norestart /l*v C:\Windows\Temp\stardesk-install.log   # silent install
-msiexec /x StarDesk-2.7.0.msi /qn /norestart                                            # silent uninstall
+msiexec /i StarDesk-2.8.0.msi /qn /norestart /l*v C:\Windows\Temp\stardesk-install.log   # silent install
+msiexec /x StarDesk-2.8.0.msi /qn /norestart                                            # silent uninstall
 ```
 
 The MSI works with Intune (Line-of-business app), Configuration Manager and Group Policy software installation.
@@ -176,7 +176,8 @@ service): Star Desk polls the one chat the user chose with Microsoft Graph and p
 1. Settings → **Teams chat** → switch it on, sign in to Microsoft 365 (sign in again if an older sign-in did not
    include chats).
 2. **Choose…** the chat to use, for example a chat with yourself, then **Send a test message**.
-3. In that chat send `help`, `status`, `new`, `stop`, `approve`, `reject`, or any request.
+3. In that chat send `help`, `status`, `new`, `stop`, `approve`, `reject`, or any request. Start a request with
+   `web:` to let it use web sites (off otherwise), `deep:` for a detailed answer or `short:` for a concise one (v2.8).
 
 Only messages written by the signed-in user in the chosen chat are read. Messages posted by Star Desk start with ⭐
 and are skipped. Every request and command is written to the audit log (source `teams_chat`). Approvals asked from

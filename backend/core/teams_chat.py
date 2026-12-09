@@ -26,10 +26,26 @@ CREATE TABLE IF NOT EXISTS teams_chat_state (key TEXT PRIMARY KEY, value TEXT);
 """
 HELP = (f"{MARK} Star Desk — send a request in plain words, e.g. \"summarise the Q3 tracker\".<br>"
         "Commands: <b>status</b>, <b>new</b> (start a fresh conversation), <b>stop</b>, "
-        "<b>approve</b> / <b>reject</b> (answer a waiting step), <b>help</b>.")
+        "<b>approve</b> / <b>reject</b> (answer a waiting step), <b>help</b>.<br>"
+        "Start a request with <b>web:</b> to let it search and read web sites, <b>deep:</b> for a detailed answer "
+        "or <b>short:</b> for a concise one, e.g. <i>web deep: latest SEBI circulars on mutual funds</i>.")
 APPROVE = {"approve", "approved", "yes", "y", "ok", "okay", "go", "go ahead", "run", "run it", "proceed"}
 REJECT = {"reject", "rejected", "no", "n", "cancel", "don't", "dont", "deny"}
 COMMANDS = {"help", "status", "new", "stop"}
+
+
+_OPT_RE = re.compile(r"^\s*((?:(?:web|deep|short)[\s,+]*)+):\s*", re.I)
+
+
+def request_options(text: str) -> tuple[str, bool, str | None]:
+    """'web deep: question' → (question, web on, "deep"). Web is off unless asked (SPEC §39.3)."""
+    m = _OPT_RE.match(text or "")
+    if not m:
+        return text, False, None
+    words = set(re.findall(r"web|deep|short", m.group(1).lower()))
+    style = "deep" if "deep" in words else "short" if "short" in words else None
+    rest = text[m.end():].strip()
+    return (rest or text), "web" in words, style
 
 
 def strip_html(s: str) -> str:
@@ -84,6 +100,7 @@ class TeamsChat:
         self.last_error: str | None = None
         self.running_tid: str | None = None
         self.waiting: dict | None = None  # {kind: approval|plan, id, tid, text}
+        self._opts: dict = {}  # web / answer_style of the running request (SPEC §39.3)
         self.sync = False  # tests: run requests in the polling thread
         self._runner: threading.Thread | None = None
         if start:
@@ -269,7 +286,9 @@ class TeamsChat:
                 tid = self.agent.create_thread("💬 Teams")["thread_id"]
                 self._kv("thread_id", tid)
             self.waiting = None  # a new request replaces an unanswered approval
-            gen = self.agent.stream_chat(tid, text, source="teams_chat")
+            text, web, style = request_options(text)
+            self._opts = {"web": web, "answer_style": style}
+            gen = self.agent.stream_chat(tid, text, source="teams_chat", **self._opts)
         except Exception as e:
             self.post("Could not start: " + html.escape(str(getattr(e, "message", e))[:300]))
             return
@@ -320,7 +339,8 @@ class TeamsChat:
                     break
                 # online mode, "ask me" privacy guard: nobody is at the PC to choose, so mask (SPEC §38.4)
                 review = False
-                gen = self.agent.stream_chat(tid, text, source="teams_chat", pii_decision="mask")
+                gen = self.agent.stream_chat(tid, text, source="teams_chat", pii_decision="mask",
+                                             **self._opts)
         except Exception as e:
             err = str(getattr(e, "message", e))
         finally:

@@ -58,9 +58,22 @@ def endpoint(settings: Settings, llama: LlamaManager, mode: str | None = None) -
     return {"provider": "local", "base_url": llama.base_url, "api_key": "sk-local", "model": "local"}
 
 
+def max_tokens(provider: str, answer_style: str | None = None) -> int:
+    if answer_style == "deep":
+        return 4096 if provider == "local" else 8192
+    return 2048 if provider == "local" else 4096
+
+
+def _temperature(settings: Settings, answer_style: str | None) -> float:
+    t = float(settings.get("llm.temperature", 0.2))
+    return min(t, 0.1) if answer_style == "deep" else t
+
+
 def get_chat_model(settings: Settings, llama: LlamaManager, *, streaming: bool = True,
-                   workspaces: list[str] | None = None, mode: str | None = None) -> BaseChatModel:
-    """``mode="cloud"`` builds the online model even in local mode (opt-in escalation, SPEC §31.1)."""
+                   workspaces: list[str] | None = None, mode: str | None = None,
+                   answer_style: str | None = None) -> BaseChatModel:
+    """``mode="cloud"`` builds the online model even in local mode (opt-in escalation, SPEC §31.1).
+    ``answer_style="deep"``: room for a long answer and a lower temperature for precise wording (SPEC §39.2)."""
     ep = endpoint(settings, llama, mode)
     if ep["provider"] == "mock":
         from llm.mock import MockChatModel
@@ -80,10 +93,10 @@ def get_chat_model(settings: Settings, llama: LlamaManager, *, streaming: bool =
     return ChatOpenAI(
         **extra,
         model=ep["model"], base_url=ep["base_url"], api_key=ep["api_key"],
-        temperature=float(settings.get("llm.temperature", 0.2)), streaming=streaming,
+        temperature=_temperature(settings, answer_style), streaming=streaming,
         use_responses_api=False, max_retries=1, stream_usage=True,  # token counts for run metrics (SPEC §24.2)
         timeout=600 if ep["provider"] == "local" else 120,
-        max_tokens=2048 if ep["provider"] == "local" else 4096, default_headers=headers or None,
+        max_tokens=max_tokens(ep["provider"], answer_style), default_headers=headers or None,
     )
 
 

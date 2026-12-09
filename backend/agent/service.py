@@ -17,7 +17,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 from agent import planning
 from agent.graph import GATED, REVIEW, AgentDeps, build_graph, select_tools
-from agent.prompts import system_prompt
+from agent.prompts import ANSWER_STYLES, style_block, system_prompt
 from core.audit import AuditLog, error_code_for, target_paths
 from core.db import Database
 from core.observability import Metrics, RunRecorder
@@ -264,9 +264,11 @@ class AgentService:
         return model
 
     def _deps(self, handle: RunHandle | None, groups: set[str] | None, prompt: str = "",
-              gate_tier2: bool | None = None, guard: pii.Guard | None = None, unattended: bool = False) -> AgentDeps:
+              gate_tier2: bool | None = None, guard: pii.Guard | None = None, unattended: bool = False,
+              style: str | None = None, blocked: set[str] | None = None) -> AgentDeps:
         def llm():
-            model = self.llm_override() if self.llm_override else router.get_chat_model(self.settings, self.llama)
+            model = self.llm_override() if self.llm_override else \
+                router.get_chat_model(self.settings, self.llama, answer_style=style)
             # cloud mode: mask sensitive values before anything leaves the PC (SPEC §22.1)
             return pii.GuardedModel(model, guard) if guard is not None else model
 
@@ -284,7 +286,8 @@ class AgentService:
             return ToolContext(sandbox=self.sandbox, backup=self.backup, settings=self.settings,
                                run_id=handle.run_id if handle else None, thread_id=handle.thread_id if handle else None,
                                call_id=call_id, cancel=handle.cancel if handle else None,
-                               progress_cb=self._progress_cb(call_id), extras={"llm": llm, "cloud_llm": cloud_llm})
+                               progress_cb=self._progress_cb(call_id), extras={"llm": llm, "cloud_llm": cloud_llm,
+                                       "blocked_groups": sorted(blocked or ())})
 
         return AgentDeps(llm=llm, tools=available_specs(groups), make_ctx=make_ctx, system_prompt=prompt,
                          max_iterations=int(self.settings.get("llm.max_tool_iterations", 15)),
@@ -362,6 +365,13 @@ class AgentService:
                  f", dropped {sel.dropped}" if sel.dropped else "")
         return sel.groups
 
+    def _turn_opts(self, tid: str, graph_input: dict | None) -> dict:
+        """The chat-box options of the turn being run: the new message's, else (a resume) the last one's."""
+        for m in (graph_input or {}).get("messages") or []:
+            if isinstance(m, HumanMessage) and not (m.additional_kwargs or {}).get("internal"):
+                return m.additional_kwargs or {}
+        return self._last_kwargs(tid)
+
     def _last_kwargs(self, tid: str) -> dict:
         try:
             state = self._graph().get_state(self._config(tid))
@@ -397,7 +407,7 @@ class AgentService:
             return None
 
     def _prompt(self, context: list[dict], groups: set[str] | None = None, live: dict | None = None,
-                tid: str | None = None) -> str:
+                tid: str | None = None, style: str | None = None) -> str:
         bridge = outlook_mod.BRIDGE
         ok = bridge.available()
         reason = None if ok else (bridge.status().get("reason") if bridge.enabled else "disabled by user")
@@ -413,6 +423,9 @@ class AgentService:
         project = self._project(tid)
         if project is not None:
             s = s.replace("\n/no_think", "") + self.projects.prompt_block(project) + ("\n/no_think" if qwen3 else "")
+        extra = style_block(style)
+        if extra:
+            s = s.replace("\n/no_think", "") + extra + ("\n/no_think" if qwen3 else "")
         return s
 
     # ------------------------------------------------------------------
@@ -601,14 +614,21 @@ class AgentService:
                     live_office_context: dict | None = None, display: str | None = None,
                     auto_tier2: bool = False, source: str | None = None,
                     pii_decision: str | None = None, _extra_kwargs: dict | None = None,
-                    checklist: list[str] | None = None) -> Iterator[str]:
+                    checklist: list[str] | None = None, web: bool | None = None,
+                    answer_style: str | None = None) -> Iterator[str]:
         """``display``: what the chat shows as the user's message (skills show '▶ <name>', SPEC §15.7).
         ``auto_tier2``: run Tier 2 without asking even if the setting says ask (scheduled runs, SPEC §20.1);
         Tier 3 always waits for the user. ``source``: chat | skill | schedule (stored on the thread).
         ``pii_decision``: the answer to a ``pii.review`` event — mask | send (cloud mode, SPEC §22.1).
-        ``checklist``: a skill's steps; with plan mode on they become the plan (SPEC §31.1)."""
+        ``checklist``: a skill's steps; with plan mode on they become the plan (SPEC §31.1).
+        ``web``: the chat box's 🌐 Web toggle — False keeps every web tool out of this turn (SPEC §39.1).
+        ``answer_style``: short | normal | deep (SPEC §39.2)."""
         if not message or not message.strip():
             raise ValidationFailed("Message is empty")
+        if answer_style not in (None,) + ANSWER_STYLES:
+            raise ValidationFailed("answer_style must be 'short', 'normal' or 'deep'")
+        if web is not None and not isinstance(web, bool):
+            raise ValidationFailed("web must be true or false")
         if pii_decision not in (None, "mask", "send"):
             raise ValidationFailed("pii_decision must be 'mask' or 'send'")
         self._check_idle(tid)
@@ -644,8 +664,14 @@ class AgentService:
         groups = self._select(message, [c["path"] for c in context] + ref_paths, previous, live)
         if groups is not None and project is not None:
             groups = set(groups) | {"project"}
+        if web is False and groups is not None:
+            groups = set(groups) - {"web"}
         kwargs = {"display": display or message, "context_files": [c["path"] for c in context],
                   "tool_groups": sorted(groups) if groups else []}
+        if web is not None:
+            kwargs["web"] = web
+        if answer_style:
+            kwargs["answer_style"] = answer_style
         if live:
             kwargs["live_office"] = live
         kwargs.update(_extra_kwargs or {})
@@ -795,7 +821,13 @@ class AgentService:
                               approval_status=approval, ok=ok, error_code=None if ok else error_code_for(summary),
                               duration_ms=latency, summary=summary)
         guard = self._guard(tid)
-        deps = self._deps(handle, groups, self._prompt(context, groups, live, tid), gate_tier2, guard, unattended)
+        opts = self._turn_opts(tid, graph_input)
+        blocked = {"web"} if opts.get("web") is False else set()
+        if blocked and groups is None:
+            groups = {sp.group for sp in available_specs(None)} - blocked
+        style = opts.get("answer_style")
+        deps = self._deps(handle, groups, self._prompt(context, groups, live, tid, style), gate_tier2, guard,
+                          unattended, style=style, blocked=blocked)
         graph = self._graph(deps)
         config = self._config(tid, approved=approved, overrides=overrides)
         if graph_input is not None and repair:

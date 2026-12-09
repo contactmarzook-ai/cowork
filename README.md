@@ -183,6 +183,25 @@ Star Desk now opens with a small startup screen straight away instead of an empt
 |---|---|---|---|
 | ![](docs/screenshots/90-splash.png) | ![](docs/screenshots/90-splash-dark.png) | ![](docs/screenshots/91-splash-slow.png) | ![](docs/screenshots/92-splash-error-dark.png) |
 
+### Web toggle and answer length (v2.8)
+
+Under the chat box, **🌐 Web** decides whether the assistant may search and read web sites for your message. It is
+off by default: then no site is searched, scraped or downloaded, even if the request mentions the web. Next to it,
+choose how long the answer should be:
+
+- **Short**: the answer in a few lines.
+- **Normal**: medium length, the default.
+- **Deep dive**: a detailed and precise answer, with the summary first, every figure and date, the sources it used
+  (file, sheet, page, circular number), and caveats. The local model gets more room and answers with less
+  randomness.
+
+From Teams, start a request with `web:`, `deep:` or `short:` (for example `web deep: latest SEBI circulars on mutual
+funds`).
+
+| Chat box options | Deep dive answer (dark) |
+|---|---|
+| ![](docs/screenshots/190-chat-options.png) | ![](docs/screenshots/191-deep-dive-dark.png) |
+
 ### Chat from Teams, drive desktop apps, regulator web sources, online code help (v2.7)
 
 - **Chat with Star Desk from Teams.** Send a request from a Teams chat (also from your phone) and get the answer
@@ -224,7 +243,7 @@ triggers, flows and ▶ Run of a skill. **Chats are never reported.**
 
 ### For IT: MSI, Group Policy, signed offline updates and a quality score (v2.4)
 
-- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.7.0.msi /qn`.
+- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.8.0.msi /qn`.
 - **Group Policy templates** (`deploy/policy/StarDesk.admx` + `.adml`). IT can:
   - lock online mode off, or allow only some providers;
   - push approved folders, and allow only those;

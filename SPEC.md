@@ -2072,3 +2072,29 @@ Owner's request and the product decisions are in `docs/roadmap/v2.7.md`. Every f
   - every policy.
 - `--self-test`: `desktop` (backend loads; on Windows `uiautomation` imports), `web_scrape` (table extraction offline) and `teams_chat` (command parsing).
 - Vitest `v27.test.ts`; Electron/xvfb in light and dark.
+
+## 39. v2.8 — Web toggle and answer length in the chat box
+
+### 39.1 🌐 Web toggle
+- `POST /api/chat/stream` takes `web: bool | null`. The chat box and the Quick-Prompt bar always send it (from the
+  pill, off by default, stored in `localStorage["stardesk.web"]`; sent as `false` while Settings → Connected → Web
+  access is off).
+- `web == false`: the `web` tool group is removed from the turn's groups (in online mode: from all groups), and
+  `ToolContext.extras["blocked_groups"]` makes `execute_call` refuse any web tool with *"Web search is off for this
+  message…"*, before the availability check. The options are stored on the human message (`additional_kwargs.web`,
+  `answer_style`), so a resume after an approval or a plan review keeps them.
+- `web == null` (schedules, hot folders, email triggers, flows, skills ▶ Run): unchanged, Settings decide.
+
+### 39.2 Answer length
+- `answer_style: "short" | "normal" | "deep" | null` (other values: 400). Stored in `localStorage["stardesk.answerStyle"]`, default normal.
+- `short`/`deep` append a block to the system prompt (`agent.prompts.STYLE_BLOCKS`), before Qwen3's `/no_think`.
+- `deep`: `max_tokens` local 4096 / online 8192 (normal 2048 / 4096) and temperature `min(llm.temperature, 0.1)`.
+
+### 39.3 Teams chat
+- A request may start with `web:`, `deep:`, `short:` or a combination such as `web deep:`. Web is off unless asked
+  for. `help` lists the prefixes.
+
+### 39.4 Tests
+- pytest `test_v28.py`: tool offer and refusal with web off/on (local and online), resume after approval, prompt
+  blocks, deep-dive model settings, the API fields, the Teams prefixes.
+- `--self-test`: `chat_options`. Vitest `v28.test.ts`. Electron screenshot of the chat box in light and dark.

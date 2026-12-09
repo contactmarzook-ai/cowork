@@ -534,6 +534,16 @@ def self_test() -> int:
               and _tc.parse_command("hello", "star") is None
               and _tc.parse_command("Summarise Q3", "") == ("ask", "Summarise Q3"))
         results["teams_chat"] = "ok" if ok else "failed"
+        # v2.8 (SPEC §39): web tools refuse when the chat box's 🌐 Web is off; answer styles shape the prompt
+        from agent.prompts import style_block as _sb
+        from tools.base import ToolContext as _TC
+        from tools.base import execute_call as _ex
+
+        _r = _ex(_TC(sandbox=None, backup=None, settings=None, extras={"blocked_groups": ["web"]}),  # type: ignore[arg-type]
+                 "web_search", {"query": "x"})
+        ok = (not _r.ok and "Web search is off" in _r.summary and "SHORT" in _sb("short") and "DEEP DIVE" in _sb("deep")
+              and _sb(None) == "" and _tc.request_options("web deep: x") == ("x", True, "deep"))
+        results["chat_options"] = "ok" if ok else f"failed: {_r.summary}"
         try:
             _b = _dk.backend()
             _w = _b.windows()

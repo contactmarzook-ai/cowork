@@ -230,10 +230,17 @@ def describe_call(ctx: ToolContext, c: Classified) -> dict:
     return base
 
 
+# groups the user switched off for one message (SPEC §39.1)
+BLOCKED_MESSAGES = {"web": "Web search is off for this message. Answer from the files and your own knowledge, "
+                           "or ask the user to turn on 🌐 Web in the chat box."}
+
+
 def execute_call(ctx: ToolContext, name: str, args: dict) -> ToolResult:
     spec = REGISTRY.get(name)
     if spec is None:
         return ToolResult(False, f"Unknown tool '{name}'. Use only the tools provided.")
+    if spec.group in ((ctx.extras or {}).get("blocked_groups") or ()):
+        return ToolResult(False, BLOCKED_MESSAGES.get(spec.group, f"Tool '{name}' is turned off for this message."))
     if not spec.available():
         return ToolResult(False, f"Tool '{name}' is not available on this computer.")
     try:

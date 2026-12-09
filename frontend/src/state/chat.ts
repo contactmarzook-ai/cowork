@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { requestOptions, useChatOptions } from './chatOptions';
+import { useApp } from './app';
 import { api, errMsg } from '../api/client';
 import type {
   ApprovalPayload,
@@ -54,6 +56,12 @@ export interface PiiReview {
   items: PiiItem[];
   total: number;
   request: PendingRequest;
+}
+
+/** The chat box options for the next request (SPEC §39). */
+export function currentOptions() {
+  const web = useApp.getState().settings?.web;
+  return requestOptions(useChatOptions.getState(), Boolean(web?.enabled));
 }
 
 export function piiNotice(items: PiiItem[]): string {
@@ -297,6 +305,7 @@ export const useChat = create<ChatState>((set, get) => {
             context_files: contextFiles,
             live_office_context: live ?? undefined,
             pii_decision: piiDecision,
+            ...currentOptions(),
           },
           get().handleEvent,
           signal,

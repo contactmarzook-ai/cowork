@@ -8,6 +8,7 @@ import { fmtTimer, useMeeting } from './state/meeting';
 import { APP_ICON, liveContextFrom, useOfficeActive } from './live/office';
 import { DictationButton } from './components/common/DictationButton';
 import { mergeDictation } from './state/dictation';
+import { requestOptions, useChatOptions } from './state/chatOptions';
 
 interface Step {
   call_id: string;
@@ -158,7 +159,9 @@ export function QuickPrompt() {
     const files = images.map((i) => i.path);
     setImages([]);
     await run((signal) =>
-      api.chatStream({ thread_id: id, message: t, context_files: files, live_office_context: live, source: 'quick_prompt' }, onEvent, signal),
+      api.chatStream({ thread_id: id, message: t, context_files: files, live_office_context: live, source: 'quick_prompt',
+        // same 🌐 Web / answer length as the main chat box (SPEC §39); the backend still checks Settings → Connected
+        ...requestOptions(useChatOptions.getState(), true) }, onEvent, signal),
     );
   };
 

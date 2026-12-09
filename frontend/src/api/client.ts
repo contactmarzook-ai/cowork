@@ -284,6 +284,9 @@ export const api = {
       live_office_context?: LiveOfficeContext | null;
       pii_decision?: PiiDecision;
       source?: 'chat' | 'quick_prompt';
+      /** v2.8 (SPEC §39) */
+      web?: boolean;
+      answer_style?: 'short' | 'normal' | 'deep';
     },
     onEvent: (event: string, data: any) => void,
     signal?: AbortSignal,

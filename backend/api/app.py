@@ -43,7 +43,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "2.7.0"
+VERSION = "2.8.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -384,6 +384,8 @@ class ChatIn(BaseModel):
     live_office_context: Optional[dict[str, Any]] = None
     pii_decision: Optional[str] = None  # answer to a pii.review event: mask | send (SPEC §22.1)
     source: Optional[str] = None  # chat | quick_prompt (audit log, SPEC §24.1)
+    web: Optional[bool] = None  # 🌐 Web toggle in the chat box: False = no web tools this turn (SPEC §39.1)
+    answer_style: Optional[str] = None  # short | normal | deep (SPEC §39.2)
 
 
 class ApproveIn(BaseModel):
@@ -1117,7 +1119,8 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         tid = body.thread_id or c.agent.create_thread()["thread_id"]
         gen = c.agent.stream_chat(tid, body.message, body.context_files, body.live_office_context,
                                   pii_decision=body.pii_decision,
-                                  source="quick_prompt" if body.source == "quick_prompt" else "chat")
+                                  source="quick_prompt" if body.source == "quick_prompt" else "chat",
+                                  web=body.web, answer_style=body.answer_style)
         return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Thread-Id": tid})
 
     # ---------------- refreshable outputs (SPEC §23.4) ----------------

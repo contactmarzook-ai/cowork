@@ -119,3 +119,26 @@ def system_prompt(workspaces: list[dict], context_files: list[dict], outlook_ava
     if qwen3:
         s += "\n/no_think"
     return s
+
+
+# answer length chosen in the chat box (SPEC §39.2)
+ANSWER_STYLES = ("short", "normal", "deep")
+STYLE_BLOCKS = {
+    "short": ("\nAnswer length: SHORT. Reply in at most 3 sentences or 5 bullet points. Give the result or the "
+              "number first, no preamble, no restating the question, no closing offers. Still do every tool step "
+              "the task needs; only the final reply is short.\n"),
+    "normal": "",
+    "deep": ("\nAnswer length: DEEP DIVE. Give a detailed, precise answer:\n"
+             "1. Start with a 2-3 line summary of the conclusion.\n"
+             "2. Then explain fully with headings: every relevant figure, date, condition and exception, the "
+             "reasoning step by step, and any calculation shown with its numbers.\n"
+             "3. Base each fact on the files, tool results or pages you read, and say which one (file name, sheet, "
+             "page, circular number). Read more of the source when unsure instead of guessing; if something cannot "
+             "be confirmed, say so plainly.\n"
+             "4. End with caveats and practical next steps.\n"
+             "Be exact with numbers, names and dates; do not round or paraphrase them.\n"),
+}
+
+
+def style_block(style: str | None) -> str:
+    return STYLE_BLOCKS.get(style or "normal", "")
