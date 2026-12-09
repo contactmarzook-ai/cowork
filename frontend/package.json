@@ -13,7 +13,8 @@
     "build": "tsc --noEmit && vite build && node scripts/build-electron.mjs",
     "test": "vitest run",
     "dist:win": "npm run build && electron-builder --win --config electron-builder.yml",
-    "record-demo": "node ../scripts/record_demo.mjs"
+    "record-demo": "node ../scripts/record_demo.mjs",
+    "e2e:harness": "xvfb-run -a node e2e/harness.cjs light"
   },
   "dependencies": {
     "react": "18.3.1",

@@ -414,7 +414,7 @@ resources/bin/      llama-server.exe + DLLs (downloaded at build time)
 cd backend
 python3.11 -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest -q                                            # 212 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API, live Office, MCP, skills, memory, scheduler, batch, RAG, Brand Kit…)
+pytest -q                                            # 481 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API, live Office, MCP, skills, memory, scheduler, batch, RAG, Brand Kit…)
 python main.py --self-test                           # checks OCR, Excel, PDF, Word, PowerPoint, zip and imports
 COWORK_DEV=1 python main.py --port 8765              # mock LLM if no llama-server is present
 
@@ -424,6 +424,34 @@ npm install
 npm test && npm run build
 npm run dev          # Electron + backend together
 npm run dev:web      # UI in a browser against the backend on :8765 (token: dev-token)
+npm run e2e:harness  # end-to-end harness (needs xvfb on Linux), see below
+```
+
+### End-to-end harness
+
+`frontend/e2e/harness.cjs` starts the real Electron app and backend in a throw-away data folder, with a scripted
+OpenAI-compatible model and a small local web site, and runs 23 scenarios:
+- chat with tools;
+- Tier 2 write + undo;
+- Tier 3 approve and reject;
+- Excel output and preview;
+- sandboxed Python and the "Not what I wanted" button;
+- 🌐 Web off (tools hidden and refused, the site never contacted) and on;
+- Short, Normal and Deep dive answers (prompt and token limit);
+- desktop control;
+- the privacy guard masking a PAN;
+- Stop;
+- every Settings section;
+- the audit log, schedules, diagnostics, chat search, the theme switch and the Quick-Prompt bar;
+- no page errors.
+
+Each scenario is checked in the window, through the API and on disk. It writes `frontend/e2e/out/report-<theme>.md`
+and `.json` and a screenshot per scenario, and it runs in CI on every push (Tests (Linux), report uploaded as
+`harness-report`).
+
+```bash
+cd frontend && npm run build
+xvfb-run -a node e2e/harness.cjs light      # or dark; about 25 s
 ```
 
 For real local inference in dev, put `llama-server(.exe)` and its DLLs in `resources/bin/` (or set `COWORK_LLAMA_BIN`) and a `.gguf` in `models/`.

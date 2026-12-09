@@ -47,6 +47,19 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
           npm run build
+      - name: End-to-end harness (Electron + backend, scripted model)
+        working-directory: frontend
+        run: |
+          npm i --no-save --no-audit --no-fund playwright-core@1
+          xvfb-run -a node e2e/harness.cjs light
+      - name: Harness report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-report
+          path: frontend/e2e/out/
+          if-no-files-found: ignore
+          retention-days: 14
 
   windows-installer:
     name: Windows installer

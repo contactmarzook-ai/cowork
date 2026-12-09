@@ -2098,3 +2098,18 @@ Owner's request and the product decisions are in `docs/roadmap/v2.7.md`. Every f
 - pytest `test_v28.py`: tool offer and refusal with web off/on (local and online), resume after approval, prompt
   blocks, deep-dive model settings, the API fields, the Teams prefixes.
 - `--self-test`: `chat_options`. Vitest `v28.test.ts`. Electron screenshot of the chat box in light and dark.
+
+## 40. End-to-end harness
+
+- `frontend/e2e/harness.cjs`: the real Electron app and backend. Data, workspace and Electron profile live in a
+  temporary folder. The model is a scripted OpenAI-compatible server: the latest user message picks a script, and
+  the number of tool results so far picks the step. A local web site serves `/hr/leave` and a 404 `robots.txt`.
+  Demo backends (Office, audio, desktop) are on.
+- Each scenario asserts on the window (Playwright), the backend API and the files. The model server keeps every
+  request, so the harness can check the tools offered, the system prompt, `max_tokens` and what was sent (for
+  example no PAN).
+- The report goes to `e2e/out/report-<theme>.{md,json}` plus one screenshot per scenario. Exit code 1 on any
+  failure. A watchdog (`HARNESS_TIMEOUT_MS`, default 600 s) reports and fails a hung run. Teardown quits Electron
+  and kills leftovers started with the run's data folder.
+- CI: the Tests (Linux) job runs it in light mode after the frontend build, and uploads `harness-report`.
+- Teams chat and Microsoft 365 need Microsoft Graph and are covered by pytest mocks (`test_v27.py`), not here.
