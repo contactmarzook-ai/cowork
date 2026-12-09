@@ -301,6 +301,8 @@ class Settings:
         d["llm"]["cloud"]["keys"] = keys
         d["models_dir"] = str(self.models_dir())
         d["policy"] = self.policy.public()
+        if isinstance(d.get("team_report"), dict):
+            d["team_report"].pop("webhook_url", None)  # a policy-set webhook is a secret too (SPEC §36.2)
         return d
 
     # ---- secrets -------------------------------------------------------

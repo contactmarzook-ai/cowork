@@ -1,5 +1,6 @@
 import { readSse } from './sse';
 import type {
+  TeamReportState,
   ModelRecommendation,
   PolicyState,
   QualityStatus,
@@ -327,6 +328,11 @@ export const api = {
   testWeb: (url: string) =>
     request<{ url: string; status: number; title: string; chars: number; excerpt: string }>('POST', '/api/connected/web/test', { url }),
 
+  // v2.5 team reporting (SPEC §36)
+  teamReport: () => request<TeamReportState>('GET', '/api/team-report'),
+  setTeamWebhook: (url: string) => request<TeamReportState>('PUT', '/api/team-report/webhook', { url }),
+  deleteTeamWebhook: () => request<TeamReportState>('DELETE', '/api/team-report/webhook'),
+  testTeamReport: () => request<TeamReportState>('POST', '/api/team-report/test'),
   // v2.4 enterprise (SPEC §35)
   policy: () => request<PolicyState>('GET', '/api/policy'),
   updates: () => request<UpdateListing>('GET', '/api/updates'),

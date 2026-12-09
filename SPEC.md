@@ -1917,7 +1917,7 @@ Owner's request (docs/roadmap/teams-reporting.md): every PC that runs Star Desk 
 - Every post is written to the audit log (source `team_report`, tool `team_report`): the number of reports, OK or not, and the HTTP status. The audit log never holds the URL.
 
 ### 36.3 Off by default, and Group Policy
-- `team_report.enabled` is **false** by default. This is the only feature that sends data out in offline mode, so while it is on, Settings → **Team reporting** and the About box say **"Job results are reported to your organisation's Teams channel"**.
+- `team_report.enabled` is **false** by default. This is the only feature that sends data out in offline mode, so while it is on, Settings → **Team reporting** and Settings → Diagnostics say **"Job results are reported to your organisation's Teams channel"**.
 - Settings: `team_report {enabled, label, sources {schedule, hot_folder, email_trigger, flow, skill}, hide_file_names, approval_wait_minutes}`.
 - Group Policy (v2.4 mechanism; the values are added to the ADMX/ADML):
   - `TeamReporting` (1 = on and locked, 0 = off and locked). This is the one policy that may switch something on: IT chooses to report to its own channel, and the notice is always shown;

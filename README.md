@@ -181,9 +181,25 @@ Star Desk now opens with a small startup screen straight away instead of an empt
 |---|---|---|---|
 | ![](docs/screenshots/90-splash.png) | ![](docs/screenshots/90-splash-dark.png) | ![](docs/screenshots/91-splash-slow.png) | ![](docs/screenshots/92-splash-error-dark.png) |
 
+### Team reporting: job results to a Teams channel (v2.5)
+
+IT can see in one Teams channel how the jobs run on every PC. The jobs are scheduled skills, hot folders, email
+triggers, flows and ▶ Run of a skill. **Chats are never reported.**
+
+- Each card says which PC, which task, ✅ success or ❌ failure with the reason, a one-line brief (with the names of
+  the output files), and when it ran and for how long. No file contents, email text or AI answers are sent.
+- It is off by default. Paste a Teams **Workflows** webhook (or a legacy Incoming Webhook) in Settings → **Team
+  reporting**, or deploy it to every PC with Group Policy (`TeamReporting`, `TeamsWebhookUrl`, `TeamReportLabel`).
+- It works offline-first: reports wait in a local queue until the network is back, and are batched and
+  rate-limited. A job never waits for Teams.
+
+| Team reporting | Dark | Set by Group Policy |
+|---|---|---|
+| ![](docs/screenshots/160-team-report.png) | ![](docs/screenshots/161-team-report-dark.png) | ![](docs/screenshots/162-team-report-locked.png) |
+
 ### For IT: MSI, Group Policy, signed offline updates and a quality score (v2.4)
 
-- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.4.0.msi /qn`.
+- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.5.0.msi /qn`.
 - **Group Policy templates** (`deploy/policy/StarDesk.admx` + `.adml`). IT can:
   - lock online mode off, or allow only some providers;
   - push approved folders, and allow only those;

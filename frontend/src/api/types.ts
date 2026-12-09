@@ -931,3 +931,20 @@ export interface ModelRecommendation {
   note: string;
   alternatives?: string[];
 }
+
+// v2.5 team reporting (SPEC §36)
+export interface TeamReportState {
+  enabled: boolean;
+  label: string;
+  hide_file_names: boolean;
+  approval_wait_minutes: number;
+  sources: Record<string, boolean>;
+  url_set: boolean;
+  host: string | null;
+  kind: 'workflow' | 'legacy' | null;
+  url_locked: boolean;
+  locked: string[];
+  queued: number;
+  last: { at: string; ok: boolean; status: number | null; error: string | null; count: number } | null;
+  pc: string;
+}

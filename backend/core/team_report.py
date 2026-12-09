@@ -10,6 +10,7 @@ import getpass
 import json
 import logging
 import platform
+import re
 import socket
 import threading
 import time
@@ -90,10 +91,34 @@ def url_kind(url: str) -> str:
                            "\"Post to a channel when a webhook request is received\" (or a legacy Incoming Webhook).")
 
 
-def _clip(text: Any, n: int = FIELD_MAX) -> str:
+_SEP = r"[\\/]"
+_SEG = r"[^\\/:*?\"<>|\r\n]+"
+# a full path to a file (spaces allowed inside folder and file names) — not URLs, not "3/4"
+_PATH = re.compile(rf"(?<![\w:/\\])(?:[A-Za-z]:{_SEP}|\\\\|/)(?:{_SEG}{_SEP})+({_SEG}?\.[A-Za-z0-9]{{1,6}})\b")
+_DIR = re.compile(rf"(?<![\w:/\\])(?:[A-Za-z]:{_SEP}|\\\\|/)(?:[^\\/:*?\"<>|\r\n\s]+{_SEP})+([^\\/:*?\"<>|\r\n\s]+)")
+_NAME = re.compile(r"(?<![\w.\[])[\w\-&']+\.(xlsx|xlsm|xls|csv|docx|doc|pdf|pptx|ppt|txt|md|msg|eml|zip|json|xml|png|jpe?g)\b",
+                   re.I)
+
+
+def _type_of(name: str) -> str:
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else "file"
+    return f"[.{ext} file]"
+
+
+def scrub(text: Any, hide_names: bool = False) -> str:
+    """Full paths become file names (or, with ``hide_names``, file types); then the support-bundle redaction."""
     from core.support_bundle import redact
 
-    t = redact(" ".join(str(text or "").split()))
+    t = " ".join(str(text or "").split())
+    t = _PATH.sub(lambda m: _type_of(m.group(1)) if hide_names else m.group(1), t)
+    t = _DIR.sub(lambda m: m.group(1), t)
+    if hide_names:
+        t = _NAME.sub(lambda m: _type_of(m.group(0)), t)
+    return redact(t)
+
+
+def _clip(text: Any, n: int = FIELD_MAX, hide_names: bool = False) -> str:
+    t = scrub(text, hide_names)
     return t if len(t) <= n else t[: n - 1] + "…"
 
 
@@ -214,7 +239,7 @@ class TeamReporter:
 
     def state(self) -> dict:
         url = self.webhook()
-        c = self.conf()
+        c = {k: v for k, v in self.conf().items() if k != "webhook_url"}  # never echo the URL
         return {**c, "url_set": bool(url), "host": urlparse(url).hostname if url else None,
                 "kind": _safe_kind(url), "url_locked": self.url_locked(),
                 "locked": [k for k in self.settings.policy.values if k.startswith("team_report.")],
@@ -264,7 +289,9 @@ class TeamReporter:
         started = datetime.fromisoformat(rec["started_iso"])
         self._enqueue({**rec, "status": st, "after_approval": True,
                        "brief": self._brief(rec["base_brief"], outcome.get("outputs") or [], st),
-                       "error_code": outcome.get("code"), "reason": _clip(outcome.get("message") or "", 200) or None,
+                       "error_code": outcome.get("code"),
+                       "reason": _clip(outcome.get("message") or "", 200,
+                                       bool(self.conf().get("hide_file_names"))) or None,
                        "duration_ms": int((self.clock() - started).total_seconds() * 1000)}, tid, "final")
 
     def report(self, source: str, task: str, status: str, *, trigger: str | None = None, message: str | None = None,
@@ -291,17 +318,19 @@ class TeamReporter:
             error_code = out.get("code") or _code_from(message)
         now = self.clock()
         started = started or now
-        rec = {"source": source, "task": _clip(task, 120), "trigger": _clip(trigger, 160) if trigger else None,
+        hide = bool(c.get("hide_file_names"))
+        rec = {"source": source, "task": _clip(task, 120), "trigger": _clip(trigger, 160, hide) if trigger else None,
                "status": st, "pc": self.pc_name(), "started_iso": _iso(started),
                "started_at": started.astimezone().strftime("%d %b %Y %H:%M"),
                "duration_ms": duration_ms if duration_ms is not None else int((now - started).total_seconds() * 1000),
                "error_code": error_code if st == "failed" else None,
-               "reason": _clip(message or out.get("message") or "", 200) or None if st == "failed" else None,
+               "reason": _clip(message or out.get("message") or "", 200, hide) or None if st == "failed" else None,
                "thread_id": thread_id}
-        rec["base_brief"] = _clip(message, 160) if st == "success" and message else ""
+        rec["base_brief"] = _clip(message, 160, hide) if st == "success" and message else ""
         rec["brief"] = self._brief(rec["base_brief"], outputs, st)
         if st == "waiting":
-            rec["brief"] = _clip(f"Waiting for: {message}" if message else "A risky step is waiting for approval")
+            rec["brief"] = _clip(f"Waiting for: {message}" if message else "A risky step is waiting for approval",
+                                 hide_names=hide)
             delay = timedelta(minutes=float(c.get("approval_wait_minutes", 30) or 0))
             if thread_id:
                 self.db.execute("INSERT OR REPLACE INTO team_report_jobs (thread_id, created_at, record_json) "

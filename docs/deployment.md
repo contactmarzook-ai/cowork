@@ -1,16 +1,17 @@
-# Deploying Star Desk in an organisation (v2.4)
+# Deploying Star Desk in an organisation (v2.4, v2.5)
 
-This guide is for IT teams. It covers the per-machine MSI, Group Policy, signed offline updates and the quality test set.
+This guide is for IT teams. It covers the per-machine MSI, Group Policy, signed offline updates, the quality test set
+and team reporting to Teams.
 The technical details are in SPEC.md §35.
 
 ## 1. Install with the MSI
 
 Each release ships `StarDesk-<version>.msi` next to the per-user `StarDesk-Setup-<version>.exe`. The MSI installs
-**per machine** into `C:\Program Files\Star Desk` and adds Start-menu and desktop shortcuts for every user.
+**per machine** into `C:\Program Files\StarDesk` and adds Start-menu and desktop shortcuts for every user.
 
 ```powershell
-msiexec /i StarDesk-2.4.0.msi /qn /norestart /l*v C:\Windows\Temp\stardesk-install.log   # silent install
-msiexec /x StarDesk-2.4.0.msi /qn /norestart                                            # silent uninstall
+msiexec /i StarDesk-2.5.0.msi /qn /norestart /l*v C:\Windows\Temp\stardesk-install.log   # silent install
+msiexec /x StarDesk-2.5.0.msi /qn /norestart                                            # silent uninstall
 ```
 
 The MSI works with Intune (Line-of-business app), Configuration Manager and Group Policy software installation.
@@ -52,8 +53,13 @@ computer value wins. Star Desk reads the policy when it starts.
 | Update folder (`UpdateFolder`) | text | A share that Star Desk checks for `.sdupdate` packages. |
 | Update keys (`UpdatePublicKeys`) | list | Public keys whose signatures are trusted. |
 | Unsigned updates (`AllowUnsignedUpdates`) | 0/1 | 1: unsigned packages are accepted. Use this only in a test lab. |
+| Team reporting (`TeamReporting`) | 0/1 | 1: job results go to the Teams channel (on and locked). 0: off and locked. See section 5. |
+| Teams webhook (`TeamsWebhookUrl`) | text | The channel's webhook URL. Users cannot see or change it in the app. |
+| PC label (`TeamReportLabel`) | text | Shown with this PC's reports, for example `Accounts – Desk 3`. |
+| Hide file names (`TeamReportHideFileNames`) | 0/1 | 1: reports list output files by type only. |
 
-A policy can only **restrict or pre-set** a setting. It never switches an online feature on, so `1` on an
+A policy can only **restrict or pre-set** a setting. It never switches an online feature on (the one exception is
+`TeamReporting`, which sends to your own channel), so `1` on an
 "Allow …" policy only means "the user may choose". Locked settings show **🔒 Set by your organisation**. Settings
 also shows a **Managed by your organisation** banner, and `GET /api/policy` lists what is locked. Unknown or invalid
 values are ignored, and they are listed in the banner and the log.
@@ -105,8 +111,45 @@ for your hardware or to check a new release before you roll it out.
 - From the command line, on a test PC:
 
 ```powershell
-"C:\Program Files\Star Desk\resources\backend\cowork-backend.exe" --quality --categories excel,pdf --out C:\temp\quality
+"C:\Program Files\StarDesk\resources\backend\cowork-backend.exe" --quality --categories excel,pdf --out C:\temp\quality
 ```
 
 The command writes `quality.json` and `quality.html` and prints the score. The tests check every task's reference
 solution, so a perfect model scores 100 %.
+
+## 5. Team reporting to a Teams channel (v2.5)
+
+Every PC can post the result of each **job** to one Teams channel:
+
+- scheduled skills;
+- hot folders;
+- Outlook email triggers;
+- saved Flows;
+- ▶ Run of a skill.
+
+Chats and Quick-Prompt requests are never reported.
+
+Each report says:
+
+- the PC (label, computer name and Windows user);
+- the task and what started it;
+- ✅ Success, ❌ Failed (with the error code and a one-line reason), ⏸️ Waiting for approval (only after 30 minutes by default) or ⏹️ Stopped;
+- a one-line brief with the names of the output files;
+- the start time and how long it took.
+
+No file contents, email text or AI answers are sent. Full paths are shortened to file names. User names, e-mail
+addresses and ID numbers are masked.
+
+**Setup**
+
+1. In Teams, open the channel, then **⋯ → Workflows → "Post to a channel when a webhook request is received"**, and
+   copy the URL. A legacy *Incoming Webhook* URL also works.
+2. Either set the policies `TeamReporting = 1` and `TeamsWebhookUrl = <url>` (and optionally `TeamReportLabel`)
+   for the PCs, or paste the URL on each PC in Settings → **Team reporting** and switch it on. A URL saved in the app
+   is stored encrypted (DPAPI). A URL set by policy is in the registry, where users of the PC can read it.
+3. Click **Send test message**.
+
+Reports wait in a local queue. When a PC is offline, or Teams is busy, they are sent later, for up to 7 days. Several
+results are combined into one card, and at most one message is posted every 2 seconds. A job never waits for Teams. Every post is
+written to the audit log (source `team_report`). While reporting is on, users see *"Job results are reported to your
+organisation's Teams channel"* in Settings and in Diagnostics.

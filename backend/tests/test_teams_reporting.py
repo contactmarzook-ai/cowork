@@ -326,6 +326,7 @@ def test_policy_sets_and_locks_reporting(tmp_path, monkeypatch, teams, workspace
         st = c.team.state()
         assert st["enabled"] and st["url_set"] and st["url_locked"] and st["label"] == "Desk 9"
         assert "TeamsWebhookUrl" not in c.settings.policy.public()["values"]
+        assert WORKFLOW not in json.dumps(st) and WORKFLOW not in json.dumps(c.settings.public())
         with pytest.raises(PolicyLocked):
             c.team.set_webhook(LEGACY)
         with pytest.raises(PolicyLocked):
@@ -341,3 +342,12 @@ def test_policy_sets_and_locks_reporting(tmp_path, monkeypatch, teams, workspace
     p = policy.parse({"TeamsWebhookUrl": "https://example.com/x", "TeamReporting": 0})
     assert "team_report.webhook_url" not in p.values and p.values["team_report.enabled"] is False
     assert any("TeamsWebhookUrl" in x for x in p.problems)
+
+
+def test_scrub_paths_and_hidden_names():
+    msg = r"The flow stopped at step 'Read statement.txt': File not found: C:\Users\priya\OneDrive - Acme\In\statement.txt"
+    assert tr.scrub(msg) == "The flow stopped at step 'Read statement.txt': File not found: statement.txt"
+    assert tr.scrub(msg, True) == "The flow stopped at step 'Read [.txt file]': File not found: [.txt file]"
+    assert tr.scrub("3/4 done; see https://intranet.acme/x/y; v2.5.0") == "3/4 done; see https://intranet.acme/x/y; v2.5.0"
+    assert tr.scrub("Folder /srv/share/Inbox is missing") == "Folder Inbox is missing"
+    assert "ABCPE1234F" not in tr.scrub("PAN ABCPE1234F") and "corp.com" not in tr.scrub("ask jdoe@corp.com")

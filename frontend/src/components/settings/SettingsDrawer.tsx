@@ -19,6 +19,7 @@ import { DiagnosticsSettings } from './DiagnosticsSettings';
 import { MeetingSettings } from './MeetingSettings';
 import { LockNote, ModelRecommendationLine, PolicyBanner, QualitySettings, UpdatesSettings } from './EnterpriseSettings';
 import { isLocked } from '../../state/enterprise';
+import { TeamReportSettings, TeamReportStatusLine } from './TeamReportSettings';
 import { CODE_RUNNER_DEFAULTS, codeLimitError } from '../../state/code';
 import { ThemePicker } from '../layout/ThemeToggle';
 
@@ -331,6 +332,10 @@ export function SettingsDrawer() {
                 <ConnectedSettings settings={settings} patch={patch} />
               </Section>
 
+              <Section title="Team reporting">
+                <TeamReportSettings settings={settings} patch={patch} />
+              </Section>
+
               <Section title="Local models">
                 <ModelRecommendationLine />
                 <IdleUnload settings={settings} patch={patch} />
@@ -487,6 +492,7 @@ export function SettingsDrawer() {
 
               <Section title="Diagnostics & Repair">
                 <DiagnosticsSettings />
+                <TeamReportStatusLine />
                 <div className="mt-4 border-t border-slate-100 pt-3">
                   <h4 className="mb-2 text-xs font-semibold text-slate-700">Quality test set</h4>
                   <QualitySettings />
