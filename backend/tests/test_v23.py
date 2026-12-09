@@ -26,7 +26,9 @@ CONNECTED = {"web_fetch", "web_search", "m365_search_files", "m365_download", "m
 
 
 @pytest.fixture(autouse=True)
-def _reset():
+def _reset(monkeypatch):
+    monkeypatch.setattr(web, "_pace", lambda settings, host: None)  # no 1 s politeness gap in tests
+    web._robots.clear()
     yield
     oauth.TRANSPORT = None
     web.TRANSPORT = None
@@ -276,6 +278,8 @@ def test_web_fetch_allow_list_redirects_size_and_framing(ctx_on):
             return httpx.Response(200, text="a" * 200_000, headers={"content-type": "text/plain"})
         if req.url.path == "/file.zip":
             return httpx.Response(200, content=b"PK", headers={"content-type": "application/zip"})
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
         if req.url.host == "search.acme.local":
             assert req.url.params["q"] == "leave policy"
             return httpx.Response(200, json={"results": [{"title": "Leave policy", "url": "https://intranet.acme.local/hr/leave",

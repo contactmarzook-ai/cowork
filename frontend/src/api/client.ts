@@ -1,6 +1,8 @@
 import { readSse } from './sse';
 import type {
   TeamReportState,
+  TeamsChatOption,
+  TeamsChatState,
   ModelRecommendation,
   PolicyState,
   QualityStatus,
@@ -327,6 +329,15 @@ export const api = {
   signOut: (provider: string) => request<SignInPoll>('DELETE', `/api/connectors/${encodeURIComponent(provider)}/sign-in`),
   testWeb: (url: string) =>
     request<{ url: string; status: number; title: string; chars: number; excerpt: string }>('POST', '/api/connected/web/test', { url }),
+
+  // v2.7 (SPEC §38)
+  teamsChat: () => request<TeamsChatState>('GET', '/api/teams-chat'),
+  teamsChats: () => request<{ chats: TeamsChatOption[] }>('GET', '/api/teams-chat/chats'),
+  testTeamsChat: () => request<TeamsChatState & { ok: boolean }>('POST', '/api/teams-chat/test'),
+  setSearchKey: (provider: 'google' | 'brave', key: string) =>
+    request<{ provider: string; has_key: boolean }>('PUT', '/api/web/search-key', { provider, key }),
+  deleteSearchKey: (provider: 'google' | 'brave') =>
+    request<{ provider: string; has_key: boolean }>('DELETE', `/api/web/search-key/${provider}`),
 
   // v2.5 team reporting (SPEC §36)
   teamReport: () => request<TeamReportState>('GET', '/api/team-report'),

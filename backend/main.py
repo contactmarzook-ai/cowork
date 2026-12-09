@@ -520,6 +520,29 @@ def self_test() -> int:
         ok = (len(_posts) == 2 and _posts[0].get("@type") == "MessageCard" and _posts[1].get("type") == "message"
               and "NOT_FOUND" in json.dumps(_posts) and "never" not in json.dumps(_posts))
         results["team_report"] = "ok" if ok else f"failed: {_posts}"
+        # v2.7 (SPEC §38): web tables offline, Teams chat commands, desktop backend loads (uiautomation on Windows)
+        from core import teams_chat as _tc
+        from tools import desktop as _dk
+        from tools import web as _web
+
+        _tabs = _web.html_tables("<table><tr><th>No.</th><th>Circular</th></tr><tr><td>1</td><td><a href='/c/1.pdf'>"
+                                 "KYC norms</a></td></tr></table>", "https://www.sebi.gov.in/x")
+        ok = (len(_tabs) == 1 and _tabs[0]["columns"] == ["No.", "Circular"]
+              and _tabs[0]["rows"][0][1] == "KYC norms <https://www.sebi.gov.in/c/1.pdf>")
+        results["web_scrape"] = "ok" if ok else f"failed: {_tabs}"
+        ok = (_tc.parse_command("star approve", "star") == ("approve", "")
+              and _tc.parse_command("hello", "star") is None
+              and _tc.parse_command("Summarise Q3", "") == ("ask", "Summarise Q3"))
+        results["teams_chat"] = "ok" if ok else "failed"
+        try:
+            _b = _dk.backend()
+            _w = _b.windows()
+            ok = isinstance(_w, list) and (_b.name == "uiautomation" if sys.platform == "win32"
+                                           and os.environ.get("COWORK_DEMO_DESKTOP") != "1" else True)
+            print(f"desktop: {_b.name} ({len(_w)} windows)", file=sys.stderr)
+            results["desktop"] = "ok" if ok else f"failed: backend {_b.name}"
+        except Exception as _e:
+            results["desktop"] = f"failed: {_e}"
         # sandboxed code runner (SPEC §32): the frozen bundle runs itself in --run-script mode
         from tools import code_runner as _cr
 

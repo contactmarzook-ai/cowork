@@ -32,6 +32,9 @@ POLICIES: dict[str, str] = {
     "AllowUnsignedUpdates": "dword",
     # v2.5 team reporting (SPEC §36.3)
     "TeamReporting": "dword", "TeamsWebhookUrl": "sz", "TeamReportLabel": "sz", "TeamReportHideFileNames": "dword",
+    # v2.7 (SPEC §38)
+    "AllowWebInLocalMode": "dword", "AllowOnlineCodeHelp": "dword", "AllowDesktopControl": "dword",
+    "AllowTeamsChat": "dword", "TeamsChatRemoteApproval": "dword",
 }
 SECRET_VALUES = ("GoogleClientSecret", "TeamsWebhookUrl")  # never returned by GET /api/policy
 
@@ -247,7 +250,17 @@ def parse(raw: dict, source: str | None = None) -> Policy:
         vals["code_runner.enabled"] = False
     if flag("AllowConnectedFeatures") is False:
         vals.update({"web.enabled": False, "connectors.m365.enabled": False, "connectors.google.enabled": False,
-                     "mcp.allow_remote": False})
+                     "mcp.allow_remote": False, "teams_chat.enabled": False})
+    if flag("AllowWebInLocalMode") is False:
+        vals["web.local_mode"] = False
+    if flag("AllowOnlineCodeHelp") is False or flag("AllowOnlineMode") is False:
+        vals["code_runner.online_help"] = "off"
+    if flag("AllowDesktopControl") is False:
+        vals["desktop.enabled"] = False
+    if flag("AllowTeamsChat") is False:
+        vals["teams_chat.enabled"] = False
+    if flag("TeamsChatRemoteApproval") is False:
+        vals["teams_chat.allow_approvals"] = False
     if flag("AllowRemoteMcp") is False:
         vals["mcp.allow_remote"] = False
     if flag("AllowParallelHelpers") is False:

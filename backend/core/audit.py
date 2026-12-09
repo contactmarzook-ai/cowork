@@ -25,7 +25,8 @@ CREATE TRIGGER IF NOT EXISTS audit_log_append_only BEFORE UPDATE ON audit_log
 BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
 """
 
-SOURCES = ("chat", "quick_prompt", "skill", "schedule", "hot_folder", "mcp", "flow", "email_trigger", "team_report")
+SOURCES = ("chat", "quick_prompt", "skill", "schedule", "hot_folder", "mcp", "flow", "email_trigger", "team_report",
+           "teams_chat")
 APPROVALS = ("auto", "approved", "rejected", "edited")
 COLUMNS = ("id", "created_at", "run_id", "thread_id", "source", "llm_mode", "model", "tool", "tier",
            "target_paths", "approval_status", "ok", "error_code", "duration_ms", "summary")

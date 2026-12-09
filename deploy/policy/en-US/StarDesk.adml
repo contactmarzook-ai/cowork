@@ -49,6 +49,7 @@
       <string id="AllowUnsignedUpdates">Offline updates: accept unsigned packages</string>
       <string id="AllowUnsignedUpdates_Help">Enabled: packages that are only checksum-verified are accepted. For test labs only.</string>
       <string id="SUPPORTED_StarDesk25">Star Desk 2.5 or later</string>
+      <string id="SUPPORTED_StarDesk27">Star Desk 2.7 or later</string>
       <string id="TeamReporting">Team reporting: post job results to Teams</string>
       <string id="TeamReporting_Help">Enabled: every finished job (schedules, hot folders, email triggers, flows, skill runs) is reported to the Teams channel set in "Team reporting: Teams webhook". Chats are never reported. Users see a notice and cannot switch it off. Disabled: team reporting is off and cannot be switched on.</string>
       <string id="TeamsWebhookUrl">Team reporting: Teams webhook</string>
@@ -57,6 +58,16 @@
       <string id="TeamReportLabel_Help">A short name shown with this PC's reports, for example "Accounts – Desk 3". The computer and Windows user names are always included.</string>
       <string id="TeamReportHideFileNames">Team reporting: hide file names</string>
       <string id="TeamReportHideFileNames_Help">Enabled: reports list output files by type only ("2 .xlsx files").</string>
+      <string id="AllowWebInLocalMode">Allow web access with the local model</string>
+      <string id="AllowWebInLocalMode_Help">Disabled: web tools need online mode (as in 2.3–2.6). Not configured or enabled: users may allow web access with the offline model.</string>
+      <string id="AllowOnlineCodeHelp">Allow online help for code</string>
+      <string id="AllowOnlineCodeHelp_Help">Disabled: Python code is never requested from the online model's API.</string>
+      <string id="AllowDesktopControl">Allow driving desktop apps</string>
+      <string id="AllowDesktopControl_Help">Disabled: Star Desk cannot read or operate other programs' windows.</string>
+      <string id="AllowTeamsChat">Allow chatting with Star Desk from Teams</string>
+      <string id="AllowTeamsChat_Help">Disabled: Star Desk does not read or answer a Teams chat.</string>
+      <string id="TeamsChatRemoteApproval">Allow approvals from Teams chat</string>
+      <string id="TeamsChatRemoteApproval_Help">Disabled: risky steps must be approved on the PC, not by replying in Teams.</string>
     </stringTable>
     <presentationTable>
     <presentation id="LlmMode"><dropdownList refId="LlmMode" noSort="true">AI mode</dropdownList></presentation>

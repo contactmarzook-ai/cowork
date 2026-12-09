@@ -13,6 +13,7 @@ import { SearchSettings } from './SearchSettings';
 import { McpSettings } from './McpSettings';
 import { PrivacySettings } from './PrivacySettings';
 import { ConnectedSettings } from './ConnectedSettings';
+import { DesktopSettings, OnlineCodeHelp, TeamsChatSettings } from './V27Settings';
 import { RolePacks } from './RolePacks';
 import { AuditLogSettings } from './AuditLogSettings';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
@@ -332,6 +333,10 @@ export function SettingsDrawer() {
                 <ConnectedSettings settings={settings} patch={patch} />
               </Section>
 
+              <Section title="Teams chat">
+                <TeamsChatSettings settings={settings} patch={patch} />
+              </Section>
+
               <Section title="Team reporting">
                 <TeamReportSettings settings={settings} patch={patch} />
               </Section>
@@ -480,6 +485,11 @@ export function SettingsDrawer() {
 
               <Section title="Code runner">
                 <CodeRunnerSettings settings={settings} patch={patch} />
+                <OnlineCodeHelp settings={settings} patch={patch} />
+              </Section>
+
+              <Section title="Desktop apps">
+                <DesktopSettings settings={settings} patch={patch} />
               </Section>
 
               <Section title="Audit Log">

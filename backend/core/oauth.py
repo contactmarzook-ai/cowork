@@ -20,7 +20,7 @@ TRANSPORT: httpx.BaseTransport | None = None  # tests
 TIMEOUT = 20
 
 M365_SCOPE = ("offline_access User.Read Files.Read.All Sites.Read.All Mail.Read Team.ReadBasic.All "
-              "Channel.ReadBasic.All ChannelMessage.Send")
+              "Channel.ReadBasic.All ChannelMessage.Send Chat.ReadWrite")  # Chat.ReadWrite: Teams chat (SPEC §38.4)
 GOOGLE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 
 _pending: dict[str, dict] = {}
@@ -73,8 +73,15 @@ def _form(cfg: dict, **extra: str) -> dict:
     return data
 
 
-def start(settings: Any, provider: str) -> dict:
+def _require(settings: Any, provider: str) -> None:
+    """Sign-in needs online mode, except Microsoft 365 for Teams chat, which may run with the local model."""
+    if provider == "m365" and settings.get("teams_chat.enabled"):
+        return
     require_online(settings, "Signing in")
+
+
+def start(settings: Any, provider: str) -> dict:
+    _require(settings, provider)
     cfg = provider_config(settings, provider)
     with client() as c:
         r = c.post(cfg["device_url"], data=_form(cfg, scope=cfg["scope"]))
@@ -93,7 +100,7 @@ def start(settings: Any, provider: str) -> dict:
 
 def poll(settings: Any, provider: str) -> dict:
     """One exchange attempt: {status: pending | signed_in | expired | denied, account?}."""
-    require_online(settings, "Signing in")
+    _require(settings, provider)
     cfg = provider_config(settings, provider)
     with _lock:
         p = _pending.get(provider)
@@ -126,7 +133,8 @@ def _save(settings: Any, provider: str, body: dict, old: dict | None = None) -> 
     tok = {"access_token": body["access_token"],
            "refresh_token": body.get("refresh_token") or (old or {}).get("refresh_token"),
            "expires_at": time.time() + int(body.get("expires_in") or 3600) - 60,
-           "account": (old or {}).get("account") or _account(body)}
+           "account": (old or {}).get("account") or _account(body),
+           "scope": body.get("scope") or (old or {}).get("scope") or ""}
     settings.set_secret(f"oauth:{provider}", json.dumps(tok))
 
 
@@ -160,6 +168,11 @@ def status(settings: Any, provider: str) -> dict:
     if tok:
         return {"status": "signed_in", "account": tok.get("account")}
     return {"status": "pending" if waiting else "signed_out"}
+
+
+def granted_scope(settings: Any, provider: str) -> str:
+    tok = _load(settings, provider)
+    return str((tok or {}).get("scope") or "")
 
 
 def signed_in(settings: Any, provider: str) -> bool:

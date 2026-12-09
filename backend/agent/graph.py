@@ -79,8 +79,12 @@ GROUP_KEYWORDS: dict[str, tuple[str, str]] = {
                  r"schedule a meeting|set up a meeting",
                  r"meeting(?!\s*(notes|minutes))|agenda|\bevents?\b|availability|free slot|this week|next week"),
     # v2.3 connected groups (SPEC §34.7): only present when switched on, so default selection is unchanged
-    "web": (r"https?://|\bwebsite|web ?page|\bintranet|search the web|\bonline\b|\bgoogle (it|for)\b|\burl\b",
-            r"\bweb\b|internet|latest news|look (it )?up online|\bsite\b"),
+    "web": (r"https?://|\bwebsite|web ?page|\bintranet|search the web|\bonline\b|\bgoogle\b|\burl\b|\bsebi\b|"
+            r"\brbi\b|\bnse\b|\bbse\b|\bmca\b|\birdai\b|\bpfrda\b|gazette|\bscrap\w*|circulars?",
+            r"\bweb\b|internet|latest news|look (it )?up online|\bsite\b|regulator\w*|notifications?|press releases?"),
+    "desktop": (r"\bdesktop app|\bthis app\b|\bwindow\b|\bclick\b|\bbutton\b|\bmenu\b|\btally\b|\bsap\b|"
+                r"\bnotepad\b|\bcalculator\b|type (it )?into|fill (in )?the form|in the app",
+                r"\bscreen\b|\bapplication\b|\bprogram\b|\bfield\b|\bdialog\b"),
     "m365": (r"sharepoint|onedrive|office ?365|microsoft ?365|\bm365\b|outlook ?365", r"\bcloud files?\b|teams? site"),
     "teams": (r"\bteams\b (channel|chat|message|post)|post (it |this )?(to|in|on) teams|teams channel",
               r"\bchannel\b"),

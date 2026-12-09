@@ -10,8 +10,8 @@ Each release ships `StarDesk-<version>.msi` next to the per-user `StarDesk-Setup
 **per machine** into `C:\Program Files\StarDesk` and adds Start-menu and desktop shortcuts for every user.
 
 ```powershell
-msiexec /i StarDesk-2.5.0.msi /qn /norestart /l*v C:\Windows\Temp\stardesk-install.log   # silent install
-msiexec /x StarDesk-2.5.0.msi /qn /norestart                                            # silent uninstall
+msiexec /i StarDesk-2.7.0.msi /qn /norestart /l*v C:\Windows\Temp\stardesk-install.log   # silent install
+msiexec /x StarDesk-2.7.0.msi /qn /norestart                                            # silent uninstall
 ```
 
 The MSI works with Intune (Line-of-business app), Configuration Manager and Group Policy software installation.
@@ -57,6 +57,11 @@ computer value wins. Star Desk reads the policy when it starts.
 | Teams webhook (`TeamsWebhookUrl`) | text | The channel's webhook URL. Users cannot see or change it in the app. |
 | PC label (`TeamReportLabel`) | text | Shown with this PC's reports, for example `Accounts – Desk 3`. |
 | Hide file names (`TeamReportHideFileNames`) | 0/1 | 1: reports list output files by type only. |
+| Web in offline mode (`AllowWebInLocalMode`) | 0/1 | 0: web access works only in online mode (v2.7). |
+| Online code help (`AllowOnlineCodeHelp`) | 0/1 | 0: Python code is never asked from an online model. Also off when `AllowOnlineMode` is 0. |
+| Desktop app control (`AllowDesktopControl`) | 0/1 | 0: the assistant cannot read or drive other apps' windows. |
+| Chat from Teams (`AllowTeamsChat`) | 0/1 | 0: Teams chat is off. Also off when `AllowConnectedFeatures` is 0. See section 6. |
+| Approve from Teams (`TeamsChatRemoteApproval`) | 0/1 | 0: actions asked for from Teams must be approved on the PC. |
 
 A policy can only **restrict or pre-set** a setting. It never switches an online feature on (the one exception is
 `TeamReporting`, which sends to your own channel), so `1` on an
@@ -153,3 +158,43 @@ Reports wait in a local queue. When a PC is offline, or Teams is busy, they are 
 results are combined into one card, and at most one message is posted every 2 seconds. A job never waits for Teams. Every post is
 written to the audit log (source `team_report`). While reporting is on, users see *"Job results are reported to your
 organisation's Teams channel"* in Settings and in Diagnostics.
+
+## 6. Chat with Star Desk from Teams (v2.7)
+
+A user can send requests to their own Star Desk from a Teams chat, also from the Teams phone app, and get the
+answer in the same chat. It uses the Microsoft 365 sign-in of section 2 (no bot, no public endpoint, no Azure
+service): Star Desk polls the one chat the user chose with Microsoft Graph and posts its replies there.
+
+**Setup (IT, once)**
+
+1. In the Entra ID app registration used for `M365ClientId`, add the delegated Microsoft Graph permission
+   **`Chat.ReadWrite`** and grant admin consent (or let users consent).
+2. Leave `AllowTeamsChat` unset (or `1`). Set `TeamsChatRemoteApproval = 0` if actions must be approved on the PC.
+
+**Setup (user)**
+
+1. Settings → **Teams chat** → switch it on, sign in to Microsoft 365 (sign in again if an older sign-in did not
+   include chats).
+2. **Choose…** the chat to use, for example a chat with yourself, then **Send a test message**.
+3. In that chat send `help`, `status`, `new`, `stop`, `approve`, `reject`, or any request.
+
+Only messages written by the signed-in user in the chosen chat are read. Messages posted by Star Desk start with ⭐
+and are skipped. Every request and command is written to the audit log (source `teams_chat`). Approvals asked from
+Teams follow the same tiers as on the PC. PAN, Aadhaar, card and account numbers are masked in replies by default.
+The PC must be on, with Star Desk running.
+
+## 7. Desktop app control and regulator web sources (v2.7)
+
+- **Desktop apps** (off by default): the assistant reads a window through Windows UI Automation (buttons, fields,
+  lists) and clicks or types into it. Each action asks first (Tier 3); apps listed as trusted ask at Tier 2. Password
+  fields, UAC and sign-in prompts, terminals, the registry editor, Task Manager and password managers are always
+  blocked. Add more programs to *Blocked apps*. Policy: `AllowDesktopControl`.
+- **Regulator sites**: Settings → Connected → Web access offers presets for SEBI, RBI, NSE, BSE, MCA, IRDAI, PFRDA,
+  e-Gazette and PIB. Star Desk follows each site's `robots.txt`, waits between requests, and saves tables to Excel
+  or CSV and circulars (PDF) to *Downloads from the web*. Web access can also run in offline AI mode
+  (`AllowWebInLocalMode`): pages are read, and the text stays with the local model.
+- **Google search** goes through the official Programmable Search JSON API (or the Brave Search API) with a key the
+  user saves in Settings; google.com pages are not scraped.
+- **Online code help**: when the local model's Python does not do what the user wanted, Star Desk can ask the
+  online API model for better code. Only the request and column names and types are sent (sample values only if the
+  user allows, masked). The code runs locally in the sandbox. Policy: `AllowOnlineCodeHelp`.

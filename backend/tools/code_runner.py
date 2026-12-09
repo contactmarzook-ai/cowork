@@ -187,6 +187,8 @@ def run_python(ctx: ToolContext, a: RunPythonArgs) -> ToolResult:
             shutil.rmtree(out_dir, ignore_errors=True)
             op.files = [r for r in op.files if r.path != str(out_dir)]
         msg = "The Python code failed: " + str(res.get("error") or "unknown error").strip().splitlines()[-1][:300]
+        if ctx.settings.get("code_runner.online_help", "off") in ("ask", "auto"):
+            msg += " (ask_online_for_code can ask the online model for better code)"
         op_id = op.commit(msg, ok=False) if files else None
         return ToolResult(False, msg, data=data, outputs=files, op_id=op_id)
     msg = f"Ran Python in {data['seconds']} s" + (f"; wrote {len(files)} file(s) to {out_dir.name}" if files else "")

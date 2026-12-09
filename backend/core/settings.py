@@ -64,13 +64,18 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # escalate_to_cloud: retry a failed step on the online model (local mode with a cloud key; off by default)
     "agent": {"plan_mode": "auto", "preview_plan": "risky", "escalate_to_cloud": False},
     # v2.1 sandboxed code runner (SPEC §32.1): run_python limits; mcp_memory_mb caps each MCP server (Windows)
-    "code_runner": {"enabled": True, "timeout_seconds": 120, "memory_mb": 2048},
+    # v2.7 online_help: off | ask | auto — better code from the online model's API (SPEC §38.2)
+    "code_runner": {"enabled": True, "timeout_seconds": 120, "memory_mb": 2048, "online_help": "off",
+                    "online_model": "", "share_samples": False},
     "isolation": {"mcp_memory_mb": 2048},
     # v2.2 (SPEC §33): dictation language ("" = detect); first-run sample workspace state
     "dictation": {"language": ""},
     "first_run": {"sample_path": None, "dismissed": False},
     # v2.3 (SPEC §34): connected features — all off by default and online mode only
-    "web": {"enabled": False, "allowed_domains": [], "search_url": "", "max_kb": 2048},
+    "web": {"enabled": False, "allowed_domains": [], "search_url": "", "max_kb": 2048,
+            # v2.7 (SPEC §38.1)
+            "local_mode": False, "presets": [], "respect_robots": True, "min_interval_ms": 1000,
+            "search_provider": "template", "google_cx": ""},
     "connectors": {"m365": {"enabled": False, "client_id": "", "tenant": "organizations"},
                    "google": {"enabled": False, "client_id": "", "client_secret": ""}},
     "helpers": {"enabled": False, "max_parallel": 4, "local_slots": 0},
@@ -78,6 +83,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "team_report": {"enabled": False, "label": "", "hide_file_names": False, "approval_wait_minutes": 30,
                     "sources": {"schedule": True, "hot_folder": True, "email_trigger": True, "flow": True,
                                 "skill": True}},
+    # v2.7 drive desktop apps (SPEC §38.3) and chat from Teams (SPEC §38.4): off by default
+    "desktop": {"enabled": False, "trusted_apps": [], "blocked_apps": []},
+    "teams_chat": {"enabled": False, "chat_id": "", "chat_label": "", "poll_seconds": 15, "prefix": "",
+                   "allow_approvals": True, "mask_identifiers": True, "max_reply_chars": 3000},
     "brand": {"word_template_path": None, "ppt_template_path": None, "logo_path": None, "email_signature": None},
 }
 
@@ -106,6 +115,38 @@ def _check_team_report(patch: dict) -> None:
             raise ValidationFailed("team_report.sources: " + ", ".join(SOURCES) + " → true/false")
 
 
+_EXE_RE = re.compile(r"^[A-Za-z0-9 _.\-]{1,80}$")
+
+
+def _check_v27(patch: dict) -> None:
+    """Desktop control and Teams chat settings (SPEC §38.3, §38.4)."""
+    dk = patch.get("desktop")
+    if isinstance(dk, dict):
+        if "enabled" in dk and not isinstance(dk["enabled"], bool):
+            raise ValidationFailed("desktop.enabled must be true or false")
+        for key in ("trusted_apps", "blocked_apps"):
+            if key in dk:
+                v = dk[key]
+                if not isinstance(v, list) or len(v) > 100 or any(not isinstance(x, str) or not _EXE_RE.match(x.strip())
+                                                                  for x in v):
+                    raise ValidationFailed(f"desktop.{key} must be a list of program names like EXCEL.EXE")
+                dk[key] = sorted({x.strip().lower() if x.strip().lower().endswith(".exe") else x.strip().lower() + ".exe"
+                                  for x in v})
+    tc = patch.get("teams_chat")
+    if isinstance(tc, dict):
+        for key in ("enabled", "allow_approvals", "mask_identifiers"):
+            if key in tc and not isinstance(tc[key], bool):
+                raise ValidationFailed(f"teams_chat.{key} must be true or false")
+        for key, lo, hi in (("poll_seconds", 10, 300), ("max_reply_chars", 300, 20000)):
+            if key in tc and not (isinstance(tc[key], int) and not isinstance(tc[key], bool) and lo <= tc[key] <= hi):
+                raise ValidationFailed(f"teams_chat.{key} must be a whole number from {lo} to {hi}")
+        for key, n in (("chat_id", 300), ("chat_label", 120), ("prefix", 30)):
+            if key in tc and (not isinstance(tc[key], str) or len(tc[key]) > n):
+                raise ValidationFailed(f"teams_chat.{key} must be text of at most {n} characters")
+        if "prefix" in tc:
+            tc["prefix"] = tc["prefix"].strip().lower()
+
+
 def _check_connected(patch: dict) -> None:
     """Validate the v2.3 connected-feature settings (SPEC §34)."""
     web = patch.get("web")
@@ -129,6 +170,25 @@ def _check_connected(patch: dict) -> None:
         url = web.get("search_url")
         if url and (not str(url).lower().startswith(("http://", "https://")) or "{q}" not in str(url)):
             raise ValidationFailed("web.search_url must start with http(s):// and contain {q}")
+        if "presets" in web:
+            from tools.web import PRESETS
+
+            pr = web["presets"]
+            if not isinstance(pr, list) or any(x not in PRESETS for x in pr):
+                raise ValidationFailed("web.presets: " + ", ".join(PRESETS))
+            web["presets"] = sorted(set(pr))
+        for key in ("local_mode", "respect_robots"):
+            if key in web and not isinstance(web[key], bool):
+                raise ValidationFailed(f"web.{key} must be true or false")
+        if "min_interval_ms" in web:
+            mi = web["min_interval_ms"]
+            if not (isinstance(mi, int) and not isinstance(mi, bool) and 0 <= mi <= 10000):
+                raise ValidationFailed("web.min_interval_ms must be a whole number from 0 to 10000")
+        if web.get("search_provider") not in (None, "template", "google", "brave"):
+            raise ValidationFailed("web.search_provider must be 'template', 'google' or 'brave'")
+        cx = web.get("google_cx")
+        if cx is not None and (not isinstance(cx, str) or len(cx) > 100 or any(ch.isspace() for ch in cx)):
+            raise ValidationFailed("web.google_cx must be text without spaces")
         if "max_kb" in web:
             mk = web["max_kb"]
             if not (isinstance(mk, int) and not isinstance(mk, bool) and 64 <= mk <= 20480):
@@ -240,8 +300,17 @@ class Settings:
                 if key in cr and not (isinstance(cr[key], int) and not isinstance(cr[key], bool)
                                       and lo <= cr[key] <= hi):
                     raise ValidationFailed(f"code_runner.{key} must be a whole number from {lo} to {hi}")
+        if isinstance(cr, dict):
+            if cr.get("online_help") not in (None, "off", "ask", "auto"):
+                raise ValidationFailed("code_runner.online_help must be 'off', 'ask' or 'auto'")
+            om = cr.get("online_model")
+            if om is not None and (not isinstance(om, str) or len(om) > 120):
+                raise ValidationFailed("code_runner.online_model must be a model name")
+            if "share_samples" in cr and not isinstance(cr["share_samples"], bool):
+                raise ValidationFailed("code_runner.share_samples must be true or false")
         _check_connected(patch)
         _check_team_report(patch)
+        _check_v27(patch)
         pii = patch.get("pii")
         if isinstance(pii, dict) and pii.get("mode") not in (None, "warn", "auto_mask", "off"):
             raise ValidationFailed("pii.mode must be 'warn', 'auto_mask' or 'off'")

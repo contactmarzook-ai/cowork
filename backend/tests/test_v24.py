@@ -347,7 +347,7 @@ def test_api_policy_and_locked_patch(tmp_path, monkeypatch, workspace):
         assert r["active"] and "llm.mode" in r["locked"]
         r = tc.patch("/api/settings", json={"llm": {"mode": "cloud"}})
         assert r.status_code == 403 and r.json()["error"]["code"] == "POLICY_LOCKED"
-        assert tc.get("/api/settings").json()["policy"]["locked"] == ["code_runner.enabled", "llm.mode"]
+        assert tc.get("/api/settings").json()["policy"]["locked"] == ["code_runner.enabled", "code_runner.online_help", "llm.mode"]
         assert tc.put("/api/settings/api-keys/openai", json={"api_key": "sk"}).status_code == 403
 
 

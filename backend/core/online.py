@@ -39,6 +39,8 @@ def feature_on(name: str, settings: Any = None) -> bool:
     if s is None:
         return False
     key = f"connectors.{name}.enabled" if name in ("m365", "google") else f"{name}.enabled"
+    if name == "web" and bool(s.get("web.local_mode", False)):  # v2.7: web tools with the local model too
+        return bool(s.get(key, False))
     return bool(s.get(key, False)) and online(s)
 
 

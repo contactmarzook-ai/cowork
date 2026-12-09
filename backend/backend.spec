@@ -28,6 +28,7 @@ for pkg in (
     "pymupdf",
     "openpyxl",
     "send2trash",
+    "uiautomation",  # v2.7 desktop control (Windows only; skipped elsewhere)
     "docx",  # python-docx: default.docx template + XML parts
     "pptx",  # python-pptx: default.pptx template
     "lxml",
@@ -85,6 +86,7 @@ hiddenimports += [
     "core.projects", "core.dictation", "core.first_run", "tools.project_memory",
     "core.online", "core.oauth", "tools.web", "tools.connectors", "tools.helpers",
     "core.policy", "core.updates", "quality", "quality.tasks", "quality.runner", "core.team_report",
+    "tools.code_assist", "tools.desktop", "core.teams_chat", "urllib.robotparser",
     "cryptography.hazmat.primitives.asymmetric.ed25519", "cryptography.hazmat.primitives.serialization",
     "mcp.client.streamable_http", "mcp.shared._httpx_utils",
 ]

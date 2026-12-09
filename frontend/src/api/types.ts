@@ -157,7 +157,12 @@ export interface ConnectorState {
 export interface ConnectedState {
   online: boolean;
   reason: string | null;
-  web: { enabled: boolean; allowed_domains: string[]; search_url: string; max_kb: number; active: boolean };
+  web: {
+    enabled: boolean; allowed_domains: string[]; search_url: string; max_kb: number; active: boolean;
+    /** v2.7 (SPEC §38.1) */
+    local_mode?: boolean; presets?: string[]; respect_robots?: boolean; min_interval_ms?: number;
+    search_provider?: SearchProvider; google_cx?: string; search_keys?: { google: boolean; brave: boolean };
+  };
   connectors: Record<ConnectorId, ConnectorState>;
   helpers: { enabled: boolean; max_parallel: number; local_slots: number; available: boolean; parallel: number; local_slots_now: number };
 }
@@ -284,10 +289,22 @@ export interface Settings {
     max_tool_iterations?: number;
   };
   hitl: { tier2_requires_approval: boolean; tier3_requires_approval: boolean };
-  code_runner?: { enabled: boolean; timeout_seconds: number; memory_mb: number };
+  code_runner?: {
+    enabled: boolean; timeout_seconds: number; memory_mb: number;
+    /** v2.7 online code help (SPEC §38.2) */
+    online_help?: OnlineHelpMode; online_model?: string; share_samples?: boolean;
+  };
+  /** v2.7 desktop app control (SPEC §38.3) */
+  desktop?: { enabled: boolean; trusted_apps: string[]; blocked_apps: string[] };
+  /** v2.7 chat from Teams (SPEC §38.4) */
+  teams_chat?: TeamsChatSettings;
   dictation?: { language: string };
   /** v2.3 connected features (SPEC §34): all off by default, online mode only */
-  web?: { enabled: boolean; allowed_domains: string[]; search_url: string; max_kb: number };
+  web?: {
+    enabled: boolean; allowed_domains: string[]; search_url: string; max_kb: number;
+    local_mode?: boolean; presets?: string[]; respect_robots?: boolean; min_interval_ms?: number;
+    search_provider?: SearchProvider; google_cx?: string;
+  };
   connectors?: { m365?: { enabled: boolean; client_id: string; tenant: string }; google?: { enabled: boolean; client_id: string; client_secret: string } };
   helpers?: { enabled: boolean; max_parallel: number; local_slots: number };
   agent?: { plan_mode: 'auto' | 'always' | 'off'; preview_plan: 'risky' | 'always' | 'off'; escalate_to_cloud: boolean };
@@ -947,4 +964,37 @@ export interface TeamReportState {
   queued: number;
   last: { at: string; ok: boolean; status: number | null; error: string | null; count: number } | null;
   pc: string;
+}
+
+// ---------------- v2.7 (SPEC §38) ----------------
+export type SearchProvider = 'template' | 'google' | 'brave';
+export type OnlineHelpMode = 'off' | 'ask' | 'auto';
+export interface TeamsChatSettings {
+  enabled: boolean;
+  chat_id: string;
+  chat_label: string;
+  poll_seconds: number;
+  prefix: string;
+  allow_approvals: boolean;
+  mask_identifiers: boolean;
+  max_reply_chars: number;
+}
+export interface TeamsChatState {
+  enabled: boolean;
+  ready: boolean;
+  problem: string | null;
+  signed_in: boolean;
+  scope_ok: boolean;
+  chat_id: string;
+  chat_label: string;
+  last_poll: string | null;
+  last_error: string | null;
+  thread_id: string | null;
+  running: boolean;
+  waiting: string | null;
+}
+export interface TeamsChatOption {
+  id: string;
+  label: string;
+  type: string;
 }

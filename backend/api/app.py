@@ -43,7 +43,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "2.6.0"
+VERSION = "2.7.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -108,6 +108,10 @@ class Container:
 
         self.team = TeamReporter(self.db, self.settings, self.agent.audit)
         self.agent.run_listeners.append(self.team.run_finished)
+        # v2.7 chat from Teams (SPEC §38.4): idle until switched on, signed in and a chat is chosen
+        from core.teams_chat import TeamsChat
+
+        self.teams_chat = TeamsChat(self.db, self.settings, self.agent, self.agent.audit, start=True)
         self.scheduler = Scheduler(self.db, self.settings,
                                    lambda sch: self._job("schedule", sch["name"], self._schedule_trigger(sch),
                                                          lambda: run_skill_schedule(self.agent, self.skills,
@@ -281,6 +285,7 @@ class Container:
             self.flow_runner.cancel(rid)
         self.rag.stop()
         self.team.stop()
+        self.teams_chat.stop()
         self.llama.stop()
         self.mcp.shutdown()
 
@@ -581,6 +586,11 @@ class UpdateImportIn(BaseModel):
 class QualityRunIn(BaseModel):
     tasks: Optional[list[str]] = None
     categories: Optional[list[str]] = None
+
+
+class SearchKeyIn(BaseModel):
+    provider: str
+    key: str = Field(..., min_length=8, max_length=300)
 
 
 class WebTestIn(BaseModel):
@@ -964,6 +974,8 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         before_mode = c.settings.get("llm.mode")
         before_helpers = c.settings.get("helpers")
         c.settings.update(patch)
+        if "teams_chat" in patch or "connectors" in patch:
+            c.teams_chat.wake()
         if "outlook" in patch and isinstance(patch["outlook"], dict) and "enabled" in patch["outlook"]:
             outlook_mod.BRIDGE.enabled = bool(patch["outlook"]["enabled"])
             if patch["outlook"]["enabled"]:
@@ -1383,7 +1395,8 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
 
         return {"online": on,
                 "reason": None if on else "Connected features work only in online mode (Settings → AI model).",
-                "web": {**(c.settings.get("web") or {}), "active": online.feature_on("web", c.settings)},
+                "web": {**(c.settings.get("web") or {}), "active": online.feature_on("web", c.settings),
+                        "search_keys": {p: bool(c.settings.secret(f"web_search:{p}")) for p in ("google", "brave")}},
                 "connectors": {"m365": conn("m365"), "google": conn("google")},
                 "helpers": {**(c.settings.get("helpers") or {}), "available": helpers.enabled(c.settings),
                             "parallel": helpers.parallel_limit(c.settings), "local_slots_now": c.llama.slots}}
@@ -1425,7 +1438,8 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         from core import online
         from tools import web
 
-        online.require_online(c.settings, "Web access")
+        if not c.settings.get("web.local_mode"):
+            online.require_online(c.settings, "Web access")
         if not c.settings.get("web.enabled"):
             raise ValidationFailed("Turn on web access first")
         try:
@@ -1456,6 +1470,41 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     def team_report_test():
         c.team.send_test()
         return c.team.state()
+
+    # ---------------- Teams chat (SPEC §38.4) ----------------
+    @app.get("/api/teams-chat")
+    def teams_chat_state():
+        return c.teams_chat.state()
+
+    @app.get("/api/teams-chat/chats")
+    def teams_chat_chats():
+        from core import oauth
+
+        if not oauth.signed_in(c.settings, "m365"):
+            raise ValidationFailed("Sign in to Microsoft 365 first (Settings → Connected)")
+        return {"chats": c.teams_chat.chats()}
+
+    @app.post("/api/teams-chat/test")
+    def teams_chat_test():
+        res = c.teams_chat.test()
+        c.agent.audit.record(tool="teams_chat", source="teams_chat", tier=None, approval_status="auto", ok=True,
+                             summary="Teams chat: test message posted")
+        return {**res, **c.teams_chat.state()}
+
+    # ---------------- web search keys (SPEC §38.1) ----------------
+    @app.put("/api/web/search-key")
+    def web_search_key(body: SearchKeyIn):
+        if body.provider not in ("google", "brave"):
+            raise ValidationFailed("provider must be 'google' or 'brave'")
+        c.settings.set_secret(f"web_search:{body.provider}", body.key.strip())
+        return {"provider": body.provider, "has_key": True}
+
+    @app.delete("/api/web/search-key/{provider}")
+    def web_search_key_delete(provider: str):
+        if provider not in ("google", "brave"):
+            raise ValidationFailed("provider must be 'google' or 'brave'")
+        c.settings.set_secret(f"web_search:{provider}", None)
+        return {"provider": provider, "has_key": False}
 
     # ---------------- enterprise (SPEC §35) ----------------
     @app.get("/api/policy")

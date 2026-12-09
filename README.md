@@ -183,6 +183,29 @@ Star Desk now opens with a small startup screen straight away instead of an empt
 |---|---|---|---|
 | ![](docs/screenshots/90-splash.png) | ![](docs/screenshots/90-splash-dark.png) | ![](docs/screenshots/91-splash-slow.png) | ![](docs/screenshots/92-splash-error-dark.png) |
 
+### Chat from Teams, drive desktop apps, regulator web sources, online code help (v2.7)
+
+- **Chat with Star Desk from Teams.** Send a request from a Teams chat (also from your phone) and get the answer
+  there. Reply `approve` or `reject` when it asks first; `status`, `new`, `stop` and `help` work too. Only your own
+  messages in the one chat you choose are read, and ID numbers are masked in replies. Settings → **Teams chat**.
+- **Drive any desktop app.** The assistant reads a window's buttons, fields and lists (Windows UI Automation) and
+  clicks or types into them, for example Tally or a line-of-business app without an API. Every action asks first,
+  and password fields, sign-in prompts, terminals and password managers are never touched. Settings → **Desktop apps**.
+- **SEBI, RBI, NSE, BSE, MCA and other regulator sites.** One click adds the site and its circulars pages. The
+  assistant reads tables into Excel or CSV and downloads circular PDFs, following each site's robots.txt and pacing
+  its requests. Web access can also run with the offline model. Google search uses the official Programmable
+  Search API (or Brave), not scraping.
+- **Online code help.** When the local model's Python result is not what you wanted, click **Not what I wanted —
+  ask the online model**. Star Desk sends your request and the column names and types (never the file contents)
+  to your online API model and runs the new code here, in the sandbox. We chose the official API over automating
+  the ChatGPT website: website automation breaks the site's terms, breaks when the page changes, needs a stored
+  login, and would bypass the privacy guard.
+
+| Desktop app control | Online code help | Teams chat settings |
+|---|---|---|
+| ![](docs/screenshots/180-desktop-approval.png) | ![](docs/screenshots/182-code-not-what-i-wanted.png) | ![](docs/screenshots/183-settings-teams-chat.png) |
+| ![](docs/screenshots/181-desktop-done-dark.png) | ![](docs/screenshots/185-settings-online-code-help-dark.png) | ![](docs/screenshots/184-settings-web-scraping.png) |
+
 ### Team reporting: job results to a Teams channel (v2.5)
 
 IT can see in one Teams channel how the jobs run on every PC. The jobs are scheduled skills, hot folders, email
@@ -201,7 +224,7 @@ triggers, flows and ▶ Run of a skill. **Chats are never reported.**
 
 ### For IT: MSI, Group Policy, signed offline updates and a quality score (v2.4)
 
-- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.5.0.msi /qn`.
+- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.7.0.msi /qn`.
 - **Group Policy templates** (`deploy/policy/StarDesk.admx` + `.adml`). IT can:
   - lock online mode off, or allow only some providers;
   - push approved folders, and allow only those;

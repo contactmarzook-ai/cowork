@@ -4,6 +4,37 @@ import { api, native } from '../../api/client';
 import { useChat } from '../../state/chat';
 import { fmtBytes } from '../common/util';
 import { DocDiffView } from './DocDiffView';
+import { useApp } from '../../state/app';
+import { betterCodeRequest } from '../../state/v27';
+
+/** "Not what I wanted" under a Python result: ask the online model for better code (SPEC §38.2). */
+function BetterCodeButton() {
+  const mode = useApp((s) => s.settings?.code_runner?.online_help ?? 'off');
+  const running = useChat((s) => s.running);
+  const send = useChat((s) => s.send);
+  const [open, setOpen] = useState(false);
+  const [why, setWhy] = useState('');
+  if (mode === 'off') return null;
+  if (!open)
+    return (
+      <button className="btn-secondary !py-1 text-xs" disabled={running} onClick={() => setOpen(true)}>
+        Not what I wanted — ask the online model
+      </button>
+    );
+  const go = () => {
+    void send(betterCodeRequest(why), []);
+    setOpen(false);
+    setWhy('');
+  };
+  return (
+    <div className="flex items-center gap-2" aria-label="Ask the online model for better code">
+      <input className="input !py-1 text-xs" autoFocus aria-label="What was wrong" placeholder="What was wrong? e.g. totals should be per month"
+        value={why} onChange={(e) => setWhy(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} />
+      <button className="btn-primary !py-1 text-xs" disabled={running} onClick={go}>Ask</button>
+      <button className="text-xs text-slate-500 underline" onClick={() => setOpen(false)}>Cancel</button>
+    </div>
+  );
+}
 
 /** Output types that a run can regenerate (SPEC §23.4). */
 export const REFRESHABLE = /\.(xlsx|docx|pptx|pdf)$/i;
@@ -200,6 +231,7 @@ export function PreviewView({ p }: { p: Preview }) {
                     Files written: {p.files.join(', ')}
                   </div>
                 )}
+                <BetterCodeButton />
               </div>
             );
           case 'image':

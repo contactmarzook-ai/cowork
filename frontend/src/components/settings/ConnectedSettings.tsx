@@ -5,16 +5,17 @@ import { useUi } from '../../state/ui';
 import { useApp } from '../../state/app';
 import { isLocked } from '../../state/enterprise';
 import { LockNote } from './EnterpriseSettings';
+import { WebExtras } from './V27Settings';
 import { badge, countdown, domainProblem, parseDomains, searchHostAllowed, searchUrlProblem, type ConnectedBadge } from '../../state/connected';
 
 type Patch = (p: unknown, msg?: string) => Promise<void> | void;
 
-function Badge({ b }: { b: ConnectedBadge }) {
+export function Badge({ b }: { b: ConnectedBadge }) {
   const tone = b.tone === 'on' ? 'bg-emerald-50 text-emerald-700' : b.tone === 'waiting' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-500';
   return <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${tone}`}>{b.label}</span>;
 }
 
-function Toggle({ label, checked, onChange, lockKey }: { label: string; checked: boolean; onChange: (v: boolean) => void; lockKey?: string }) {
+export function Toggle({ label, checked, onChange, lockKey }: { label: string; checked: boolean; onChange: (v: boolean) => void; lockKey?: string }) {
   const locked = useApp((s) => (lockKey ? isLocked(s.settings?.policy, lockKey) : false));
   return (
     <span className="flex shrink-0 items-center gap-2">
@@ -25,7 +26,7 @@ function Toggle({ label, checked, onChange, lockKey }: { label: string; checked:
 }
 
 /** Device-code sign-in box: shows the code, the page to open and a countdown, and polls until done. */
-function SignIn({ provider, label, disabled, onDone }: { provider: string; label: string; disabled: boolean; onDone: () => void }) {
+export function SignIn({ provider, label, disabled, onDone }: { provider: string; label: string; disabled: boolean; onDone: () => void }) {
   const toast = useUi((s) => s.toast);
   const [code, setCode] = useState<(DeviceCode & { expiresAt: number }) | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -215,7 +216,7 @@ function WebBlock({ state, online, patch, reload }: { state: ConnectedState['web
           <div className="flex items-center gap-2">
             <input className="input !py-1 text-xs" aria-label="Test address" placeholder="https://intranet.acme.local/hr/leave" value={testUrl}
               onChange={(e) => setTestUrl(e.target.value)} />
-            <button className="btn-secondary !py-1 text-xs" disabled={!online || !testUrl} onClick={() => void runTest()}>Test</button>
+            <button className="btn-secondary !py-1 text-xs" disabled={!(online || state.local_mode) || !testUrl} onClick={() => void runTest()}>Test</button>
           </div>
           {test && (
             <div className="rounded-md bg-slate-50 px-2 py-1.5" aria-label="Web test result">
@@ -223,6 +224,7 @@ function WebBlock({ state, online, patch, reload }: { state: ConnectedState['web
               <div className="line-clamp-3 text-slate-500">{test.excerpt}</div>
             </div>
           )}
+          <WebExtras state={state} patch={patch} reload={reload} />
         </div>
       )}
     </div>

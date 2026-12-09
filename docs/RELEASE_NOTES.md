@@ -1,4 +1,4 @@
-# Star Desk release notes (v1.5 → v2.6)
+# Star Desk release notes (v1.5 → v2.7)
 
 Star Desk is an offline AI coworker for Windows. Every version below was built from the owner's request in `docs/roadmap/`, specified in `SPEC.md`, tested (backend pytest + ruff, frontend tsc + vitest + build, `--self-test` of the source and the frozen backend, Electron checks in light and dark) and built on CI (Linux tests and the Windows installer) before the next one started. Commit ids are the version's main commit.
 
@@ -21,6 +21,7 @@ Star Desk is an offline AI coworker for Windows. Every version below was built f
 | v2.3 Opt-in connected features | 266b755 | In online mode only, each switched on separately: web access, Microsoft 365 / Google Drive, remote MCP plug-ins, parallel helpers. |
 | v2.4 Enterprise deployment & quality set | 0a042a1 | Per-machine MSI, Group Policy (ADMX/ADML, locked settings shown in the UI), Ed25519-signed offline `.sdupdate` packages, 53-task quality set with JSON/HTML reports, model recommendation by RAM. |
 | v2.5 Team reporting | aa21533 | Each PC posts job results (scheduled skills, hot folders, email triggers, flows, ▶ Run) to a Teams channel; chats are never reported. Workflow (Adaptive Card) or legacy webhook URLs, offline outbox with retry/backoff, file names hidden on request, admin policies (TeamReporting, TeamsWebhookUrl, TeamReportLabel, TeamReportHideFileNames). |
+| v2.7 Teams chat, desktop apps, regulator web, online code help | v27SHA | Chat with Star Desk from a Teams chat (Graph polling of one chosen chat; approve/reject by reply; masked replies; audited). Drive desktop apps through Windows UI Automation (every action asks; password fields, sign-in prompts, terminals and password managers blocked). Regulator presets (SEBI, RBI, NSE, BSE, MCA, IRDAI, PFRDA, e-Gazette, PIB), tables to Excel/CSV, circular downloads, robots.txt and pacing, Google Programmable Search / Brave API, web in offline mode. Online code help through the official API (only column names and types sent; code runs in the local sandbox) instead of automating the ChatGPT website. Five new Group Policies. |
 | v2.6 Earth-glow logo | 333c990 | The front star stays a golden sun; the star behind glows blue, green and violet like the Earth from space. Every icon size, tray, installer, splash, header, Quick-Prompt and pill; separate small-size layout so both stars read at 16 px in light and dark. |
 
 ## Upgrading

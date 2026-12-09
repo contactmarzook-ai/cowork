@@ -270,12 +270,21 @@ class AgentService:
             # cloud mode: mask sensitive values before anything leaves the PC (SPEC §22.1)
             return pii.GuardedModel(model, guard) if guard is not None else model
 
+        def cloud_llm(model_name: str | None = None):
+            """The online model for ask_online_for_code (SPEC §38.2), even in local mode."""
+            if self.llm_override is not None:
+                return self.llm_override()
+            m = router.get_chat_model(self.settings, self.llama, mode="cloud", streaming=False)
+            if model_name:
+                m = m.model_copy(update={"model_name": model_name}) if hasattr(m, "model_copy") else m
+            return m
+
         def make_ctx(call_id: str | None) -> ToolContext:
             # extras["llm"]: tools that need the model themselves (batch_process_folder, SPEC §21.1)
             return ToolContext(sandbox=self.sandbox, backup=self.backup, settings=self.settings,
                                run_id=handle.run_id if handle else None, thread_id=handle.thread_id if handle else None,
                                call_id=call_id, cancel=handle.cancel if handle else None,
-                               progress_cb=self._progress_cb(call_id), extras={"llm": llm})
+                               progress_cb=self._progress_cb(call_id), extras={"llm": llm, "cloud_llm": cloud_llm})
 
         return AgentDeps(llm=llm, tools=available_specs(groups), make_ctx=make_ctx, system_prompt=prompt,
                          max_iterations=int(self.settings.get("llm.max_tool_iterations", 15)),

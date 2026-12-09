@@ -1958,3 +1958,117 @@ Owner's request: keep the front star's golden sun glow; the star behind becomes 
 - `state/icon.test.ts` also checks the Earth palette, outline and glow in `icon.svg` and `favicon.svg`, and that the Earth star is drawn before the sun star.
 - A contact sheet of 16/20/24/32/48/64/256 px on white and on `#0b1020`: both stars visible at every size.
 - Electron/xvfb, light and dark: splash, header, starting screen, Quick-Prompt and pill.
+
+## 38. v2.7 — Teams chat, desktop app control, regulator web scraping, online code help
+
+Owner's request and the product decisions are in `docs/roadmap/v2.7.md`. Every feature is **off by default**, has its own switch, can be locked off by Group Policy, and keeps the usual approval tiers, audit log and privacy guard.
+
+### 38.1 Web scraping: regulators, tables, downloads, search APIs (`tools/web.py`)
+- **Local mode:** `web.local_mode` (off) lets the web tools run with the offline (local) model too. Otherwise they still need online mode (§34). Policy `AllowWebInLocalMode` = 0 locks it off; `AllowConnectedFeatures` = 0 still turns all web access off.
+- **Source presets:** `web.presets` (list) adds the domains of ready-made public sources to the allow-list:
+  - `sebi` (sebi.gov.in), `rbi` (rbi.org.in), `nse` (nseindia.com), `bse` (bseindia.com), `mca` (mca.gov.in), `irdai` (irdai.gov.in), `pfrda` (pfrda.org.in), `egazette` (egazette.gov.in), `pib` (pib.gov.in).
+  - Each preset lists its start pages, such as SEBI circulars and RBI notifications or press releases. The tool hint names them so the model knows where to begin.
+  - The effective allow-list is `allowed_domains ∪ preset domains`. Policy `WebAllowedDomains` replaces only `allowed_domains`.
+- **`web_scrape(url, extract, match?, save_to?)`** (group `web`) reads one allowed page:
+  - `extract` = `tables`: each HTML table as a header and up to 300 rows. Cells are cleaned, links in cells are kept as absolute URLs, and colspan is repeated.
+  - `extract` = `links`: up to 200 links, filtered by `match`, which is case-insensitive text matched against the link text or URL.
+  - `extract` = `text`: the readable text, as `web_fetch` returns it.
+  - Without `save_to` the tool is Tier 1. With `save_to` (`.xlsx` or `.csv` in an approved folder) it is Tier 2 "create" (Tier 3 "overwrite" if the file exists): tables become one sheet each (or the first table for CSV); links become Text / URL columns. Undo deletes the file.
+- **`web_download(url, folder?)`**: Tier 2 "create". It saves a linked file (PDF, Excel, CSV, Word, ZIP or text, up to 50 MB) from an allowed site into an approved folder (default: *Downloads from the web* in the first workspace). The file gets a unique name, is never overwritten, and undo deletes it.
+- **Polite by default:**
+  - `web.respect_robots` (on) reads each host's `robots.txt` once an hour and refuses disallowed paths, with the reason.
+  - `web.min_interval_ms` (1 000, range 0–10 000) is the minimum gap between requests to one host.
+  - The User-Agent names Star Desk.
+- **Search providers:** `web.search_provider` is one of:
+  - `template` (the §34.5 search page);
+  - `google`: Google Programmable Search JSON API, with `web.google_cx` and the API key saved as a DPAPI secret;
+  - `brave`: Brave Search API, with its key as a DPAPI secret.
+
+  Keys are saved with `PUT /api/web/search-key {provider, key}` and removed with `DELETE /api/web/search-key/{provider}`. The search API host is allowed for the search call only. Results from sites outside the allow-list are listed with *(not on your allowed list)*. A `search_url` on a google.* host is refused with a pointer to the Programmable Search API, because scraping Google result pages breaks Google's terms. Queries pass the outbound privacy check.
+
+### 38.2 Better code from a stronger model, through the API (`tools/code_assist.py`)
+- **No ChatGPT website automation** (see the roadmap file for why). `code_runner.online_help` is `off` (default), `ask` or `auto`. Policies: `AllowOnlineCodeHelp` = 0 locks it to `off`; `AllowOnlineMode` = 0 also blocks it.
+- **Hybrid:** it works while chatting with the local model, provided an API key is saved for `llm.cloud.provider`. The coding model is `code_runner.online_model`, or the provider's chat model when empty.
+- **`ask_online_for_code(goal, inputs, previous_code?, problem?, output_folder?)`** (group `code`):
+  1. builds a self-contained prompt;
+  2. sends it to the online model;
+  3. takes the first ```python block from the reply;
+  4. runs it here exactly like `run_python` (same sandbox, limits, deliverables and Undo).
+
+  Tier 3 when `ask`: the approval card shows the exact prompt that will be sent. Tier 2 when `auto`.
+- **The prompt never contains the data:**
+  - It holds the goal, the sandbox rules (pd/np/plt ready, `INPUTS`, write to the current folder, no network, no installs) and a profile of each input: name, type and size. CSV and Excel files add sheets, columns, pandas dtypes and row counts.
+  - Up to 3 sample rows are added only when `code_runner.share_samples` is on (off by default), with strings cut to 40 characters.
+  - The previous code and the problem are included when given.
+  - The whole prompt passes the privacy guard: PAN, Aadhaar, card, account, IFSC and passport numbers, e-mail addresses and phone numbers become `[PAN]`-style tags before it leaves the PC.
+- **When it is offered:** with online help on, a failed `run_python` result adds *"ask_online_for_code can ask the online model for better code"*, and the tool hint asks the model to use it when the result is not what the user wanted. Under every code preview the chat has a **"Not what I wanted — ask the online model"** button. It sends *"Ask the online model for better code: …"* with the previous code attached.
+- **Audit:** the audit log records the provider and model, the prompt length and the outcome. The prompt text is shown on the approval card but is not stored in the audit log.
+
+### 38.3 Drive any desktop app (`tools/desktop.py`)
+- **How it works:** Windows UI Automation reads a window as text (the accessibility tree), so the local model can drive apps without a vision model. `desktop.enabled` is off by default; policy `AllowDesktopControl` = 0 locks it off. It works in offline mode.
+- **Tools** (group `desktop`):
+  - `desktop_list_windows()` (Tier 1): title, app (exe), handle.
+  - `desktop_read_window(window, find?)` (Tier 1): numbered elements, e.g. `[12] Button "Save"`, `[13] Edit "File name" = "report.xlsx"`. At most 250 elements; `find` filters by text. The values of password fields are never read.
+  - `desktop_click(window, element, double?, right?)`.
+  - `desktop_type(window, text, element?, enter?)`: never into a password field.
+  - `desktop_keys(window, keys)`, e.g. `Ctrl+S`, `Alt+F`, `Enter`, `Tab`, `F5`.
+  - `desktop_open_app(name)`: only Start-menu shortcuts and registered app names.
+  - `desktop_screenshot(window)` (Tier 1): shown to the user in the preview; in local mode the model gets only a note.
+- **Tiers:** actions are **Tier 3** (always ask, cannot be undone) unless the app is in `desktop.trusted_apps` (exe names), which makes them Tier 2.
+- **Blocked:** never listed, read or driven: `desktop.blocked_apps` plus a fixed list.
+  - UAC (`consent.exe`), credential prompts (`CredentialUIBroker.exe`, `LogonUI.exe`), Windows Security (`SecHealthUI.exe`).
+  - Terminals and shells: `cmd`, `powershell`, `pwsh`, `WindowsTerminal`, `conhost`, `wsl`.
+  - `regedit`, `mmc`, password managers (KeePass, 1Password, Bitwarden, LastPass), and Star Desk itself.
+- **Acting on an element:**
+  - Element numbers refer to the last `desktop_read_window` of that window. An action re-finds its element by control type, name and automation id; if it is gone, the tool asks the model to read the window again.
+  - Before acting, the window is brought to the front and checked not to be blocked.
+  - After acting, the tool waits 0.4 s and returns the window title and the focused element.
+- **Backends:** `uiautomation` on Windows (pip `uiautomation`, Windows only, bundled), and a demo backend (`COWORK_DEMO_DESKTOP=1`, or any non-Windows PC). The demo backend is a fake "Demo Ledger" app used by tests, CI and screenshots.
+
+### 38.4 Chat with Star Desk from Microsoft Teams (`core/teams_chat.py`)
+- **Transport:** Microsoft Graph with the user's own Microsoft 365 sign-in (§34.2). The scope gains `Chat.ReadWrite`; existing sign-ins see *"Sign in again to allow Teams chat"*.
+  - Star Desk polls **one chosen chat** every `teams_chat.poll_seconds` (15, range 10–300).
+  - Nothing is installed in Teams: no bot registration, public endpoint or inbound port.
+  - It works with the local or the online model. Only the transport uses the network, the same exception as team reporting (§36).
+- **Settings:** `teams_chat` holds `enabled` (off), `chat_id`, `chat_label`, `poll_seconds`, `prefix` (optional word a message must start with, e.g. `star`), `allow_approvals` (on), `mask_identifiers` (on) and `max_reply_chars` (3 000). The **Microsoft 365** connector must have a client ID and be signed in.
+  - Policies: `AllowTeamsChat` = 0 locks it off; `AllowConnectedFeatures` = 0 turns it off too; `TeamsChatRemoteApproval` = 0 locks `allow_approvals` off.
+- **Who can drive it:**
+  - Only messages **from the signed-in user** run. Other members' messages are ignored, and so are Star Desk's own posts, which start with "⭐" and whose ids are remembered.
+  - Only messages newer than the moment the feature was switched on (or the PC started) are read.
+- **Commands** (case-insensitive):
+  - `help`;
+  - `status`: the current Teams conversation and whether it is waiting;
+  - `new`: start a new Star Desk chat;
+  - `stop`: cancel the run;
+  - `approve` / `yes` and `reject` / `no`: answer a waiting approval or plan review, when `allow_approvals` is on.
+
+  Anything else is a request, added to the current Teams conversation: one Star Desk chat titled "💬 Teams", shown in the left pane like any chat.
+- **Runs:**
+  - Runs from Teams behave like Quick-Prompt chats. Tier 2 follows the normal setting. Tier 3 and plan reviews post *"⭐ Approval needed: …, reply approve or reject"*, or *"approve it in Star Desk on your PC"* when remote approval is off.
+  - The final answer is posted back with its output file names. It is cut to `max_reply_chars`, and hard identifiers are masked when `mask_identifiers` is on.
+  - One run at a time: a message that arrives while a run is working gets *"Still working on the last request — send stop to cancel"*.
+- **API:**
+  - `GET /api/teams-chat`: state, `{enabled, ready, problem, signed_in, scope_ok, chat_id, chat_label, last_poll, last_error, thread_id, waiting}`.
+  - `GET /api/teams-chat/chats`: your recent chats, `{id, label, type}`.
+  - `POST /api/teams-chat/test`: posts "⭐ Star Desk is connected".
+  - Settings are changed with the normal settings PATCH. Every message handled is in the audit log (source `teams_chat`).
+
+### 38.5 UI
+- **Settings → Connected (online):**
+  - Web access: presets, local mode, search provider and key, robots.
+  - New **Teams chat** card: sign-in state, chat picker, test, prefix, remote approval.
+- **Settings → Code runner:** *Online help for code* (off / ask / auto), coding model, share sample rows.
+- **Settings → Desktop apps:** switch, trusted apps, blocked apps.
+- Locked values show the policy note. The code preview gains the "Not what I wanted" button.
+
+### 38.6 Tests
+- pytest `test_v27.py`, with no real network (`httpx.MockTransport`) and the demo desktop:
+  - presets and the allow-list; robots.txt refusal; rate-limit gap;
+  - tables, links and Excel output, plus undo; download and undo;
+  - Google and Brave search; Google-scrape refusal; local-mode gating;
+  - the online-code prompt has no data and masks identifiers; tiers by mode; a fake cloud model whose code runs in the sandbox;
+  - desktop list, read, click and type; blocked apps; password fields; tiers with trusted apps;
+  - Teams chat: own-message filter, commands, approval by reply, reply posting and masking, polling state, scope problems;
+  - every policy.
+- `--self-test`: `desktop` (backend loads; on Windows `uiautomation` imports), `web_scrape` (table extraction offline) and `teams_chat` (command parsing).
+- Vitest `v27.test.ts`; Electron/xvfb in light and dark.

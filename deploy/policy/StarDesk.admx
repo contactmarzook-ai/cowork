@@ -10,6 +10,7 @@
     <definitions>
       <definition name="SUPPORTED_StarDesk24" displayName="$(string.SUPPORTED_StarDesk24)" />
       <definition name="SUPPORTED_StarDesk25" displayName="$(string.SUPPORTED_StarDesk25)" />
+      <definition name="SUPPORTED_StarDesk27" displayName="$(string.SUPPORTED_StarDesk27)" />
     </definitions>
   </supportedOn>
   <categories>
@@ -170,6 +171,36 @@
     <policy name="TeamReportHideFileNames" class="Both" displayName="$(string.TeamReportHideFileNames)" explainText="$(string.TeamReportHideFileNames_Help)" key="Software\Policies\StarDesk" valueName="TeamReportHideFileNames">
       <parentCategory ref="StarDesk" />
       <supportedOn ref="SUPPORTED_StarDesk25" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowWebInLocalMode" class="Both" displayName="$(string.AllowWebInLocalMode)" explainText="$(string.AllowWebInLocalMode_Help)" key="Software\Policies\StarDesk" valueName="AllowWebInLocalMode">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk27" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowOnlineCodeHelp" class="Both" displayName="$(string.AllowOnlineCodeHelp)" explainText="$(string.AllowOnlineCodeHelp_Help)" key="Software\Policies\StarDesk" valueName="AllowOnlineCodeHelp">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk27" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowDesktopControl" class="Both" displayName="$(string.AllowDesktopControl)" explainText="$(string.AllowDesktopControl_Help)" key="Software\Policies\StarDesk" valueName="AllowDesktopControl">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk27" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowTeamsChat" class="Both" displayName="$(string.AllowTeamsChat)" explainText="$(string.AllowTeamsChat_Help)" key="Software\Policies\StarDesk" valueName="AllowTeamsChat">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk27" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="TeamsChatRemoteApproval" class="Both" displayName="$(string.TeamsChatRemoteApproval)" explainText="$(string.TeamsChatRemoteApproval_Help)" key="Software\Policies\StarDesk" valueName="TeamsChatRemoteApproval">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk27" />
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
