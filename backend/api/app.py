@@ -43,7 +43,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -103,8 +103,15 @@ class Container:
         self.agent.projects = self.projects
         self.agent.memory = self.memory
         self.notify = NotificationHub()
+        # v2.5 team reporting (SPEC §36): every job run is reported (when switched on); chats never are
+        from core.team_report import TeamReporter
+
+        self.team = TeamReporter(self.db, self.settings, self.agent.audit)
+        self.agent.run_listeners.append(self.team.run_finished)
         self.scheduler = Scheduler(self.db, self.settings,
-                                   lambda sch: run_skill_schedule(self.agent, self.skills, self.settings, sch),
+                                   lambda sch: self._job("schedule", sch["name"], self._schedule_trigger(sch),
+                                                         lambda: run_skill_schedule(self.agent, self.skills,
+                                                                                    self.settings, sch)),
                                    notify=self.notify, validate=self._validate_schedule)
         from core.hot_folders import HotFolders, run_hot_folder
         from core.packs import PackService
@@ -112,14 +119,19 @@ class Container:
         self.packs = PackService(self.skills, self.memory, self.settings, d / "packs", VERSION)
 
         self.hot = HotFolders(self.db, self.settings,
-                              lambda rule, path: run_hot_folder(self.agent, self.skills, self.settings, rule, path),
+                              lambda rule, path: self._job(
+                                  "hot_folder", rule["name"], f"New file {self.team.file_label(path)} in the hot folder",
+                                  lambda: run_hot_folder(self.agent, self.skills, self.settings, rule, path)),
                               notify=self.notify, validate=self._validate_hot_folder)
         from core.email_triggers import EmailTriggers, OutlookMailSource, run_email_trigger
 
         self.mail_source = DEMO_MAIL or OutlookMailSource()
         self.email = EmailTriggers(
             self.db, self.settings, lambda: self.mail_source,
-            lambda rule, mail, files: run_email_trigger(self.agent, self.skills, self.settings, rule, mail, files),
+            lambda rule, mail, files: self._job(
+                "email_trigger", rule["name"],
+                f"An email matched the rule ({len(files or [])} attachment{'s' if len(files or []) != 1 else ''})",
+                lambda: run_email_trigger(self.agent, self.skills, self.settings, rule, mail, files)),
             notify=self.notify, validate=self._validate_email_trigger)  # SPEC §30
         from core import rag
 
@@ -135,10 +147,43 @@ class Container:
 
         self.flows = FlowStore(d / "flows", known_tools=lambda: [n for n, s in REGISTRY.items() if s.available()])
         self.flow_runner = FlowRunner(self.agent, self.flows)  # SPEC §27.1
+        self.flow_runner.on_finished = self._flow_finished
         self.lowram = Watcher(self.llama)  # SPEC §27.3
         self._audit_pruned_at = 0.0
         self.start_llama = start_llama
         self.server = None  # uvicorn.Server, set by main.py
+
+    # ---- team reporting (SPEC §36) -------------------------------------
+    def _job(self, source: str, task: str, trigger: str, fn):
+        """Run one job and queue its result for the Teams channel (never fails or slows the job)."""
+        from datetime import datetime, timezone
+
+        started, t0 = datetime.now(timezone.utc), time.monotonic()
+        try:
+            tid, status, message = fn()
+        except Exception as e:
+            self.team.report(source, task, "failed", trigger=trigger, message=str(getattr(e, "message", e)),
+                             started=started, duration_ms=int((time.monotonic() - t0) * 1000),
+                             error_code=getattr(e, "code", None))
+            raise
+        self.team.report(source, task, status, trigger=trigger, message=message, thread_id=tid, started=started,
+                         duration_ms=int((time.monotonic() - t0) * 1000))
+        return tid, status, message
+
+    @staticmethod
+    def _schedule_trigger(sch: dict) -> str:
+        when = sch.get("cron_or_preset") or sch.get("when") or ""
+        return f"Schedule ({when})" if when else "Schedule"
+
+    def _flow_finished(self, flow: dict, outcome: dict) -> None:
+        from datetime import datetime, timezone
+
+        status = "stopped" if outcome.get("cancelled") else "success" if outcome.get("ok") else "failed"
+        started = datetime.fromtimestamp(outcome.get("started") or time.time(), timezone.utc)
+        self.team.report("flow", flow.get("name") or flow.get("id") or "Flow", status, trigger="▶ Run flow",
+                         message=outcome.get("message") or outcome.get("text") if status == "failed" else None,
+                         started=started, outputs=outcome.get("outputs") or [],
+                         error_code=outcome.get("code") or ("FLOW_STEP_FAILED" if status == "failed" else None))
 
     def _workspace_key(self, ws: Path) -> str:
         n = _norm(ws)
@@ -235,6 +280,7 @@ class Container:
         for rid in list(self.flow_runner.runs):
             self.flow_runner.cancel(rid)
         self.rag.stop()
+        self.team.stop()
         self.llama.stop()
         self.mcp.shutdown()
 
@@ -522,6 +568,10 @@ class McpServerPatch(BaseModel):
 
 class McpTokenIn(BaseModel):
     token: str = Field(..., min_length=1, max_length=8000)
+
+
+class WebhookIn(BaseModel):
+    url: str
 
 
 class UpdateImportIn(BaseModel):
@@ -1132,6 +1182,7 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         sk = c.skills.skill(sid)
         message = render_skill(sk, body.inputs)
         tid = body.thread_id or c.agent.create_thread(f"▶ {sk.name}")["thread_id"]
+        c.team.track_skill(tid, sk.name)  # reported when this run (or its approved resume) ends — SPEC §36
         gen = c.agent.stream_chat(tid, message, body.context_files, body.live_office_context,
                                   display=f"▶ {sk.name}", pii_decision=body.pii_decision,
                                   checklist=render_steps(sk, body.inputs))
@@ -1385,6 +1436,26 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
             raise Conflict(f"Could not open {body.url}: {e.__class__.__name__}") from None
         return {"url": page["url"], "status": page["status"], "title": page["title"], "chars": len(page["text"]),
                 "excerpt": page["text"][:600]}
+
+    # ---------------- team reporting (SPEC §36) ----------------
+    @app.get("/api/team-report")
+    def team_report_state():
+        return c.team.state()
+
+    @app.put("/api/team-report/webhook")
+    def team_report_webhook(body: WebhookIn):
+        c.team.set_webhook(body.url)
+        return c.team.state()
+
+    @app.delete("/api/team-report/webhook")
+    def team_report_webhook_delete():
+        c.team.set_webhook(None)
+        return c.team.state()
+
+    @app.post("/api/team-report/test")
+    def team_report_test():
+        c.team.send_test()
+        return c.team.state()
 
     # ---------------- enterprise (SPEC §35) ----------------
     @app.get("/api/policy")

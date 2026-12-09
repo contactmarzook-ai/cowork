@@ -44,6 +44,7 @@ class FlowRunner:
         self.runs: dict[str, FlowRun] = {}
         self._lock = threading.Lock()
         self.llm_factory: Callable[[], Any] | None = None  # tests
+        self.on_finished: Callable[[dict, dict], None] | None = None  # fn(flow, outcome) — team reporting (SPEC §36)
 
     # ---- control -------------------------------------------------------
     def decide(self, run_id: str, approval_id: str, decision: str, args: dict | None = None) -> None:
@@ -76,9 +77,16 @@ class FlowRunner:
             self.runs[run.run_id] = run
         q: queue.Queue = queue.Queue()
         seq = [0]
+        outcome: dict = {"started": time.time()}
 
         def emit(event: str, data: dict) -> None:
             seq[0] += 1
+            if event == "message.final":
+                outcome.update(text=data.get("text"), outputs=list(data.get("outputs") or []))
+            elif event == "run.completed":
+                outcome.update(ok=bool(data.get("ok")), cancelled=bool(data.get("cancelled")))
+            elif event == "error":
+                outcome.update(ok=False, code=data.get("code"), message=data.get("message"))
             q.put(sse(event, {"run_id": run.run_id, "flow_id": fid, "seq": seq[0], **data}))
 
         def worker() -> None:
@@ -90,6 +98,11 @@ class FlowRunner:
             finally:
                 with self._lock:
                     self.runs.pop(run.run_id, None)
+                if self.on_finished and not dry_run:
+                    try:
+                        self.on_finished(flow, outcome)
+                    except Exception:
+                        log.exception("flow listener failed")
                 q.put(None)
 
         threading.Thread(target=worker, name=f"flow-{run.run_id}", daemon=True).start()

@@ -1886,3 +1886,57 @@ Offline-first is unchanged; nothing here needs the internet. Policies only ever 
 - `--self-test`: `policy_live` (this PC's policy parses cleanly; it prints `policy: <source> locked=<keys>`, and the other checks then run without it), `policy_updates` (a policy locks settings + a signed package round trip) and `quality_set` (task definitions load, fixtures build).
 - CI: silent MSI install, the installed backend's self-test under a policy file (the locked keys must be printed), silent uninstall.
 - Vitest `v24.test.ts`; Electron/xvfb in light and dark: managed settings, update import, quality report.
+
+## 36. v2.5 — Team reporting: job results to a Teams channel
+
+Owner's request (docs/roadmap/teams-reporting.md): every PC that runs Star Desk tells IT, in one Teams channel, which **jobs** ran and whether they succeeded. A failed job's report includes the reason. Chats are never reported.
+
+### 36.1 What is reported
+- **Jobs only.** These are scheduled skills (`schedule`), hot folders (`hot_folder`), Outlook email triggers (`email_trigger`), saved Flows (`flow`) and ▶ Run of a skill (`skill`). Each source can be switched off. Chats and Quick-Prompt requests are **never** reported: there is no code path from them to the reporter, and a test checks this.
+- **One report per finished job run**, with fixed fields written by code (no AI summary):
+  - the PC name, an optional label set by the admin (e.g. "Accounts – Desk 3") and the Windows user;
+  - the task (skill, flow or rule name) and what started it (the schedule, the hot-folder file name or the email-trigger rule);
+  - the result: ✅ Success, ❌ Failed, ⏸️ Waiting for approval (only after `approval_wait_minutes`, default 30, then replaced by the final result once it is approved) or ⏹️ Stopped;
+  - a one-line brief, with output files listed by name;
+  - for a failure, the error code and a one-line reason;
+  - the start time and how long it took.
+- **Never sent:** file contents, chat text, email bodies, email subjects or model answers. Every text field passes the support-bundle redaction (`core.support_bundle.redact`: user names in paths, API keys, e-mail addresses, ID and card numbers masked) and is cut to 300 characters. The option `hide_file_names` replaces file names with their type ("1 .xlsx file").
+
+### 36.2 Delivery
+- **One webhook URL**, either:
+  - a Teams **Workflows** URL ("Post to a channel when a webhook request is received", `*.logic.azure.com`, `*.powerplatform.com` or `*.environment.api.powerplatform.com`), which gets an **Adaptive Card** wrapped in a `message` attachment; or
+  - a legacy **Incoming Webhook** URL (`*.webhook.office.com`, `outlook.office.com/webhook`), which gets a **MessageCard**.
+  HTTPS only. Any other host is refused, except `localhost` and `127.0.0.1` for tests. The URL is stored encrypted (DPAPI secret `team_report:webhook`) and is never shown again after saving: only its host is shown.
+- **Outbox** (`team_report_outbox` in the app database): a report is queued, and the job never waits for it or fails because of it. One sender thread:
+  - posts the due reports, oldest first, at most one post every 2 s;
+  - batches up to 10 queued reports into one card ("3 job results from DESK-3");
+  - after a failure (no network, HTTP 429 or 5xx) retries with backoff from 30 s, doubling up to 1 h, and honours `Retry-After`;
+  - drops a report that is older than 7 days or that Teams refuses with another 4xx, recording the error;
+  - uses the system proxy, like every other outbound call.
+- `POST /api/team-report/test` sends a test card at once. Settings and Diagnostics show the last delivery (time, OK or error) and the number of queued reports.
+- Every post is written to the audit log (source `team_report`, tool `team_report`): the number of reports, OK or not, and the HTTP status. The audit log never holds the URL.
+
+### 36.3 Off by default, and Group Policy
+- `team_report.enabled` is **false** by default. This is the only feature that sends data out in offline mode, so while it is on, Settings → **Team reporting** and the About box say **"Job results are reported to your organisation's Teams channel"**.
+- Settings: `team_report {enabled, label, sources {schedule, hot_folder, email_trigger, flow, skill}, hide_file_names, approval_wait_minutes}`.
+- Group Policy (v2.4 mechanism; the values are added to the ADMX/ADML):
+  - `TeamReporting` (1 = on and locked, 0 = off and locked). This is the one policy that may switch something on: IT chooses to report to its own channel, and the notice is always shown;
+  - `TeamsWebhookUrl` (locked URL; it beats a saved secret and is not shown in `GET /api/policy`);
+  - `TeamReportLabel`;
+  - `TeamReportHideFileNames`.
+- API:
+  - `GET /api/team-report` returns the settings, the webhook host, `url_set`, `locked`, the queue size and the last delivery;
+  - `PUT /api/team-report/webhook {url}` and `DELETE /api/team-report/webhook` save or remove the URL (403 when the policy locks it);
+  - `POST /api/team-report/test`.
+
+### 36.4 Tests
+- pytest `test_teams_reporting.py`, with a fake webhook and `httpx.MockTransport`:
+  - the payload shape for both URL kinds;
+  - each source is reported, a chat is not, and a switched-off source is not;
+  - redaction and `hide_file_names`;
+  - offline then delivered (retry and backoff), batching and the rate limit, 429 `Retry-After`, drop after 7 days;
+  - the waiting → final replacement after an approval;
+  - the policy lock and URL validation;
+  - the audit rows.
+- `--self-test` `team_report`: a report goes through the outbox into a MessageCard and an Adaptive Card without the network.
+- Vitest `v25.test.ts`; Electron/xvfb in light and dark: Settings → Team reporting.

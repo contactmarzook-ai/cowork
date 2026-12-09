@@ -9,6 +9,7 @@
   <supportedOn>
     <definitions>
       <definition name="SUPPORTED_StarDesk24" displayName="$(string.SUPPORTED_StarDesk24)" />
+      <definition name="SUPPORTED_StarDesk25" displayName="$(string.SUPPORTED_StarDesk25)" />
     </definitions>
   </supportedOn>
   <categories>
@@ -143,6 +144,32 @@
     <policy name="AllowUnsignedUpdates" class="Both" displayName="$(string.AllowUnsignedUpdates)" explainText="$(string.AllowUnsignedUpdates_Help)" key="Software\Policies\StarDesk" valueName="AllowUnsignedUpdates">
       <parentCategory ref="StarDesk" />
       <supportedOn ref="SUPPORTED_StarDesk24" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="TeamReporting" class="Both" displayName="$(string.TeamReporting)" explainText="$(string.TeamReporting_Help)" key="Software\Policies\StarDesk" valueName="TeamReporting">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk25" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="TeamsWebhookUrl" class="Both" displayName="$(string.TeamsWebhookUrl)" explainText="$(string.TeamsWebhookUrl_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.TeamsWebhookUrl)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk25" />
+      <elements>
+        <text id="TeamsWebhookUrl" valueName="TeamsWebhookUrl" required="true" maxLength="1024" />
+      </elements>
+    </policy>
+    <policy name="TeamReportLabel" class="Both" displayName="$(string.TeamReportLabel)" explainText="$(string.TeamReportLabel_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.TeamReportLabel)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk25" />
+      <elements>
+        <text id="TeamReportLabel" valueName="TeamReportLabel" required="true" maxLength="60" />
+      </elements>
+    </policy>
+    <policy name="TeamReportHideFileNames" class="Both" displayName="$(string.TeamReportHideFileNames)" explainText="$(string.TeamReportHideFileNames_Help)" key="Software\Policies\StarDesk" valueName="TeamReportHideFileNames">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk25" />
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>

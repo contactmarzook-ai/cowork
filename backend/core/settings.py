@@ -74,11 +74,36 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "connectors": {"m365": {"enabled": False, "client_id": "", "tenant": "organizations"},
                    "google": {"enabled": False, "client_id": "", "client_secret": ""}},
     "helpers": {"enabled": False, "max_parallel": 4, "local_slots": 0},
+    # v2.5 team reporting (SPEC §36): off by default; the webhook URL is a DPAPI secret (or set by policy)
+    "team_report": {"enabled": False, "label": "", "hide_file_names": False, "approval_wait_minutes": 30,
+                    "sources": {"schedule": True, "hot_folder": True, "email_trigger": True, "flow": True,
+                                "skill": True}},
     "brand": {"word_template_path": None, "ppt_template_path": None, "logo_path": None, "email_signature": None},
 }
 
 
 _DOMAIN_RE = re.compile(r"^(\*\.)?[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))*$")
+
+
+def _check_team_report(patch: dict) -> None:
+    """Validate team reporting settings (SPEC §36). The webhook URL is saved through its own endpoint only."""
+    tr = patch.get("team_report")
+    if not isinstance(tr, dict):
+        return
+    if "webhook_url" in tr:
+        raise ValidationFailed("Save the Teams webhook with PUT /api/team-report/webhook")
+    if "label" in tr and (not isinstance(tr["label"], str) or len(tr["label"]) > 60):
+        raise ValidationFailed("team_report.label must be text of at most 60 characters")
+    if "approval_wait_minutes" in tr:
+        v = tr["approval_wait_minutes"]
+        if not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= 1440:
+            raise ValidationFailed("team_report.approval_wait_minutes must be a whole number from 0 to 1440")
+    src = tr.get("sources")
+    if src is not None:
+        from core.team_report import SOURCES
+
+        if not isinstance(src, dict) or any(k not in SOURCES or not isinstance(v, bool) for k, v in src.items()):
+            raise ValidationFailed("team_report.sources: " + ", ".join(SOURCES) + " → true/false")
 
 
 def _check_connected(patch: dict) -> None:
@@ -216,6 +241,7 @@ class Settings:
                                       and lo <= cr[key] <= hi):
                     raise ValidationFailed(f"code_runner.{key} must be a whole number from {lo} to {hi}")
         _check_connected(patch)
+        _check_team_report(patch)
         pii = patch.get("pii")
         if isinstance(pii, dict) and pii.get("mode") not in (None, "warn", "auto_mask", "off"):
             raise ValidationFailed("pii.mode must be 'warn', 'auto_mask' or 'off'")

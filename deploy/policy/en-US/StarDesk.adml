@@ -48,6 +48,15 @@
       <string id="UpdatePublicKeys_Help">Extra Ed25519 public keys (base64), one per line, trusted to sign update packages.</string>
       <string id="AllowUnsignedUpdates">Offline updates: accept unsigned packages</string>
       <string id="AllowUnsignedUpdates_Help">Enabled: packages that are only checksum-verified are accepted. For test labs only.</string>
+      <string id="SUPPORTED_StarDesk25">Star Desk 2.5 or later</string>
+      <string id="TeamReporting">Team reporting: post job results to Teams</string>
+      <string id="TeamReporting_Help">Enabled: every finished job (schedules, hot folders, email triggers, flows, skill runs) is reported to the Teams channel set in "Team reporting: Teams webhook". Chats are never reported. Users see a notice and cannot switch it off. Disabled: team reporting is off and cannot be switched on.</string>
+      <string id="TeamsWebhookUrl">Team reporting: Teams webhook</string>
+      <string id="TeamsWebhookUrl_Help">The URL from the Teams Workflows template "Post to a channel when a webhook request is received" (or a legacy Incoming Webhook). Users cannot change it. Note: the value is readable by users of the PC.</string>
+      <string id="TeamReportLabel">Team reporting: PC label</string>
+      <string id="TeamReportLabel_Help">A short name shown with this PC's reports, for example "Accounts – Desk 3". The computer and Windows user names are always included.</string>
+      <string id="TeamReportHideFileNames">Team reporting: hide file names</string>
+      <string id="TeamReportHideFileNames_Help">Enabled: reports list output files by type only ("2 .xlsx files").</string>
     </stringTable>
     <presentationTable>
     <presentation id="LlmMode"><dropdownList refId="LlmMode" noSort="true">AI mode</dropdownList></presentation>
@@ -61,6 +70,8 @@
     <presentation id="GoogleClientSecret"><textBox refId="GoogleClientSecret"><label>Google Drive: client secret</label></textBox></presentation>
     <presentation id="UpdateFolder"><textBox refId="UpdateFolder"><label>Offline updates: package folder</label></textBox></presentation>
     <presentation id="UpdatePublicKeys"><multiTextBox refId="UpdatePublicKeys">Offline updates: trusted signing keys</multiTextBox></presentation>
+    <presentation id="TeamsWebhookUrl"><textBox refId="TeamsWebhookUrl"><label>Teams webhook URL</label></textBox></presentation>
+    <presentation id="TeamReportLabel"><textBox refId="TeamReportLabel"><label>PC label</label></textBox></presentation>
     </presentationTable>
   </resources>
 </policyDefinitionResources>

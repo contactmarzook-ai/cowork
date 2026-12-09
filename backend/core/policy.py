@@ -30,7 +30,10 @@ POLICIES: dict[str, str] = {
     "AllowParallelHelpers": "dword", "WebAllowedDomains": "multi_sz", "M365ClientId": "sz", "M365Tenant": "sz",
     "GoogleClientId": "sz", "GoogleClientSecret": "sz", "UpdateFolder": "sz", "UpdatePublicKeys": "multi_sz",
     "AllowUnsignedUpdates": "dword",
+    # v2.5 team reporting (SPEC §36.3)
+    "TeamReporting": "dword", "TeamsWebhookUrl": "sz", "TeamReportLabel": "sz", "TeamReportHideFileNames": "dword",
 }
+SECRET_VALUES = ("GoogleClientSecret", "TeamsWebhookUrl")  # never returned by GET /api/policy
 
 
 class PolicyLocked(CoworkError):
@@ -111,7 +114,7 @@ class Policy:
 
     def public(self) -> dict:
         return {"active": self.active, "source": self.source, "values": {k: v for k, v in self.raw.items()
-                                                                          if k != "GoogleClientSecret"},
+                                                                          if k not in SECRET_VALUES},
                 "locked": sorted(self.values), "folders": self.folders, "restrict_folders": self.restrict_folders,
                 "allowed_providers": self.allowed_providers, "problems": self.problems}
 
@@ -262,6 +265,24 @@ def parse(raw: dict, source: str | None = None) -> Policy:
         vals["updates.public_keys"] = _as_list(raw["UpdatePublicKeys"])
     if flag("AllowUnsignedUpdates"):
         vals["updates.allow_unsigned"] = True
+    # team reporting: the one policy that may switch a feature ON — IT reports to its own channel (SPEC §36.3)
+    tr = flag("TeamReporting")
+    if tr is not None:
+        vals["team_report.enabled"] = tr
+    if "TeamsWebhookUrl" in raw and str(raw["TeamsWebhookUrl"]).strip():
+        from core.team_report import url_kind
+
+        url = str(raw["TeamsWebhookUrl"]).strip()
+        try:
+            url_kind(url)
+            vals["team_report.webhook_url"] = url
+        except Exception:
+            p.problems.append("TeamsWebhookUrl is not a Teams webhook address (ignored)")
+    if "TeamReportLabel" in raw and isinstance(raw["TeamReportLabel"], str):
+        vals["team_report.label"] = raw["TeamReportLabel"].strip()[:60]
+    hide = flag("TeamReportHideFileNames")
+    if hide is not None:
+        vals["team_report.hide_file_names"] = hide
     return p
 
 

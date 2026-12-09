@@ -50,6 +50,8 @@ class RunHandle:
     approved_ids: set = field(default_factory=set)
     edited_ids: set = field(default_factory=set)
     rec: RunRecorder | None = None
+    # how the run ended, for run listeners (team reporting, SPEC §36): status, outputs, code, message
+    outcome: dict = field(default_factory=dict)
 
 
 class _DeltaFilter:
@@ -100,6 +102,7 @@ class AgentService:
         self.memory = None  # core.memory.MemoryStore, wired by the app (SPEC §15.8)
         self.projects = None  # core.projects.ProjectStore, wired by the app (SPEC §33.1)
         self.audit = AuditLog(db, settings)  # SPEC §24.1
+        self.run_listeners: list = []  # fn(thread_id, outcome) after every run (SPEC §36); must not raise
         self.metrics = Metrics(db)  # SPEC §24.2
 
     def _source(self, tid: str) -> str:
@@ -725,6 +728,7 @@ class AgentService:
             except CoworkError as e:
                 if handle.rec:
                     handle.rec.finish("error", error_trace=f"{e.code}: {e.message}")
+                handle.outcome = {"status": "error", "code": e.code, "message": e.message}
                 emit("error", {"code": e.code, "message": e.message, "recoverable": True})
             except Exception as e:  # LLM/network errors etc.
                 log.exception("run failed", extra={"run_id": handle.run_id, "thread_id": tid, "error_code": "RUN_FAILED"})
@@ -733,10 +737,16 @@ class AgentService:
                     import traceback
 
                     handle.rec.finish("error", error_trace=f"{err.code}: {err.message}\n\n{traceback.format_exc()[-6000:]}")
+                handle.outcome = {"status": "error", "code": err.code, "message": err.message}
                 emit("error", {"code": err.code, "message": err.message, "recoverable": True})
             finally:
                 with self._lock:
                     self.active.pop(tid, None)
+                for fn in self.run_listeners:
+                    try:
+                        fn(tid, dict(handle.outcome or {"status": "error"}))
+                    except Exception:
+                        log.exception("run listener failed")
                 q.put(None)
 
         threading.Thread(target=worker, name=f"agent-{handle.run_id}", daemon=True).start()
@@ -857,6 +867,7 @@ class AgentService:
                     usage_in += int(um.get("input_tokens") or 0)
                     usage_out += int(um.get("output_tokens") or 0)
             rec.finish(status, prompt_tokens=usage_in if seen else None, completion_tokens=usage_out if seen else None)
+            handle.outcome = {"status": status, "outputs": [o for o in outputs if Path(o).exists()]}
 
         def masked_notice() -> None:  # sent after the answer so the streamed bubble stays one bubble
             if guard and guard.masked:

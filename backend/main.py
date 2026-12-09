@@ -496,6 +496,30 @@ def self_test() -> int:
             _qtasks.build(_t, _qd / _t.id)
         ok = len(_qtasks.TASKS) >= 50 and all(any((_qd / _t.id).iterdir()) or not _t.fixtures for _t in _qtasks.TASKS)
         results["quality_set"] = "ok" if ok else "failed"
+        # team reporting (SPEC §36): a job report goes through the outbox into both Teams card kinds, no network
+        import httpx as _httpx
+
+        from core import team_report as _tr
+        from core.db import Database as _Db
+
+        _posts: list = []
+        _tr.TRANSPORT = _httpx.MockTransport(lambda req: _posts.append(json.loads(req.content)) or _httpx.Response(200))
+        try:
+            _ts = _Settings(tmp / "team.json")
+            _rep = _tr.TeamReporter(_Db(tmp / "team.db"), _ts, start=False)
+            _ts.update({"team_report": {"enabled": True}})
+            for _u in ("https://x.webhook.office.com/webhookb2/a/IncomingWebhook/b/c",
+                       "https://prod-1.westeurope.logic.azure.com/workflows/a/triggers/manual/paths/invoke"):
+                _rep.set_webhook(_u)
+                _rep.report("schedule", "Self-test job", "failed", message="Invoices folder not found",
+                            error_code="NOT_FOUND")
+                _rep.report("chat", "never", "ok")
+                _rep.flush(ignore_gap=True)
+        finally:
+            _tr.TRANSPORT = None
+        ok = (len(_posts) == 2 and _posts[0].get("@type") == "MessageCard" and _posts[1].get("type") == "message"
+              and "NOT_FOUND" in json.dumps(_posts) and "never" not in json.dumps(_posts))
+        results["team_report"] = "ok" if ok else f"failed: {_posts}"
         # sandboxed code runner (SPEC §32): the frozen bundle runs itself in --run-script mode
         from tools import code_runner as _cr
 
