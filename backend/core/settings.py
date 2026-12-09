@@ -65,6 +65,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # v2.1 sandboxed code runner (SPEC §32.1): run_python limits; mcp_memory_mb caps each MCP server (Windows)
     "code_runner": {"enabled": True, "timeout_seconds": 120, "memory_mb": 2048},
     "isolation": {"mcp_memory_mb": 2048},
+    # v2.2 (SPEC §33): dictation language ("" = detect); first-run sample workspace state
+    "dictation": {"language": ""},
+    "first_run": {"sample_path": None, "dismissed": False},
     "brand": {"word_template_path": None, "ppt_template_path": None, "logo_path": None, "email_signature": None},
 }
 

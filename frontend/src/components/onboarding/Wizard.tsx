@@ -17,6 +17,7 @@ export function Wizard() {
   const [outlook, setOutlook] = useState<'connected' | 'skipped'>('skipped');
   const [mode, setMode] = useState<'local' | 'cloud'>('local');
   const [busy, setBusy] = useState(false);
+  const [sample, setSample] = useState(true); // v2.2 first run: a sample folder to try things on (SPEC §33.3)
   const [test, setTest] = useState<string | null>(null);
   const toast = useUi((s) => s.toast);
   const app = useApp();
@@ -43,7 +44,7 @@ export function Wizard() {
   };
 
   const saveWorkspaces = async (): Promise<boolean> => {
-    if (!selected.length) {
+    if (!selected.length && !sample) {
       toast('error', 'Choose at least one folder the assistant may use.');
       return false;
     }
@@ -56,6 +57,13 @@ export function Wizard() {
           await api.addWorkspace(p);
         } catch (e) {
           toast('error', `${p}: ${errMsg(e)}`);
+        }
+      }
+      if (sample) {
+        try {
+          await api.sampleWorkspace();
+        } catch (e) {
+          toast('error', `Sample folder: ${errMsg(e)}`);
         }
       }
       await app.refreshWorkspaces();
@@ -147,6 +155,15 @@ export function Wizard() {
               <button className="btn-secondary mt-3" onClick={addFolder}>
                 + Add another folder…
               </button>
+              <label className="mt-3 flex cursor-pointer items-start gap-2 rounded-md border border-indigo-200 bg-indigo-50/50 px-3 py-2 text-sm">
+                <input type="checkbox" className="mt-0.5 accent-indigo-600" checked={sample} onChange={(e) => setSample(e.target.checked)} aria-label="Add a sample folder" />
+                <span>
+                  <span className="font-medium text-slate-800">Also add a sample folder to try things on</span>
+                  <span className="block text-xs text-slate-500">
+                    “Star Desk sample” in Documents: a messy spreadsheet, meeting notes and a contract, with a guided first task.
+                  </span>
+                </span>
+              </label>
             </div>
           ) : step === 1 ? (
             <div>

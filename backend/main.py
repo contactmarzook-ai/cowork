@@ -418,6 +418,25 @@ def self_test() -> int:
         ok = (_first["run"] == 1 and _again["run"] == 0 and len(_mail_runs) == 1 and len(_mail_runs[0]) == 1
               and Path(_mail_runs[0][0]).is_file() and dc.email.get(_er["id"])["last_status"] == "ok")
         results["email_triggers"] = "ok" if ok else f"failed: {_first} {_again} {_mail_runs}"
+        # projects, dictation, first run (SPEC §33)
+        from core import dictation as _dict
+        from core import first_run as _fr
+        from core.db import Database as _DB
+        from core.projects import ProjectStore as _PS
+
+        _db = _DB(tmp / "projects.db")
+        _ps = _PS(_db)
+        _pr = _ps.create("Self-test", "Answer briefly.", "- a fact")
+        _db.execute("INSERT INTO threads(thread_id,title,created_at,updated_at,project_id) VALUES (?,?,?,?,?)",
+                    ("th_st", "t", "x", "x", _pr["id"]))
+        _sg = _ps.suggest("th_st", "Reports are due on Fridays")
+        _ps.decide(_sg["id"], "accept")
+        _smp = _fr.create_sample(tmp / "sample")
+        ok = ("Reports are due on Fridays" in _ps.get(_pr["id"])["memory"]
+              and "Answer briefly." in _ps.prompt_block(_ps.for_thread("th_st"))
+              and {"Sales Q3 2026.xlsx", "Team meeting notes.txt", "Supplier agreement.docx"} <= set(_smp["files"])
+              and _dict.EXT_FOR["audio/webm"] == ".webm")
+        results["projects_first_run"] = "ok" if ok else f"failed: {_smp}"
         # sandboxed code runner (SPEC §32): the frozen bundle runs itself in --run-script mode
         from tools import code_runner as _cr
 

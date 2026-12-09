@@ -6,6 +6,8 @@ import type { ApprovalPayload } from './api/types';
 import { StarMark } from './components/common/StarMark';
 import { fmtTimer, useMeeting } from './state/meeting';
 import { APP_ICON, liveContextFrom, useOfficeActive } from './live/office';
+import { DictationButton } from './components/common/DictationButton';
+import { mergeDictation } from './state/dictation';
 
 interface Step {
   call_id: string;
@@ -245,6 +247,15 @@ export function QuickPrompt() {
             }
           }}
           disabled={!connected}
+        />
+        <DictationButton
+          compact
+          disabled={!connected || running}
+          onText={(t) => {
+            setText((cur) => mergeDictation(cur, t));
+            inputRef.current?.focus();
+          }}
+          onError={(m) => setError(m)}
         />
         {running ? (
           <button className="btn-secondary" onClick={() => threadId && void api.cancel(threadId)}>

@@ -1758,3 +1758,29 @@ Offline-first, like the rest: nothing here touches the internet. Every new tool 
 - `--self-test`: `code_runner`.
 - Vitest `code.test.ts`.
 - Electron/xvfb in light and dark: Python analysis, Word review, pivot, settings.
+
+## 33. v2.2 — Projects, voice dictation, first-run experience
+
+Offline-first: nothing here touches the internet. The one new tool (`suggest_memory`) is Tier 1, audited, and lives in its own group `project`, which is added only when the chat belongs to a project, so the 3 600-token schema budget holds.
+
+### 33.1 Projects (`core/projects.py`)
+- **Store:** tables `projects` (id, name, instructions, memory, files JSON, timestamps) and `project_suggestions` (id, project_id, thread_id, text, status pending/accepted/dismissed). `threads.project_id` links a chat to a project (migration; deleting a project clears the link, the chats stay).
+- **Limits:** name 80 characters, instructions 4 000, memory 16 000 stored (the newest 4 000 characters are sent to the model), 20 reference files, a suggestion 300. Reference files must resolve inside an approved workspace (sandbox).
+- **Prompt:** a chat in a project gets a *Project* block in the system prompt — name, instructions, memory and the list of reference files — placed before `/no_think`. Reference files are added to tool selection so reading them is cheap.
+- **Memory suggestions:** the `suggest_memory(text)` tool (Tier 1, group `project`) records a *pending* suggestion; it is deduplicated against the memory and against earlier pending or dismissed suggestions. **Nothing is written to the memory until the user clicks Save** (`POST /api/memory-suggestions/{id}` with `accept`, optional edited text, or `dismiss`). Accepting appends `- <text>` to the memory and writes an audit entry (tool `project_memory`).
+- **API:** `GET/POST /api/projects`, `GET/PATCH/DELETE /api/projects/{id}`, `GET /api/projects/{id}/suggestions`, `GET /api/chat/threads/{id}/memory-suggestions`, `POST /api/chat/threads` accepts `project_id`, `PATCH /api/chat/threads/{id}` with `project_id` moves a chat (`""` removes it).
+- **UI:** a *Projects* section in the left pane; the project dialog (name, instructions, reference files, memory, delete); a project picker above the chat box; suggestion cards (Save / Edit / Dismiss) under the answer.
+
+### 33.2 Voice dictation (`core/dictation.py`)
+- `POST /api/dictation` takes the recorded audio as the raw body (webm/ogg/wav/mp4, max 25 MB), writes it to a temporary file under the data folder, transcribes it with the local Whisper model used for meeting recordings, deletes the file and returns `{text, duration, language, seconds, model}`. No speech model installed → 409 with a pointer to Settings → Models; empty audio → 422. Optional language: `settings.dictation.language`.
+- **UI:** a 🎙 button in the chat box and the Quick-Prompt bar. Hold to talk, or tap to start and tap again to stop; the text is inserted at the cursor, never sent automatically.
+
+### 33.3 First-run experience (`core/first_run.py`)
+- The setup wizard offers *Also add a sample folder* (on by default): `POST /api/onboarding/sample-workspace` creates *Star Desk sample* in Documents (home folder if there is none) with a messy sales workbook (a duplicate row, a blank row, a number stored as text), meeting notes, a supplier agreement and a read-me, then approves it as a workspace. Existing files are never overwritten.
+- `GET /api/first-run` returns the sample path and three guided first tasks (clean a spreadsheet, meeting notes → minutes, review a contract); the empty chat shows them as *Your first task — about a minute* until dismissed (`POST /api/first-run/dismiss`).
+
+### 33.4 Tests
+- pytest `test_v22.py`: project CRUD and limits; the project prompt block and the suggestion → approval flow (nothing saved before approval, dedupe, audit); chats without a project; moving chats; dictation with a fake transcriber (temp file removed, language, 409, 422); sample workspace and idempotence.
+- `--self-test`: `projects_first_run`.
+- Vitest `v22.test.ts`.
+- Electron/xvfb in light and dark: wizard, first task and result, project dialog, memory suggestion, dictation.

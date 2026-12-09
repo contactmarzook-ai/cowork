@@ -81,6 +81,8 @@ hiddenimports += [
     # v2.1 code runner, isolation and richer documents (SPEC §32)
     "tools.code_runner", "tools.excel_rich", "tools.word_review", "security.isolation", "security.code_sandbox",
     "matplotlib", "matplotlib.pyplot", "matplotlib.backends.backend_agg",
+    # v2.2 projects, dictation, first run (SPEC §33)
+    "core.projects", "core.dictation", "core.first_run", "tools.project_memory",
 ]
 if sys.platform == "win32":
     hiddenimports += ["win32com", "win32com.client", "pythoncom", "pywintypes", "win32timezone", "win32crypt",

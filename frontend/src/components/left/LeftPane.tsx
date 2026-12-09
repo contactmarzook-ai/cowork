@@ -11,6 +11,7 @@ import { FlowsSection } from '../flows/FlowsSection';
 import { useFlows } from '../../state/flows';
 import { SkillsSection } from '../skills/SkillsSection';
 import { fileIcon, fmtBytes } from '../common/util';
+import { ProjectsSection } from '../projects/ProjectsSection';
 
 function joinPath(root: string, rel: string): string {
   if (!rel) return root;
@@ -317,6 +318,7 @@ export function LeftPane() {
         {contextFiles.length > 0 && <div className="mt-1 font-medium text-indigo-600">{contextFiles.length} in context</div>}
       </div>
 
+      <ProjectsSection />
       <SkillsSection />
       <FlowsSection />
       <SchedulesSection />

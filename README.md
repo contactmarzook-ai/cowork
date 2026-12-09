@@ -181,6 +181,18 @@ Star Desk now opens with a small startup screen straight away instead of an empt
 |---|---|---|---|
 | ![](docs/screenshots/90-splash.png) | ![](docs/screenshots/90-splash-dark.png) | ![](docs/screenshots/91-splash-slow.png) | ![](docs/screenshots/92-splash-error-dark.png) |
 
+### Projects, voice dictation and a guided first task (v2.2)
+
+**Projects.** Group chats under a project with its own instructions (*"use INR with the Indian number format"*), reference files and a large memory. Star Desk may *suggest* something to remember — *"The weekly close report goes to Anita every Monday"* — but nothing is saved until you click **Save** (or edit it first, or dismiss it).
+
+**Talk instead of typing.** Hold 🎙 in the chat box or the Quick-Prompt bar and speak; the local Whisper model turns it into text on this PC (download it once in Settings → Models). Nothing is sent until you press Send.
+
+**A result in the first two minutes.** Setup can add a *Star Desk sample* folder with a messy spreadsheet, meeting notes and a contract, and the first chat suggests three one-minute tasks to try on them.
+
+| First task | Project | Memory suggestion (dark) | Dictation |
+|---|---|---|---|
+| ![](docs/screenshots/130-first-task.png) | ![](docs/screenshots/131-project.png) | ![](docs/screenshots/132-memory-suggestion-dark.png) | ![](docs/screenshots/133-dictation.png) |
+
 ### Python analysis, Word review and live Excel summaries (v2.1)
 
 **Python for the hard questions.** When a request needs real analysis — a trend with a moving average, a correlation, a forecast, an unusual chart — Star Desk writes a short Python script and runs it in a **locked-down sandbox**: no internet, it can read only your approved folders and write only into a new *Python output* folder, with time and memory limits (on Windows: a Job Object and Low integrity). You see the code in the step, the chart and printed results in the preview, the files in Deliverables, and Undo removes them. Turn it off or change the limits in Settings → **Code runner**.

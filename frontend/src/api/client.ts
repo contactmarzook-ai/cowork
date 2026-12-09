@@ -1,5 +1,9 @@
 import { readSse } from './sse';
 import type {
+  FirstRunState,
+  FirstTask,
+  MemorySuggestion,
+  Project,
   ApprovalPayload,
   BackendStatus,
   HistoryEntry,
@@ -132,6 +136,23 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/** Raw bytes up (voice dictation, SPEC §33.2). */
+async function postBlob<T>(path: string, blob: Blob): Promise<T> {
+  const { baseUrl, token } = c();
+  let res: Response;
+  try {
+    res = await fetch(baseUrl + path, {
+      method: 'POST',
+      headers: { 'X-Cowork-Token': token, 'Content-Type': blob.type || 'audio/webm' },
+      body: blob,
+    });
+  } catch (err) {
+    throw new ApiError(0, 'NETWORK', `Cannot reach the local engine (${String((err as Error).message ?? err)})`);
+  }
+  if (!res.ok) throw await toError(res);
+  return (await res.json()) as T;
+}
+
 /** A download (blob) plus the response headers — audit exports and the support bundle. */
 async function fetchBlob(method: string, path: string): Promise<{ blob: Blob; headers: Headers }> {
   const { baseUrl, token } = c();
@@ -221,10 +242,27 @@ export const api = {
   deleteModel: (file: string) => request<void>('DELETE', `/api/models/${encodeURIComponent(file)}`),
 
   // chat
-  createThread: (title?: string) => request<{ thread_id: string }>('POST', '/api/chat/threads', { title }),
+  createThread: (title?: string, projectId?: string | null) =>
+    request<{ thread_id: string; project_id?: string | null }>('POST', '/api/chat/threads', { title, project_id: projectId ?? undefined }),
   threads: (search?: string) =>
     request<ThreadSummary[]>('GET', `/api/chat/threads${search?.trim() ? q({ q: search.trim() }) : ''}`),
-  patchThread: (id: string, patch: { pinned?: boolean; title?: string }) =>
+  // v2.2 projects, dictation, first run (SPEC §33)
+  projects: () => request<Project[]>('GET', '/api/projects'),
+  createProject: (p: { name: string; instructions?: string; memory?: string; files?: string[] }) =>
+    request<Project>('POST', '/api/projects', p),
+  updateProject: (id: string, p: { name?: string; instructions?: string; memory?: string; files?: string[] }) =>
+    request<Project>('PATCH', `/api/projects/${encodeURIComponent(id)}`, p),
+  deleteProject: (id: string) => request<void>('DELETE', `/api/projects/${encodeURIComponent(id)}`),
+  threadSuggestions: (tid: string) =>
+    request<MemorySuggestion[]>('GET', `/api/chat/threads/${encodeURIComponent(tid)}/memory-suggestions`),
+  decideSuggestion: (id: string, decision: 'accept' | 'dismiss', text?: string) =>
+    request<MemorySuggestion>('POST', `/api/memory-suggestions/${encodeURIComponent(id)}`, { decision, text }),
+  dictate: (audio: Blob) => postBlob<{ text: string; duration?: number; seconds?: number }>('/api/dictation', audio),
+  firstRun: () => request<FirstRunState>('GET', '/api/first-run'),
+  dismissFirstRun: () => request<{ dismissed: boolean }>('POST', '/api/first-run/dismiss'),
+  sampleWorkspace: () =>
+    request<{ path: string; files: string[]; first_tasks: FirstTask[] }>('POST', '/api/onboarding/sample-workspace', {}),
+  patchThread: (id: string, patch: { pinned?: boolean; title?: string; project_id?: string }) =>
     request<ThreadSummary>('PATCH', `/api/chat/threads/${encodeURIComponent(id)}`, patch),
   thread: (id: string) => request<ThreadDetail>('GET', `/api/chat/threads/${encodeURIComponent(id)}`),
   chatStream: (

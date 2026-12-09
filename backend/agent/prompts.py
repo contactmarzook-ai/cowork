@@ -43,6 +43,8 @@ GROUP_HINTS = {
             "for a redline .docx or .xlsx changes table); summarize the changes by section.",
     "code": "Analysis/charts no other tool can do: run_python (sandboxed; pd/np/plt ready; read INPUTS, save files in "
             "OUTPUT_DIR, print key numbers). Prefer excel_* tools for plain tables.",
+    "project": "Project chat: suggest_memory proposes one lasting fact or preference for the project memory "
+               "(the user approves it).",
     "calendar": "Calendar: outlook_list_events (today/this_week/…); outlook_create_draft_invite saves an UNSENT invite.",
     "office_live": "Live Office: office_get_active_context shows what is open. Edits appear in the open file at once; "
                    "never save (office_live_save) unless the user asked.",

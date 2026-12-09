@@ -98,6 +98,7 @@ class AgentService:
         self._lock = threading.Lock()
         self.llm_override: Callable[[], Any] | None = None  # tests
         self.memory = None  # core.memory.MemoryStore, wired by the app (SPEC §15.8)
+        self.projects = None  # core.projects.ProjectStore, wired by the app (SPEC §33.1)
         self.audit = AuditLog(db, settings)  # SPEC §24.1
         self.metrics = Metrics(db)  # SPEC §24.2
 
@@ -119,16 +120,18 @@ class AgentService:
     # ------------------------------------------------------------------
     # threads
     # ------------------------------------------------------------------
-    def create_thread(self, title: str | None = None) -> dict:
+    def create_thread(self, title: str | None = None, project_id: str | None = None) -> dict:
+        if project_id and self.projects is not None:
+            self.projects.get(project_id)  # NotFound for an unknown project
         tid = "th_" + uuid.uuid4().hex[:12]
         now = now_iso()
-        self.db.execute("INSERT INTO threads(thread_id,title,created_at,updated_at) VALUES (?,?,?,?)",
-                        (tid, title or "New chat", now, now))
-        return {"thread_id": tid, "title": title or "New chat", "updated_at": now}
+        self.db.execute("INSERT INTO threads(thread_id,title,created_at,updated_at,project_id) VALUES (?,?,?,?,?)",
+                        (tid, title or "New chat", now, now, project_id or None))
+        return {"thread_id": tid, "title": title or "New chat", "updated_at": now, "project_id": project_id or None}
 
     def list_threads(self, q: str | None = None) -> list[dict]:
         """Pinned first, then most recent. ``q`` searches titles and message text (SPEC §20.5)."""
-        cols = "thread_id,title,created_at,updated_at,pinned,source"
+        cols = "thread_id,title,created_at,updated_at,pinned,source,project_id"
         order = "ORDER BY pinned DESC, updated_at DESC, created_at DESC, rowid DESC"
         q = (q or "").strip()
         if not q:
@@ -142,15 +145,19 @@ class AgentService:
             r["pinned"] = bool(r["pinned"])
         return rows
 
-    def update_thread(self, tid: str, pinned: bool | None = None, title: str | None = None) -> dict:
+    def update_thread(self, tid: str, pinned: bool | None = None, title: str | None = None,
+                      project_id: str | None = None) -> dict:
+        """``project_id``: a project id to move the chat into it, or "" to take it out (SPEC §33.1)."""
         if not self.db.one("SELECT 1 AS x FROM threads WHERE thread_id=?", (tid,)):
             raise NotFound(f"Thread {tid} not found")
+        if project_id is not None and self.projects is not None:
+            self.projects.set_thread(tid, project_id or None)
         if pinned is not None:
             self.db.execute("UPDATE threads SET pinned=? WHERE thread_id=?", (int(bool(pinned)), tid))
         if title is not None and title.strip():
             self.db.execute("UPDATE threads SET title=? WHERE thread_id=?", (title.strip()[:120], tid))
-        row = self.db.one("SELECT thread_id,title,created_at,updated_at,pinned,source FROM threads WHERE thread_id=?",
-                          (tid,))
+        row = self.db.one("SELECT thread_id,title,created_at,updated_at,pinned,source,project_id FROM threads "
+                          "WHERE thread_id=?", (tid,))
         row["pinned"] = bool(row["pinned"])
         return row
 
@@ -228,8 +235,9 @@ class AgentService:
             pending = self._approval_payload(tid, state)
         checklist = planning.public_steps((state.values or {}).get("checklist") or [])
         plan_review = self._plan_review_payload(tid, state) if state.next and REVIEW in state.next else None
+        suggestions = self.projects.suggestions(thread_id=tid) if self.projects is not None else []
         return {**row, "messages": msgs, "pending_approval": pending, "checklist": checklist,
-                "pending_plan": plan_review}
+                "pending_plan": plan_review, "memory_suggestions": suggestions}
 
     # ------------------------------------------------------------------
     # dependencies per run
@@ -367,7 +375,17 @@ class AgentService:
             pass
         return sel, context
 
-    def _prompt(self, context: list[dict], groups: set[str] | None = None, live: dict | None = None) -> str:
+    def _project(self, tid: str | None) -> dict | None:
+        if self.projects is None or not tid:
+            return None
+        try:
+            return self.projects.for_thread(tid)
+        except Exception:
+            log.exception("project unavailable")
+            return None
+
+    def _prompt(self, context: list[dict], groups: set[str] | None = None, live: dict | None = None,
+                tid: str | None = None) -> str:
         bridge = outlook_mod.BRIDGE
         ok = bridge.available()
         reason = None if ok else (bridge.status().get("reason") if bridge.enabled else "disabled by user")
@@ -379,7 +397,11 @@ class AgentService:
                 notes = self.memory.prompt_notes(self.settings.workspaces())
             except Exception:
                 log.exception("workspace notes unavailable")
-        return system_prompt(self.settings.workspaces(), context, ok, reason, qwen3, groups, live, notes)
+        s = system_prompt(self.settings.workspaces(), context, ok, reason, qwen3, groups, live, notes)
+        project = self._project(tid)
+        if project is not None:
+            s = s.replace("\n/no_think", "") + self.projects.prompt_block(project) + ("\n/no_think" if qwen3 else "")
+        return s
 
     # ------------------------------------------------------------------
     # refreshable outputs (SPEC §23.4)
@@ -605,7 +627,11 @@ class AgentService:
             text = message + "\n\n(Attached files: " + "; ".join(c["path"] for c in context) + ")"
         previous, _ = self._last_turn(tid)
         live = _clean_live(live_office_context)
-        groups = self._select(message, [c["path"] for c in context], previous, live)
+        project = self._project(tid)
+        ref_paths = [f["path"] for f in project["files"] if f["exists"]] if project else []
+        groups = self._select(message, [c["path"] for c in context] + ref_paths, previous, live)
+        if groups is not None and project is not None:
+            groups = set(groups) | {"project"}
         kwargs = {"display": display or message, "context_files": [c["path"] for c in context],
                   "tool_groups": sorted(groups) if groups else []}
         if live:
@@ -750,7 +776,7 @@ class AgentService:
                               approval_status=approval, ok=ok, error_code=None if ok else error_code_for(summary),
                               duration_ms=latency, summary=summary)
         guard = self._guard(tid)
-        deps = self._deps(handle, groups, self._prompt(context, groups, live), gate_tier2, guard, unattended)
+        deps = self._deps(handle, groups, self._prompt(context, groups, live, tid), gate_tier2, guard, unattended)
         graph = self._graph(deps)
         config = self._config(tid, approved=approved, overrides=overrides)
         if graph_input is not None and repair:

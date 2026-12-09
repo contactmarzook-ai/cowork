@@ -246,6 +246,7 @@ export interface Settings {
   };
   hitl: { tier2_requires_approval: boolean; tier3_requires_approval: boolean };
   code_runner?: { enabled: boolean; timeout_seconds: number; memory_mb: number };
+  dictation?: { language: string };
   agent?: { plan_mode: 'auto' | 'always' | 'off'; preview_plan: 'risky' | 'always' | 'off'; escalate_to_cloud: boolean };
   /** cloud-mode sensitive data guard (v1.7, SPEC §22.1) */
   pii?: { mode: PiiMode; contacts: boolean; allowed_email_domains: string[] };
@@ -440,6 +441,46 @@ export interface ThreadSummary {
   pinned?: boolean;
   /** 'schedule' for threads started by the local scheduler */
   source?: string | null;
+  /** v2.2: the project the chat belongs to (SPEC §33.1) */
+  project_id?: string | null;
+}
+
+// ---- v2.2 projects, dictation, first run (SPEC §33) ----
+export interface ProjectFile {
+  path: string;
+  name: string;
+  exists: boolean;
+}
+export interface Project {
+  id: string;
+  name: string;
+  instructions: string;
+  memory: string;
+  files: ProjectFile[];
+  chats: number;
+  pending_suggestions: number;
+  updated_at?: string;
+  limits: { instructions: number; memory: number; files: number };
+}
+export interface MemorySuggestion {
+  id: string;
+  project_id: string;
+  thread_id: string | null;
+  text: string;
+  status: 'pending' | 'accepted' | 'dismissed';
+}
+export interface FirstTask {
+  id: string;
+  title: string;
+  prompt: string;
+  expect: string;
+  minutes: number;
+}
+export interface FirstRunState {
+  sample_path: string | null;
+  has_chats: boolean;
+  dismissed: boolean;
+  first_tasks: FirstTask[];
 }
 
 export interface Schedule {
@@ -520,6 +561,8 @@ export interface ThreadDetail {
   pending_approval: ApprovalPayload | null;
   checklist?: ChecklistStep[];
   pending_plan?: PlanReview | null;
+  project_id?: string | null;
+  memory_suggestions?: MemorySuggestion[];
 }
 
 // ---- v2.0 plan → do → check, whole-task preview, deliverables (SPEC §31) ----

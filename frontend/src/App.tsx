@@ -21,6 +21,7 @@ import { useFlows } from './state/flows';
 import { summarizeRecording } from './state/meeting';
 import { useSchedules } from './state/schedules';
 import { useUi } from './state/ui';
+import { ProjectModal } from './components/projects/ProjectModal';
 
 function Starting() {
   const status = useApp((s) => s.backendStatus);
@@ -148,6 +149,7 @@ export default function App() {
       <SkillEditorModal />
       <ScheduleModal />
       <HotFolderModal />
+      <ProjectModal />
       <EmailTriggerModal />
       <Toasts />
     </div>

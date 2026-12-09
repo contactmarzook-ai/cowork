@@ -17,6 +17,9 @@ import { matchSkills, useSkills } from '../../state/skills';
 import { clipboardImage, uploadPastedImage } from '../../api/paste';
 import { splitStepArgs } from '../../state/code';
 import { firstPlaceholder, GALLERY } from '../../state/gallery';
+import { DictationButton } from '../common/DictationButton';
+import { mergeDictation } from '../../state/dictation';
+import { FirstRunCard, MemorySuggestions, ProjectBar } from './ProjectBits';
 
 
 /** Plan → do → check (SPEC §31.1): the task's checklist, each step checked when it finishes. */
@@ -368,6 +371,7 @@ export function ChatView() {
               I work on your approved folders, Excel files, PDFs and Outlook — all on this PC. Anything risky waits for your
               approval, and every edit can be undone.
             </p>
+            <FirstRunCard onPick={(p) => void send(p, contextFiles, live)} />
             <div className="mt-6 space-y-4 text-left" aria-label="Prompt gallery">
               {GALLERY.map((cat) => (
                 <div key={cat.name}>
@@ -398,6 +402,7 @@ export function ChatView() {
               <Message key={it.id} it={it} />
             ))}
             <SaveAsSkill />
+            <MemorySuggestions />
           </>
         )}
         <PlanPanel plan={plan} />
@@ -405,6 +410,7 @@ export function ChatView() {
 
       <div className="px-6 pb-4 pt-2">
         <div className="mx-auto max-w-3xl">
+          <ProjectBar />
           {contextFiles.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
               {contextFiles.map((p) => (
@@ -458,6 +464,14 @@ export function ChatView() {
                 }
               }}
             />
+            <DictationButton
+              disabled={running}
+              onText={(t) => {
+                setText((cur) => mergeDictation(cur, t));
+                taRef.current?.focus();
+              }}
+              onError={(m) => toast('error', m)}
+            />
             {running ? (
               <button className="btn-secondary !rounded-full" onClick={() => void stop()}>
                 ■ Stop
@@ -469,7 +483,7 @@ export function ChatView() {
             )}
           </div>
           <div className="mt-1.5 flex items-center gap-2 px-2 text-[11px] text-slate-400">
-            <span>Enter to send · Shift+Enter for a new line · drop files anywhere to add context</span>
+            <span>Enter to send · Shift+Enter for a new line · hold 🎙 to talk · drop files anywhere to add context</span>
             <button
               className={`ml-auto inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
                 liveOn ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-500 hover:bg-slate-50'

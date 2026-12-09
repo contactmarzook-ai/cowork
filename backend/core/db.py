@@ -44,6 +44,7 @@ MIGRATIONS = [
     ("threads", "pinned", "INTEGER NOT NULL DEFAULT 0"),
     ("threads", "search_text", "TEXT"),
     ("threads", "source", "TEXT"),
+    ("threads", "project_id", "TEXT"),  # v2.2 projects (SPEC §33.1)
 ]
 
 

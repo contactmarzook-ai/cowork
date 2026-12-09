@@ -42,7 +42,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -88,6 +88,12 @@ class Container:
                                   d / "checkpoints.db")
         self.skills = SkillStore(d / "skills")
         self.memory = MemoryStore(d / "memory")
+        # v2.2 projects (SPEC §33.1)
+        from core import projects as projects_mod
+
+        self.projects = projects_mod.ProjectStore(self.db, self.sandbox)
+        projects_mod.STORE = self.projects
+        self.agent.projects = self.projects
         self.agent.memory = self.memory
         self.notify = NotificationHub()
         self.scheduler = Scheduler(self.db, self.settings,
@@ -287,6 +293,30 @@ class ActivateIn(BaseModel):
 
 class ThreadIn(BaseModel):
     title: Optional[str] = None
+    project_id: Optional[str] = None
+
+
+class ProjectIn(BaseModel):
+    name: str
+    instructions: str = ""
+    memory: str = ""
+    files: list[str] = []
+
+
+class ProjectPatch(BaseModel):
+    name: Optional[str] = None
+    instructions: Optional[str] = None
+    memory: Optional[str] = None
+    files: Optional[list[str]] = None
+
+
+class SuggestionDecisionIn(BaseModel):
+    decision: str  # accept | dismiss
+    text: Optional[str] = None
+
+
+class SampleWorkspaceIn(BaseModel):
+    path: Optional[str] = None
 
 
 class ChatIn(BaseModel):
@@ -360,6 +390,7 @@ class MemoryIn(BaseModel):
 class ThreadPatch(BaseModel):
     pinned: Optional[bool] = None
     title: Optional[str] = None
+    project_id: Optional[str] = None  # "" takes the chat out of its project
 
 
 class ScheduleIn(BaseModel):
@@ -686,6 +717,86 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         outlook_mod.BRIDGE.enabled = choice == "connected"
         return {"completed": True}
 
+    @app.post("/api/onboarding/sample-workspace")
+    def onboarding_sample(body: SampleWorkspaceIn | None = None):
+        """First-run (SPEC §33.3): create the sample folder, approve it as a workspace, return the guided tasks."""
+        from core import first_run
+
+        target = Path(os.path.expandvars(body.path)).expanduser() if body and body.path else None
+        info = first_run.create_sample(target)
+        p = Path(info["path"]).resolve()
+        if not any(_norm(Path(w["path"])) == _norm(p) for w in c.settings.workspaces()):
+            add_workspace(WorkspaceIn(path=str(p), label="Sample"))
+        c.settings.update({"first_run": {"sample_path": str(p)}})
+        return {**info, "path": str(p)}
+
+    @app.get("/api/first-run")
+    def first_run_state():
+        from core import first_run
+
+        sample = c.settings.get("first_run.sample_path")
+        has_chats = bool(c.db.one("SELECT 1 AS x FROM threads LIMIT 1"))
+        approved = bool(sample) and any(_norm(Path(w["path"])) == _norm(Path(sample)) for w in c.settings.workspaces())
+        return {"sample_path": sample if approved and Path(sample).is_dir() else None, "has_chats": has_chats,
+                "first_tasks": first_run.FIRST_TASKS, "dismissed": bool(c.settings.get("first_run.dismissed"))}
+
+    @app.post("/api/first-run/dismiss")
+    def first_run_dismiss():
+        c.settings.update({"first_run": {"dismissed": True}})
+        return {"dismissed": True}
+
+    # ---------------- v2.2 projects (SPEC §33.1) ----------------
+    @app.get("/api/projects")
+    def projects_list():
+        return c.projects.list()
+
+    @app.post("/api/projects")
+    def projects_create(body: ProjectIn):
+        return c.projects.create(body.name, body.instructions, body.memory, body.files)
+
+    @app.get("/api/projects/{pid}")
+    def projects_get(pid: str):
+        return c.projects.get(pid)
+
+    @app.patch("/api/projects/{pid}")
+    def projects_patch(pid: str, body: ProjectPatch):
+        return c.projects.update(pid, **body.model_dump(exclude_none=True))
+
+    @app.delete("/api/projects/{pid}", status_code=204)
+    def projects_delete(pid: str):
+        c.projects.delete(pid)
+        return Response(status_code=204)
+
+    @app.get("/api/projects/{pid}/suggestions")
+    def projects_suggestions(pid: str, status: Optional[str] = "pending"):
+        c.projects.get(pid)
+        return c.projects.suggestions(project_id=pid, status=status or None)
+
+    @app.get("/api/chat/threads/{tid}/memory-suggestions")
+    def thread_suggestions(tid: str):
+        return c.projects.suggestions(thread_id=tid)
+
+    @app.post("/api/memory-suggestions/{sid}")
+    def decide_suggestion(sid: str, body: SuggestionDecisionIn):
+        r = c.projects.decide(sid, body.decision, body.text)
+        c.agent.audit.record(tool="project_memory", run_id=None, thread_id=r.get("thread_id"), source="chat",
+                       llm_mode=None, model=None, tier=None, approval_status="approved" if body.decision == "accept"
+                       else "rejected", ok=True, summary=("Saved to project memory: " if body.decision == "accept"
+                                                          else "Dismissed memory suggestion: ") + r["text"][:120])
+        return r
+
+    # ---------------- v2.2 voice dictation (SPEC §33.2) ----------------
+    @app.post("/api/dictation")
+    async def dictation(request: Request):
+        from starlette.concurrency import run_in_threadpool
+
+        from core import dictation as dict_mod
+
+        body = await request.body()
+        lang = str(c.settings.get("dictation.language", "") or "") or None
+        return await run_in_threadpool(dict_mod.transcribe_bytes, c.settings, body,
+                                       request.headers.get("content-type"), lang)
+
     # ---------------- workspaces & files ----------------
     @app.get("/api/workspaces")
     def list_workspaces():
@@ -889,7 +1000,7 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     # ---------------- chat ----------------
     @app.post("/api/chat/threads")
     def new_thread(body: ThreadIn | None = None):
-        return c.agent.create_thread(body.title if body else None)
+        return c.agent.create_thread(body.title if body else None, body.project_id if body else None)
 
     @app.get("/api/chat/threads")
     def threads(q: Optional[str] = None):
@@ -897,7 +1008,7 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
 
     @app.patch("/api/chat/threads/{tid}")
     def patch_thread(tid: str, body: ThreadPatch):
-        return c.agent.update_thread(tid, body.pinned, body.title)
+        return c.agent.update_thread(tid, body.pinned, body.title, body.project_id)
 
     @app.get("/api/chat/threads/{tid}")
     def thread(tid: str):

@@ -9,8 +9,7 @@ import type {
   PiiItem,
   Preview,
   ThreadMessage,
-  ThreadSummary,
-} from '../api/types';
+  ThreadSummary, MemorySuggestion } from '../api/types';
 import { useUi } from './ui';
 
 export interface PlanStep {
@@ -78,8 +77,14 @@ interface ChatState {
   planReview: PlanReview | null;
   piiReview: PiiReview | null;
   abort: AbortController | null;
+  /** v2.2: the current chat's project (or the one chosen for the next new chat) and its pending memory suggestions */
+  projectId: string | null;
+  suggestions: MemorySuggestion[];
+  setProject(projectId: string | null): Promise<void>;
+  loadSuggestions(): Promise<void>;
+  decideSuggestion(id: string, decision: 'accept' | 'dismiss', text?: string): Promise<void>;
   refreshThreads(): Promise<void>;
-  newThread(): void;
+  newThread(projectId?: string | null): void;
   openThread(id: string): Promise<void>;
   send(text: string, contextFiles: string[], live?: LiveOfficeContext | null, piiDecision?: PiiDecision): Promise<void>;
   runSkill(
@@ -179,6 +184,7 @@ export const useChat = create<ChatState>((set, get) => {
         items: get().items.map((it) => (it.kind === 'assistant' && it.streaming ? { ...it, streaming: false } : it)),
       });
       void get().refreshThreads();
+      if (get().projectId) void get().loadSuggestions();
     }
   };
 
@@ -195,6 +201,32 @@ export const useChat = create<ChatState>((set, get) => {
     planReview: null,
     piiReview: null,
     abort: null,
+    projectId: null,
+    suggestions: [],
+
+    async setProject(projectId) {
+      const tid = get().threadId;
+      set({ projectId });
+      if (tid) {
+        await api.patchThread(tid, { project_id: projectId ?? '' });
+        void get().refreshThreads();
+      }
+    },
+
+    async loadSuggestions() {
+      const tid = get().threadId;
+      if (!tid) return set({ suggestions: [] });
+      try {
+        set({ suggestions: await api.threadSuggestions(tid) });
+      } catch {
+        /* ignore */
+      }
+    },
+
+    async decideSuggestion(id, decision, text) {
+      await api.decideSuggestion(id, decision, text);
+      set({ suggestions: get().suggestions.filter((s) => s.id !== id) });
+    },
 
     async refreshThreads() {
       try {
@@ -204,14 +236,24 @@ export const useChat = create<ChatState>((set, get) => {
       }
     },
 
-    newThread() {
+    newThread(projectId) {
       get().abort?.abort();
-      set({ threadId: null, items: [], plan: [], approval: null, piiReview: null, running: false, ...NO_PLAN });
+      set({
+        threadId: null,
+        items: [],
+        plan: [],
+        approval: null,
+        piiReview: null,
+        running: false,
+        projectId: projectId === undefined ? get().projectId : projectId,
+        suggestions: [],
+        ...NO_PLAN,
+      });
     },
 
     async openThread(id) {
       get().abort?.abort();
-      set({ threadId: id, items: [], plan: [], approval: null, ...NO_PLAN });
+      set({ threadId: id, items: [], plan: [], approval: null, suggestions: [], ...NO_PLAN });
       try {
         const t = await api.thread(id);
         set({
@@ -219,6 +261,8 @@ export const useChat = create<ChatState>((set, get) => {
           approval: t.pending_approval ?? null,
           checklist: t.checklist ?? [],
           planReview: t.pending_plan ?? null,
+          projectId: t.project_id ?? null,
+          suggestions: t.memory_suggestions ?? [],
         });
       } catch (e) {
         set({ items: [{ kind: 'error', id: nid(), message: errMsg(e) }] });
@@ -231,7 +275,7 @@ export const useChat = create<ChatState>((set, get) => {
       let threadId = get().threadId;
       if (!threadId) {
         try {
-          const t = await api.createThread(text.slice(0, 60));
+          const t = await api.createThread(text.slice(0, 60), get().projectId);
           threadId = t.thread_id;
           set({ threadId });
         } catch (e) {
