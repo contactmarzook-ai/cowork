@@ -149,6 +149,33 @@ jobs:
           if ($left) { $left | Format-Table ProcessName, Id; throw "orphaned processes left after the app was killed" }
           Write-Host "No orphaned backend or llama-server processes."
 
+      - name: Install the MSI silently (per machine), self-test, uninstall (SPEC §35.1)
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem release -Filter "StarDesk-*.msi" | Select-Object -First 1
+          if (-not $msi) { throw "no .msi built" }
+          $log = "$env:RUNNER_TEMP\msi-install.log"
+          $p = Start-Process msiexec -ArgumentList "/i", "`"$($msi.FullName)`"", "/qn", "/norestart", "/l*v", "`"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "msiexec install failed: $($p.ExitCode)" }
+          $exe = Get-ChildItem "$env:ProgramFiles" -Recurse -Depth 2 -Filter StarDesk.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw "StarDesk.exe not found under Program Files after the MSI install" }
+          $inst = $exe.DirectoryName
+          Write-Host "MSI installed to $inst"
+          # a Group Policy file locks online mode off; the installed backend must honour it
+          $pol = "$env:RUNNER_TEMP\policy.json"
+          '{"AllowOnlineMode": 0, "AllowConnectedFeatures": 0}' | Out-File -FilePath $pol -Encoding utf8NoBOM
+          $env:COWORK_POLICY_FILE = $pol
+          $out = & "$inst\resources\backend\cowork-backend.exe" --self-test 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { throw "MSI-installed backend self-test failed" }
+          if ($out -notmatch "policy: .*locked=.*llm\.mode") { throw "the installed backend did not apply the policy file" }
+          Remove-Item Env:COWORK_POLICY_FILE
+          $p = Start-Process msiexec -ArgumentList "/x", "`"$($msi.FullName)`"", "/qn", "/norestart" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec uninstall failed: $($p.ExitCode)" }
+          if (Test-Path "$inst\StarDesk.exe") { throw "the MSI uninstall left StarDesk.exe behind" }
+          Write-Host "MSI install, self-test and uninstall OK."
+
       - name: Portable zip
         shell: pwsh
         run: |
@@ -161,6 +188,7 @@ jobs:
           name: StarDesk-Windows
           path: |
             release/StarDesk-Setup-*.exe
+            release/StarDesk-*.msi
             release/StarDesk-Portable-*.zip
             release/SHA256SUMS.txt
           retention-days: 30
@@ -171,5 +199,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" release/StarDesk-Setup-*.exe release/StarDesk-Portable-*.zip release/SHA256SUMS.txt `
+          gh release create "${{ github.ref_name }}" release/StarDesk-Setup-*.exe release/StarDesk-*.msi release/StarDesk-Portable-*.zip release/SHA256SUMS.txt `
             --title "Star Desk ${{ github.ref_name }}" --notes "Windows installer (NSIS) and portable build. See README for offline installation."

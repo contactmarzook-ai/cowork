@@ -29,6 +29,7 @@ def main() -> int:
     a = ap.parse_args()
     if a.keygen:
         pem, pub = updates.generate_keypair()
+        Path(a.keygen).parent.mkdir(parents=True, exist_ok=True)
         Path(a.keygen + ".pem").write_text(pem, encoding="utf-8")
         Path(a.keygen + ".pub").write_text(pub + "\n", encoding="utf-8")
         print(f"Wrote {a.keygen}.pem (keep it secret) and {a.keygen}.pub:\n{pub}")

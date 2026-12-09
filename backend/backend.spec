@@ -84,6 +84,8 @@ hiddenimports += [
     # v2.2 projects, dictation, first run (SPEC §33)
     "core.projects", "core.dictation", "core.first_run", "tools.project_memory",
     "core.online", "core.oauth", "tools.web", "tools.connectors", "tools.helpers",
+    "core.policy", "core.updates", "quality", "quality.tasks", "quality.runner",
+    "cryptography.hazmat.primitives.asymmetric.ed25519", "cryptography.hazmat.primitives.serialization",
     "mcp.client.streamable_http", "mcp.shared._httpx_utils",
 ]
 if sys.platform == "win32":

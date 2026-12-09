@@ -6,6 +6,7 @@ import os
 import platform
 import asyncio
 import base64
+import json
 import secrets as pysecrets
 import threading
 import time
@@ -42,7 +43,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -521,6 +522,15 @@ class McpServerPatch(BaseModel):
 
 class McpTokenIn(BaseModel):
     token: str = Field(..., min_length=1, max_length=8000)
+
+
+class UpdateImportIn(BaseModel):
+    path: str
+
+
+class QualityRunIn(BaseModel):
+    tasks: Optional[list[str]] = None
+    categories: Optional[list[str]] = None
 
 
 class WebTestIn(BaseModel):
@@ -1375,6 +1385,119 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
             raise Conflict(f"Could not open {body.url}: {e.__class__.__name__}") from None
         return {"url": page["url"], "status": page["status"], "title": page["title"], "chars": len(page["text"]),
                 "excerpt": page["text"][:600]}
+
+    # ---------------- enterprise (SPEC §35) ----------------
+    @app.get("/api/policy")
+    def policy_state():
+        return c.settings.policy.public()
+
+    def _update_audit(summary: str, ok: bool = True, code: str | None = None) -> None:
+        c.agent.audit.record(tool="update", source="chat", llm_mode=None, model=None, tier=None,
+                             approval_status="approved", ok=ok, error_code=code, summary=summary[:200])
+
+    @app.get("/api/updates")
+    def updates_list():
+        from core import updates
+
+        return updates.listing(c.settings, VERSION)
+
+    @app.post("/api/updates/import")
+    def updates_import(body: UpdateImportIn):
+        from core import updates
+
+        try:
+            r = updates.import_package(Path(body.path), c.settings, VERSION)
+        except updates.UpdateRejected as e:
+            _update_audit(f"Update package refused: {e.message}", ok=False, code=e.code)
+            raise
+        _update_audit(f"Imported update {r['version']} ({'signed' if r['signed'] else 'unsigned'})")
+        return r
+
+    @app.post("/api/updates/{version}/install")
+    def updates_install(version: str):
+        from core import updates
+
+        r = updates.install(version, c.settings, VERSION)
+        _update_audit(f"Started the installer for version {r['version']}")
+        return r
+
+    quality_state: dict = {"running": False, "done": 0, "total": 0, "current": None, "report": None, "error": None,
+                           "cancel": threading.Event()}
+
+    def _quality_dir() -> Path:
+        d = data_dir() / "quality"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    @app.post("/api/quality/run", status_code=202)
+    def quality_run(body: QualityRunIn):
+        from quality import runner
+        from quality.tasks import TASKS
+
+        if quality_state["running"]:
+            raise Conflict("The quality test set is already running")
+        ids = body.tasks
+        cats = body.categories
+        picked = [t for t in TASKS if (not ids or t.id in ids) and (not cats or t.category in cats)]
+        if not picked:
+            raise ValidationFailed("No tasks match")
+        cancel = threading.Event()
+        quality_state.update(running=True, done=0, total=len(picked), current=None, error=None, cancel=cancel)
+
+        def progress(done: int, total: int, task_id: str | None) -> None:
+            quality_state.update(done=done, total=total, current=task_id)
+
+        def work() -> None:
+            try:
+                rep = runner.run_suite(c.agent, c.settings, ids=[t.id for t in picked],
+                                       model=llm_router.describe(c.settings, c.llama).get("model"),
+                                       release=VERSION, progress=progress, cancel=cancel)
+                runner.write_report(rep, _quality_dir() / "last")
+                quality_state["report"] = rep
+            except Exception as e:  # noqa: BLE001 - shown in the UI
+                log.exception("quality run failed")
+                quality_state["error"] = f"{e.__class__.__name__}: {e}"
+            finally:
+                quality_state.update(running=False, current=None)
+
+        threading.Thread(target=work, daemon=True, name="quality").start()
+        return quality_status()
+
+    @app.get("/api/quality/status")
+    def quality_status():
+        from quality.tasks import CATEGORIES, TASKS
+
+        rep = quality_state["report"]
+        if rep is None and (_quality_dir() / "last.json").exists():
+            try:
+                rep = quality_state["report"] = json.loads((_quality_dir() / "last.json").read_text("utf-8"))
+            except ValueError:
+                rep = None
+        return {"running": quality_state["running"], "done": quality_state["done"], "total": quality_state["total"],
+                "current": quality_state["current"], "error": quality_state["error"],
+                "tasks": len(TASKS), "categories": CATEGORIES,
+                "last": None if rep is None else {k: rep[k] for k in ("score", "passed", "ran", "model", "release",
+                                                                        "finished", "categories") if k in rep}}
+
+    @app.post("/api/quality/cancel")
+    def quality_cancel():
+        quality_state["cancel"].set()
+        return quality_status()
+
+    @app.get("/api/quality/report")
+    def quality_report(format: str = "json"):
+        p = _quality_dir() / ("last.html" if format == "html" else "last.json")
+        if not p.exists():
+            raise NotFound("No quality report yet")
+        if format == "html":
+            return Response(p.read_text("utf-8"), media_type="text/html")
+        return JSONResponse(json.loads(p.read_text("utf-8")))
+
+    @app.get("/api/models/recommendation")
+    def models_recommendation():
+        from quality import runner
+
+        return runner.recommend(runner.ram_gb())
 
     # ---------------- schedules (SPEC §20.1) ----------------
     @app.get("/api/schedules")

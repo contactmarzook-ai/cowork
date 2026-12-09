@@ -39,6 +39,8 @@ win:
   target:
     - target: nsis
       arch: [x64]
+    - target: msi
+      arch: [x64]
     - target: dir
       arch: [x64]
 nsis:
@@ -53,6 +55,18 @@ nsis:
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
   artifactName: StarDesk-Setup-${version}.${ext}
+# SPEC §35.1 — per-machine MSI for Intune / SCCM / Group Policy software installation:
+#   msiexec /i StarDesk-2.4.0.msi /qn /norestart
+msi:
+  oneClick: true
+  perMachine: true
+  runAfterFinish: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Star Desk
+  upgradeCode: 7c1f4e2a-5b8d-4f3e-9a61-2d0c8e5b7a14
+  artifactName: StarDesk-${version}.${ext}
 
-# No auto-update feed: the app is distributed as an installer / portable zip only.
+# No auto-update feed: the app is distributed as an installer / MSI / portable zip; offline updates are signed
+# .sdupdate packages (SPEC §35.3).
 publish: null

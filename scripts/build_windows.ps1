@@ -9,7 +9,7 @@
   4. Downloads + SHA-256-verifies the llama.cpp Windows release into resources\bin (if missing)
   5. Downloads the offline embedding model into resources\embeddings (v1.6 semantic search, if missing)
   6. Builds the PyInstaller --onedir backend and runs its --self-test
-  6. Builds the Electron/React frontend and packages the NSIS installer with electron-builder
+  6. Builds the Electron/React frontend and packages the NSIS installer and the per-machine MSI with electron-builder
   Output: release\StarDesk-Setup-<version>.exe and release\win-unpacked\ (portable folder)
 
 .EXAMPLE
@@ -158,7 +158,7 @@ try {
   Run "npm" @("ci", "--no-audit", "--no-fund")
   Run "npm" @("test")
   Run "npm" @("run", "build")
-  Step "Packaging NSIS installer (electron-builder)"
+  Step "Packaging NSIS installer + MSI (electron-builder)"
   if (-not $Sign) { $env:CSC_IDENTITY_AUTO_DISCOVERY = "false" }
   Run "npx" @("electron-builder", "--win", "--x64", "--config", "electron-builder.yml", "--publish", "never")
 } finally { Pop-Location }

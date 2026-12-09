@@ -91,6 +91,14 @@ def self_test() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="cowork-selftest-"))
     os.environ["COWORK_DATA_DIR"] = str(tmp / "appdata")  # snapshots etc. stay out of the real data folder
     try:
+        # this PC's Group Policy (SPEC §35.2) must parse cleanly; the checks below then run without it
+        from core import policy as _live_policy
+
+        _lp = _live_policy.load()
+        print(f"policy: {_lp.source or 'none'} locked={','.join(sorted(_lp.values))}", file=sys.stderr)
+        results["policy_live"] = "ok" if not _lp.problems else f"failed: {_lp.problems}"
+        os.environ.pop("COWORK_POLICY_FILE", None)
+        _live_policy.read_raw = lambda: ({}, None)  # the registry too
         from core.db import Database
         from core.settings import Settings
         from security.backup import BackupService
@@ -455,6 +463,37 @@ def self_test() -> int:
               and _online.outbound_check("PAN ABCPE1234F") and _online.outbound_check("budget") is None
               and _rc and _rc[0].remote)
         results["connected"] = "ok" if ok else f"failed: {_text!r}"
+        # enterprise (SPEC §35): a policy file locks settings; a signed update package round-trips; the quality set
+        from core import policy as _policy
+        from core import updates as _updates
+        from quality import runner as _qrunner  # noqa: F401
+        from quality import tasks as _qtasks
+
+        _ps2 = _Settings(tmp / "policy-settings.json")
+        _ps2.policy = _policy.parse({"AllowOnlineMode": 0, "AllowConnectedFeatures": 0}, "self-test")
+        try:
+            _ps2.update({"llm": {"mode": "cloud"}})
+            _locked = False
+        except _policy.PolicyLocked:
+            _locked = True
+        _pem, _pub = _updates.generate_keypair()
+        _exe = tmp / "StarDesk Setup 99.0.0.exe"
+        _exe.write_bytes(b"MZ self-test")
+        _pkg = _updates.build_package(_exe, "99.0.0", tmp / "st.sdupdate", _pem)
+
+        class _KS:
+            def get(self, k, d=None):
+                return [_pub] if k == "updates.public_keys" else d
+
+        _chk = _updates.check(_pkg, _KS(), "1.0.0").public()
+        ok = (_locked and _ps2.get("llm.mode") == "local" and _ps2.get("web.enabled") is False
+              and _chk["signed"] and _chk["version"] == "99.0.0")
+        results["policy_updates"] = "ok" if ok else f"failed: locked={_locked} {_chk}"
+        _qd = tmp / "quality"
+        for _t in _qtasks.TASKS:
+            _qtasks.build(_t, _qd / _t.id)
+        ok = len(_qtasks.TASKS) >= 50 and all(any((_qd / _t.id).iterdir()) or not _t.fixtures for _t in _qtasks.TASKS)
+        results["quality_set"] = "ok" if ok else "failed"
         # sandboxed code runner (SPEC §32): the frozen bundle runs itself in --run-script mode
         from tools import code_runner as _cr
 
@@ -518,6 +557,36 @@ def self_test() -> int:
     return 0 if all(v == "ok" for v in results.values()) else 1
 
 
+def run_quality(args) -> int:
+    """Run the quality test set against the configured model and write .json + .html reports."""
+    setup_logging(args.verbose)
+    from api.app import VERSION, Container
+    from llm import router as llm_router
+    from quality import runner
+
+    c = Container(start_llama=not args.no_llama)
+    try:
+        if not args.no_llama and c.settings.get("llm.mode") == "local":
+            for _ in range(600):  # the model can take a while to load
+                if c.llama.status().get("state") in ("ready", "error", "missing"):
+                    break
+                time.sleep(1)
+        ids = [x.strip() for x in (args.tasks or "").split(",") if x.strip()] or None
+        cats = [x.strip() for x in (args.categories or "").split(",") if x.strip()] or None
+
+        def progress(i: int, n: int, title: str) -> None:
+            print(f"[{i + 1}/{n}] {title}", file=sys.stderr, flush=True)
+
+        rep = runner.run_suite(c.agent, c.settings, ids=ids, categories=cats,
+                               model=llm_router.describe(c.settings, c.llama).get("model"), release=VERSION,
+                               progress=progress)
+        j, h = runner.write_report(rep, Path(args.out or "quality-report"))
+        print(f"Score {rep['score']}% ({rep['passed']}/{rep['ran']}). Reports: {j} {h}")
+        return 0
+    finally:
+        c.shutdown()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Star Desk backend")
     ap.add_argument("--host", default="127.0.0.1")
@@ -527,6 +596,10 @@ def main() -> int:
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--mcp-echo-server", action="store_true", help=argparse.SUPPRESS)  # self-test helper
     ap.add_argument("--run-script", help=argparse.SUPPRESS)  # the sandboxed code runner's child (SPEC §32.1)
+    ap.add_argument("--quality", action="store_true", help="Run the quality test set with the active model (SPEC §35.4)")
+    ap.add_argument("--tasks", help="--quality: comma-separated task ids")
+    ap.add_argument("--categories", help="--quality: comma-separated categories")
+    ap.add_argument("--out", help="--quality: report path without extension (default: quality-report)")
     args = ap.parse_args()
 
     if args.run_script:
@@ -541,6 +614,8 @@ def main() -> int:
         return 0
     if args.self_test:
         return self_test()
+    if args.quality:
+        return run_quality(args)
     if args.host not in ("127.0.0.1", "localhost"):
         print("Refusing to bind to a non-loopback address", file=sys.stderr)
         return 2
