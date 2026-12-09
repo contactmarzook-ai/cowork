@@ -178,7 +178,7 @@ def test_registry_policy_hkcu(monkeypatch):  # pragma: no cover - windows only
         winreg.SetValueEx(k, "WebAllowedDomains", 0, winreg.REG_MULTI_SZ, ["a.com", "b.com"])
         p = policy.load()
         assert p.values["code_runner.enabled"] is False and p.values["web.allowed_domains"] == ["a.com", "b.com"]
-        assert "HKEY_CURRENT_USER" in (p.source or "")
+        assert (p.source or "").startswith("HKCU\\")
     finally:
         winreg.CloseKey(k)
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, policy.REG_PATH)
