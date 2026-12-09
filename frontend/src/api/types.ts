@@ -13,6 +13,7 @@ export interface CoworkBridge {
   pickFiles(filters?: { name: string; extensions: string[] }[]): Promise<string[]>;
   revealInExplorer(p: string): Promise<void>;
   openPath(p: string): Promise<void>;
+  quitForUpdate?(): Promise<void>;
   getAppInfo(): Promise<{ version: string; isPackaged: boolean; userDataDir: string }>;
   restartBackend(): Promise<void>;
   onBackendStatus(cb: (s: BackendStatus) => void): () => void;
@@ -250,8 +251,9 @@ export interface Workspace {
   id: string;
   path: string;
   label: string;
-  kind: 'local' | 'onedrive' | string;
+  kind: 'local' | 'onedrive' | 'policy' | string;
   exists: boolean;
+  locked?: boolean;
 }
 
 export interface TreeNode {
@@ -265,6 +267,7 @@ export interface TreeNode {
 export type Provider = 'openai' | 'anthropic' | 'openrouter';
 
 export interface Settings {
+  policy?: PolicyState;
   schema_version?: number;
   onboarding_completed?: boolean;
   workspaces?: Workspace[];
@@ -860,4 +863,71 @@ export interface FlowApproval extends ApprovalPayload {
   message: string;
   /** the step's real arguments (``details`` is the human-readable description) */
   args: Record<string, unknown>;
+}
+
+// v2.4 enterprise (SPEC §35)
+export interface PolicyState {
+  active: boolean;
+  source: string | null;
+  values: Record<string, unknown>;
+  locked: string[];
+  folders: string[];
+  restrict_folders: boolean;
+  allowed_providers: string[] | null;
+  problems: string[];
+}
+
+export interface UpdatePackage {
+  version: string;
+  notes: string;
+  created: string | null;
+  installer: string;
+  signed: boolean;
+  signed_by: string | null;
+  path: string;
+  size: number;
+}
+
+export interface UpdateListing {
+  current: string;
+  folder: string | null;
+  imported: UpdatePackage[];
+  offered: UpdatePackage[];
+  problems: { path: string; error: string }[];
+  available: UpdatePackage | null;
+}
+
+export interface QualityCategoryScore {
+  label: string;
+  tasks: number;
+  passed: number;
+  score: number;
+}
+
+export interface QualityStatus {
+  running: boolean;
+  done: number;
+  total: number;
+  current: string | null;
+  error: string | null;
+  tasks: number;
+  categories: Record<string, string>;
+  report_path?: string | null;
+  last: {
+    score: number;
+    passed: number;
+    ran: number;
+    model: string | null;
+    release: string;
+    created?: string;
+    categories: Record<string, QualityCategoryScore>;
+  } | null;
+}
+
+export interface ModelRecommendation {
+  ram_gb: number;
+  model: { id: string; name: string; size_bytes: number; min_ram_gb?: number } | null;
+  fits: boolean;
+  note: string;
+  alternatives?: string[];
 }

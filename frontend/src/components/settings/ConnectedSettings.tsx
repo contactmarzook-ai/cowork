@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConnectedState, ConnectorId, DeviceCode, Settings } from '../../api/types';
 import { api, errMsg } from '../../api/client';
 import { useUi } from '../../state/ui';
+import { useApp } from '../../state/app';
+import { isLocked } from '../../state/enterprise';
+import { LockNote } from './EnterpriseSettings';
 import { badge, countdown, domainProblem, parseDomains, searchHostAllowed, searchUrlProblem, type ConnectedBadge } from '../../state/connected';
 
 type Patch = (p: unknown, msg?: string) => Promise<void> | void;
@@ -11,8 +14,14 @@ function Badge({ b }: { b: ConnectedBadge }) {
   return <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${tone}`}>{b.label}</span>;
 }
 
-function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return <input type="checkbox" className="h-4 w-4 accent-indigo-600" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} />;
+function Toggle({ label, checked, onChange, lockKey }: { label: string; checked: boolean; onChange: (v: boolean) => void; lockKey?: string }) {
+  const locked = useApp((s) => (lockKey ? isLocked(s.settings?.policy, lockKey) : false));
+  return (
+    <span className="flex shrink-0 items-center gap-2">
+      <LockNote show={locked} />
+      <input type="checkbox" className="h-4 w-4 accent-indigo-600" aria-label={label} checked={checked} disabled={locked} onChange={(e) => onChange(e.target.checked)} />
+    </span>
+  );
 }
 
 /** Device-code sign-in box: shows the code, the page to open and a countdown, and polls until done. */
@@ -108,7 +117,7 @@ function ConnectorBlock({ id, title, note, state, online, settings, patch, reloa
           {title} <Badge b={badge({ online, enabled: state.enabled, needsSignIn: true, signedIn })} />
           <span className="block text-xs font-normal text-slate-500">{note}</span>
         </span>
-        <Toggle label={`Use ${title}`} checked={state.enabled} onChange={async (v) => { await patch({ connectors: { [id]: { enabled: v } } }, v ? `${title} on` : `${title} off`); reload(); }} />
+        <Toggle label={`Use ${title}`} lockKey={`connectors.${id}.enabled`} checked={state.enabled} onChange={async (v) => { await patch({ connectors: { [id]: { enabled: v } } }, v ? `${title} on` : `${title} off`); reload(); }} />
       </div>
       {state.enabled && (
         <div className="mt-2 space-y-1.5 text-xs text-slate-600">
@@ -185,7 +194,7 @@ function WebBlock({ state, online, patch, reload }: { state: ConnectedState['web
             Read pages and search — only on the sites you list (intranet names work too). Page text is treated as data, never as instructions.
           </span>
         </span>
-        <Toggle label="Use web access" checked={state.enabled} onChange={async (v) => { await patch({ web: { enabled: v } }, v ? 'Web access on' : 'Web access off'); reload(); }} />
+        <Toggle label="Use web access" lockKey="web.enabled" checked={state.enabled} onChange={async (v) => { await patch({ web: { enabled: v } }, v ? 'Web access on' : 'Web access off'); reload(); }} />
       </div>
       {state.enabled && (
         <div className="mt-2 space-y-2 text-xs text-slate-600">
@@ -236,7 +245,7 @@ function HelpersBlock({ state, online, patch, reload }: { state: ConnectedState[
             Independent parts of a task (e.g. summarise 5 folders) run at the same time. Helpers can only read files; the assistant does any writing.
           </span>
         </span>
-        <Toggle label="Use parallel helpers" checked={state.enabled} onChange={async (v) => { await patch({ helpers: { enabled: v } }, v ? 'Parallel helpers on' : 'Parallel helpers off'); reload(); }} />
+        <Toggle label="Use parallel helpers" lockKey="helpers.enabled" checked={state.enabled} onChange={async (v) => { await patch({ helpers: { enabled: v } }, v ? 'Parallel helpers on' : 'Parallel helpers off'); reload(); }} />
       </div>
       {state.enabled && (
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">

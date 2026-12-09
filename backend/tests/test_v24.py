@@ -389,7 +389,8 @@ def test_api_quality_and_recommendation(client):
         if not st["running"]:
             break
         time.sleep(0.1)
-    assert st["error"] is None and st["last"]["ran"] == 2
+    assert st["error"] is None and st["last"]["ran"] == 2 and st["last"]["created"]
+    assert all("tasks" in v for v in st["last"]["categories"].values())
     rep = client.get("/api/quality/report").json()
     assert len(rep["results"]) == 2
     assert "Star Desk quality report" in client.get("/api/quality/report?format=html").text

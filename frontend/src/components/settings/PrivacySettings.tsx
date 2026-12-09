@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { PiiMode, Settings } from '../../api/types';
+import { isLocked } from '../../state/enterprise';
 
 const MODES: { id: PiiMode; title: string; note: string }[] = [
   { id: 'warn', title: 'Ask me', note: 'Pause and show what was found before sending. Tool results are masked.' },
@@ -35,6 +36,7 @@ export function PrivacySettings({ settings, patch }: { settings: Settings; patch
               name="pii-mode"
               className="mt-1 accent-indigo-600"
               checked={pii.mode === m.id}
+              disabled={isLocked(settings.policy, 'pii.mode')}
               onChange={() => void patch({ pii: { mode: m.id } }, 'Privacy setting saved')}
             />
             <span>

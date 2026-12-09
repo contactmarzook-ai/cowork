@@ -1,5 +1,10 @@
 import { readSse } from './sse';
 import type {
+  ModelRecommendation,
+  PolicyState,
+  QualityStatus,
+  UpdateListing,
+  UpdatePackage,
   FirstRunState,
   FirstTask,
   MemorySuggestion,
@@ -322,6 +327,17 @@ export const api = {
   testWeb: (url: string) =>
     request<{ url: string; status: number; title: string; chars: number; excerpt: string }>('POST', '/api/connected/web/test', { url }),
 
+  // v2.4 enterprise (SPEC §35)
+  policy: () => request<PolicyState>('GET', '/api/policy'),
+  updates: () => request<UpdateListing>('GET', '/api/updates'),
+  importUpdate: (path: string) => request<UpdatePackage>('POST', '/api/updates/import', { path }),
+  installUpdate: (version: string) =>
+    request<{ version: string; command: string[]; launched: boolean }>('POST', `/api/updates/${encodeURIComponent(version)}/install`),
+  qualityStatus: () => request<QualityStatus>('GET', '/api/quality/status'),
+  runQuality: (categories?: string[]) => request<QualityStatus>('POST', '/api/quality/run', { categories: categories?.length ? categories : null }),
+  cancelQuality: () => request<QualityStatus>('POST', '/api/quality/cancel'),
+  modelRecommendation: () => request<ModelRecommendation>('GET', '/api/models/recommendation'),
+
   // skills / playbooks (v1.1)
   skills: () => request<Skill[]>('GET', '/api/skills'),
   skill: (id: string) => request<Skill>('GET', `/api/skills/${encodeURIComponent(id)}`),
@@ -479,6 +495,9 @@ export const native = {
     if (window.cowork) return window.cowork.pickFiles(filters);
     const p = window.prompt('File path:');
     return p ? [p] : [];
+  },
+  quitForUpdate() {
+    void window.cowork?.quitForUpdate?.();
   },
   openPath(p: string) {
     void window.cowork?.openPath(p);

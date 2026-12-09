@@ -181,6 +181,30 @@ Star Desk now opens with a small startup screen straight away instead of an empt
 |---|---|---|---|
 | ![](docs/screenshots/90-splash.png) | ![](docs/screenshots/90-splash-dark.png) | ![](docs/screenshots/91-splash-slow.png) | ![](docs/screenshots/92-splash-error-dark.png) |
 
+### For IT: MSI, Group Policy, signed offline updates and a quality score (v2.4)
+
+- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.4.0.msi /qn`.
+- **Group Policy templates** (`deploy/policy/StarDesk.admx` + `.adml`). IT can:
+  - lock online mode off, or allow only some providers;
+  - push approved folders, and allow only those;
+  - require approval for every edit and fix the privacy guard;
+  - turn the code runner, connected features, remote plug-ins and parallel helpers off;
+  - set the Microsoft 365 and Google app IDs.
+
+  Locked settings show **🔒 Set by your organisation**.
+- **Signed offline updates.** IT builds a `.sdupdate` package with `scripts/make_update_package.py` and shares it on a
+  folder. Star Desk checks the Ed25519 signature and the checksums, then offers **Install** in Settings → Updates. It
+  never downloads anything.
+- **Quality test set.** 53 everyday tasks run with the active model and are scored automatically: Excel, Word, PDF,
+  PowerPoint, files, analysis, review and writing. Run it from Settings → Diagnostics or with
+  `cowork-backend.exe --quality`. Settings → Local models also recommends a model for the PC's memory.
+
+See [docs/deployment.md](docs/deployment.md).
+
+| Managed by your organisation | Updates | Quality test set (dark) | Model recommendation |
+|---|---|---|---|
+| ![](docs/screenshots/150-policy.png) | ![](docs/screenshots/151-updates.png) | ![](docs/screenshots/152-quality-dark.png) | ![](docs/screenshots/153-recommendation.png) |
+
 ### Opt-in connected features: web, Microsoft 365, Google Drive, remote plug-ins, parallel helpers (v2.3)
 
 Star Desk stays offline by default. In **online mode** you can switch on, one by one, in Settings → **Connected (online)**:
@@ -295,6 +319,7 @@ backend/            Python 3.11 sidecar
   security/         sandbox.py · backup.py (undo) · secrets.py (DPAPI)
   core/             settings, paths, db, errors · skills.py (playbooks) · memory.py (workspace notes)
                     scheduler.py · hot_folders.py (v1.8 watch folders) · packs.py (v1.8 .stardesk-pack)
+  quality/          v2.4 quality test set: tasks.py (53 tasks + fixtures) · runner.py (scoring, reports, model advice)
   skills_builtin/   the 5 built-in skills (copied to %APPDATA%\StarDesk\skills on first start)
   tests/            pytest suite (335 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
@@ -303,9 +328,11 @@ frontend/           Electron + React + TypeScript + Tailwind (Vite)
   src/              UI: onboarding, 3 panes, approval modal, settings, skills, memory, light/dark theme (theme.ts + theme.css); QuickPrompt.tsx + Pill.tsx (quick.html, pill.html)
   electron-builder.yml, build/installer.nsh · build/icon.{svg,png,ico} + tray icons (rendered by scripts/make_icons.py)
 scripts/            build_windows.ps1 (one-command build) · smoke_test.py (real-model e2e) · record_demo.mjs + demo_fixtures.py
+                    make_update_package.py (v2.4 signed .sdupdate packages)
+deploy/policy/      v2.4 Group Policy templates (StarDesk.admx + en-US/StarDesk.adml); see docs/deployment.md
 demo/               stardesk-demo.mp4 (1080p) · stardesk-demo.gif
 resources/bin/      llama-server.exe + DLLs (downloaded at build time)
-.github/workflows/  CI: tests, Windows installer, silent install, real-model smoke test
+.github/workflows/  CI: tests, Windows installer + MSI, silent installs, real-model smoke test
 ```
 
 ## Development

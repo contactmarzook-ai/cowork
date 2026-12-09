@@ -405,6 +405,10 @@ function registerIpc(): void {
   ipcMain.handle('cowork:revealInExplorer', (_e, p: string) => {
     if (typeof p === 'string' && p) shell.showItemInFolder(p);
   });
+  ipcMain.handle('cowork:quitForUpdate', () => {
+    quitting = true;
+    setTimeout(() => app.quit(), 300);
+  });
   ipcMain.handle('cowork:openPath', async (_e, p: string) => {
     if (typeof p === 'string' && p) await shell.openPath(p);
   });

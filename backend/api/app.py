@@ -1476,8 +1476,9 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         return {"running": quality_state["running"], "done": quality_state["done"], "total": quality_state["total"],
                 "current": quality_state["current"], "error": quality_state["error"],
                 "tasks": len(TASKS), "categories": CATEGORIES,
+                "report_path": str(_quality_dir() / "last.html") if (_quality_dir() / "last.html").exists() else None,
                 "last": None if rep is None else {k: rep[k] for k in ("score", "passed", "ran", "model", "release",
-                                                                        "finished", "categories") if k in rep}}
+                                                                        "created", "categories") if k in rep}}
 
     @app.post("/api/quality/cancel")
     def quality_cancel():

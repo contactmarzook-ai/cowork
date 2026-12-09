@@ -17,6 +17,8 @@ const api = {
     ipcRenderer.invoke('cowork:pickFiles', filters),
   revealInExplorer: (p: string): Promise<void> => ipcRenderer.invoke('cowork:revealInExplorer', p),
   openPath: (p: string): Promise<void> => ipcRenderer.invoke('cowork:openPath', p),
+  // v2.4 (SPEC §35.3): the update installer is running — close everything so it can replace the files
+  quitForUpdate: (): Promise<void> => ipcRenderer.invoke('cowork:quitForUpdate'),
   getAppInfo: (): Promise<{ version: string; isPackaged: boolean; userDataDir: string }> =>
     ipcRenderer.invoke('cowork:getAppInfo'),
   restartBackend: (): Promise<void> => ipcRenderer.invoke('cowork:restartBackend'),

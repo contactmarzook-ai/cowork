@@ -17,6 +17,8 @@ import { RolePacks } from './RolePacks';
 import { AuditLogSettings } from './AuditLogSettings';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
 import { MeetingSettings } from './MeetingSettings';
+import { LockNote, ModelRecommendationLine, PolicyBanner, QualitySettings, UpdatesSettings } from './EnterpriseSettings';
+import { isLocked } from '../../state/enterprise';
 import { CODE_RUNNER_DEFAULTS, codeLimitError } from '../../state/code';
 import { ThemePicker } from '../layout/ThemeToggle';
 
@@ -111,11 +113,13 @@ function CodeRunnerSettings({ settings, patch }: { settings: Settings; patch: (p
             In a locked-down process: no internet, reads only your approved folders, writes only to a new output folder. The code is shown in the step and kept in the audit log.
           </span>
         </span>
+        <LockNote show={isLocked(settings.policy, 'code_runner.enabled')} />
         <input
           type="checkbox"
           className="h-4 w-4 accent-indigo-600"
           aria-label="Let the assistant run Python"
           checked={c.enabled}
+          disabled={isLocked(settings.policy, 'code_runner.enabled')}
           onChange={(e) => void patch({ code_runner: { enabled: e.target.checked } }, e.target.checked ? 'Code runner on' : 'Code runner off')}
         />
       </label>
@@ -266,6 +270,7 @@ export function SettingsDrawer() {
   };
 
   const mode = settings?.llm.mode ?? 'local';
+  const pol = settings?.policy;
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-black/40" onClick={() => setOpen(false)}>
@@ -281,6 +286,7 @@ export function SettingsDrawer() {
             <div className="p-5 text-sm text-slate-500">Loading…</div>
           ) : (
             <>
+              <PolicyBanner policy={pol} />
               <Section title="Appearance">
                 <div className="flex items-center justify-between gap-3 text-sm text-slate-700">
                   <span>Theme</span>
@@ -289,6 +295,7 @@ export function SettingsDrawer() {
               </Section>
 
               <Section title="AI mode">
+                <LockNote show={isLocked(pol, 'llm.mode')} className="mb-2" />
                 <div className="flex gap-2">
                   {(['local', 'cloud'] as const).map((m) => (
                     <label
@@ -297,7 +304,7 @@ export function SettingsDrawer() {
                         mode === m ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200'
                       }`}
                     >
-                      <input type="radio" name="mode" className="accent-indigo-600" checked={mode === m} onChange={() => patch({ llm: { mode: m } }, `Switched to ${m === 'local' ? 'Offline' : 'Online'} mode`)} />
+                      <input type="radio" name="mode" className="accent-indigo-600" checked={mode === m} disabled={isLocked(pol, 'llm.mode')} onChange={() => patch({ llm: { mode: m } }, `Switched to ${m === 'local' ? 'Offline' : 'Online'} mode`)} />
                       {m === 'local' ? '🔒 Offline (local model)' : '🌐 Online API'}
                     </label>
                   ))}
@@ -325,6 +332,7 @@ export function SettingsDrawer() {
               </Section>
 
               <Section title="Local models">
+                <ModelRecommendationLine />
                 <IdleUnload settings={settings} patch={patch} />
                 <ModelManager />
                 <div className="mt-4 border-t border-slate-100 pt-3">
@@ -357,19 +365,24 @@ export function SettingsDrawer() {
                 <ul className="mb-2 space-y-1">
                   {workspaces.map((w) => (
                     <li key={w.id} className="flex items-center gap-2 rounded-md border border-slate-200 px-2.5 py-1.5 text-sm">
-                      <span>{w.kind === 'onedrive' ? '☁️' : '🗂️'}</span>
+                      <span>{w.kind === 'onedrive' ? '☁️' : w.kind === 'policy' ? '🏢' : '🗂️'}</span>
                       <span className="min-w-0 flex-1 truncate" title={w.path}>
                         {w.path}
                       </span>
-                      <button className="btn-ghost !px-1.5 !py-0.5 text-xs text-red-600" onClick={() => removeFolder(w.id)}>
-                        Remove
-                      </button>
+                      {w.locked ? (
+                        <LockNote show />
+                      ) : (
+                        <button className="btn-ghost !px-1.5 !py-0.5 text-xs text-red-600" onClick={() => removeFolder(w.id)}>
+                          Remove
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
                 <button className="btn-secondary !py-1 text-xs" onClick={addFolder}>
                   + Add folder…
                 </button>
+                {pol?.restrict_folders && <p className="mt-1 text-[11px] text-amber-700">Your organisation allows only folders inside the ones marked 🏢.</p>}
               </Section>
 
               <Section title="Semantic search">
@@ -435,13 +448,15 @@ export function SettingsDrawer() {
               <Section title="Safety">
                 <label className="flex items-center justify-between gap-3 py-1 text-sm">
                   <span>
-                    Ask before creating or editing files <span className="text-xs text-slate-400">(Tier 2)</span>
+                    Ask before creating or editing files <span className="text-xs text-slate-400">(Tier 2)</span>{' '}
+                    <LockNote show={isLocked(pol, 'hitl.tier2_requires_approval')} />
                     <span className="block text-xs text-slate-500">Off: edits run automatically but are always backed up for Undo.</span>
                   </span>
                   <input
                     type="checkbox"
                     className="h-4 w-4 accent-indigo-600"
                     checked={settings.hitl.tier2_requires_approval}
+                    disabled={isLocked(pol, 'hitl.tier2_requires_approval')}
                     onChange={(e) => patch({ hitl: { tier2_requires_approval: e.target.checked } })}
                   />
                 </label>
@@ -466,8 +481,16 @@ export function SettingsDrawer() {
                 <AuditLogSettings settings={settings} patch={patch} />
               </Section>
 
+              <Section title="Updates">
+                <UpdatesSettings />
+              </Section>
+
               <Section title="Diagnostics & Repair">
                 <DiagnosticsSettings />
+                <div className="mt-4 border-t border-slate-100 pt-3">
+                  <h4 className="mb-2 text-xs font-semibold text-slate-700">Quality test set</h4>
+                  <QualitySettings />
+                </div>
               </Section>
             </>
           )}

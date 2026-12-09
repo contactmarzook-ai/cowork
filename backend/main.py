@@ -97,8 +97,10 @@ def self_test() -> int:
         _lp = _live_policy.load()
         print(f"policy: {_lp.source or 'none'} locked={','.join(sorted(_lp.values))}", file=sys.stderr)
         results["policy_live"] = "ok" if not _lp.problems else f"failed: {_lp.problems}"
-        os.environ.pop("COWORK_POLICY_FILE", None)
-        _live_policy.read_raw = lambda: ({}, None)  # the registry too
+        _empty_policy = tmp / "no-policy.json"
+        _empty_policy.write_text("{}", encoding="utf-8")
+        _saved_policy_env = os.environ.get("COWORK_POLICY_FILE")
+        os.environ["COWORK_POLICY_FILE"] = str(_empty_policy)  # an empty policy file also hides the registry
         from core.db import Database
         from core.settings import Settings
         from security.backup import BackupService
@@ -553,6 +555,12 @@ def self_test() -> int:
         import traceback
 
         results["error"] = f"{e.__class__.__name__}: {e}\n{traceback.format_exc()}"
+    finally:
+        if "_saved_policy_env" in locals():
+            if _saved_policy_env is None:
+                os.environ.pop("COWORK_POLICY_FILE", None)
+            else:
+                os.environ["COWORK_POLICY_FILE"] = _saved_policy_env
     print(json.dumps(results, indent=2))
     return 0 if all(v == "ok" for v in results.values()) else 1
 
