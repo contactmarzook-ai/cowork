@@ -437,6 +437,24 @@ def self_test() -> int:
               and {"Sales Q3 2026.xlsx", "Team meeting notes.txt", "Supplier agreement.docx"} <= set(_smp["files"])
               and _dict.EXT_FOR["audio/webm"] == ".webm")
         results["projects_first_run"] = "ok" if ok else f"failed: {_smp}"
+        # connected features (SPEC §34): off by default / offline-gated, web text extraction, outbound guard,
+        # remote MCP config parsing — no network
+        from core import online as _online
+        from core.settings import Settings as _Settings
+        from tools import connectors as _conn  # noqa: F401
+        from tools import helpers as _helpers
+        from tools import mcp_client as _mcpc
+        from tools import web as _web
+
+        _cs = _Settings(tmp / "connected.json")
+        _off = not _online.feature_on("web", _cs) and not _helpers.enabled(_cs)
+        _cs.update({"llm": {"mode": "cloud"}, "web": {"enabled": True}})
+        _title, _text, _ = _web.html_to_text("<title>T</title><script>x()</script><p>Hello <b>world</b></p>")
+        _rc, _ = _mcpc.parse_config('{"servers": [{"id": "r", "transport": "http", "url": "https://mcp.example/mcp"}]}')
+        ok = (_off and _online.feature_on("web", _cs) and _title == "T" and _text == "Hello world"
+              and _online.outbound_check("PAN ABCPE1234F") and _online.outbound_check("budget") is None
+              and _rc and _rc[0].remote)
+        results["connected"] = "ok" if ok else f"failed: {_text!r}"
         # sandboxed code runner (SPEC §32): the frozen bundle runs itself in --run-script mode
         from tools import code_runner as _cr
 

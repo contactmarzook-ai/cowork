@@ -181,6 +181,23 @@ Star Desk now opens with a small startup screen straight away instead of an empt
 |---|---|---|---|
 | ![](docs/screenshots/90-splash.png) | ![](docs/screenshots/90-splash-dark.png) | ![](docs/screenshots/91-splash-slow.png) | ![](docs/screenshots/92-splash-error-dark.png) |
 
+### Opt-in connected features: web, Microsoft 365, Google Drive, remote plug-ins, parallel helpers (v2.3)
+
+Star Desk stays offline by default. In **online mode** you can switch on, one by one, in Settings → **Connected (online)**:
+
+- **Web access**, only for the sites you list (intranet names work too), with an optional search page. Pages are read as data, never as instructions.
+- **Microsoft 365**: SharePoint and OneDrive files, Outlook 365 mail and Teams channels. Posting to Teams always asks first.
+- **Google Drive**: find files and save copies. Google Docs, Sheets and Slides arrive as Office files, and Undo removes the copy.
+- **Remote plug-in (MCP) servers** over HTTPS, with a saved token or a sign-in.
+
+You sign in with a one-time code in your browser. Tokens are stored encrypted (DPAPI), and IT sets the app's client IDs. Whatever these features send passes the privacy guard: PAN, Aadhaar, card and bank numbers never leave the PC through them.
+
+**Parallel helpers** split independent work across helpers that run at the same time, for example *"summarise each branch's invoices"*. Helpers can only read files. Offline, they run when there is enough memory for extra AI-engine slots.
+
+| Connected settings | Web answer | Parallel helpers (dark) | Remote plug-in |
+|---|---|---|---|
+| ![](docs/screenshots/140-connected.png) | ![](docs/screenshots/141-web-answer.png) | ![](docs/screenshots/142-helpers-dark.png) | ![](docs/screenshots/143-remote-mcp.png) |
+
 ### Projects, voice dictation and a guided first task (v2.2)
 
 **Projects.** Group chats under a project with its own instructions (*"use INR with the Indian number format"*), reference files and a large memory. Star Desk may *suggest* something to remember — *"The weekly close report goes to Anita every Monday"* — but nothing is saved until you click **Save** (or edit it first, or dismiss it).

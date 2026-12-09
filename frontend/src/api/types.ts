@@ -132,12 +132,48 @@ export interface McpServer {
   id: string;
   name: string;
   enabled: boolean;
-  state: 'stopped' | 'starting' | 'ready' | 'error';
+  state: 'stopped' | 'starting' | 'ready' | 'error' | 'offline';
   error: string | null;
   stderr_tail: string[];
   tools: McpTool[];
   /** v2.1: its processes run in a locked-down Windows Job Object (SPEC §32.2) */
   isolated?: boolean;
+  /** v2.3: remote server over HTTP (online mode only) and its sign-in (SPEC §34.4) */
+  remote?: boolean;
+  auth?: 'none' | 'bearer' | 'oauth';
+  signed_in?: boolean | null;
+}
+
+/** v2.3 connected features (SPEC §34) */
+export type ConnectorId = 'm365' | 'google';
+export interface ConnectorState {
+  enabled: boolean;
+  has_client_id: boolean;
+  active: boolean;
+  status: 'signed_in' | 'signed_out' | 'pending';
+  account?: string | null;
+}
+export interface ConnectedState {
+  online: boolean;
+  reason: string | null;
+  web: { enabled: boolean; allowed_domains: string[]; search_url: string; max_kb: number; active: boolean };
+  connectors: Record<ConnectorId, ConnectorState>;
+  helpers: { enabled: boolean; max_parallel: number; local_slots: number; available: boolean; parallel: number; local_slots_now: number };
+}
+export interface DeviceCode {
+  provider: string;
+  user_code: string;
+  verification_uri: string;
+  message?: string | null;
+  expires_in: number;
+  interval: number;
+}
+export interface SignInPoll {
+  provider: string;
+  status: 'pending' | 'signed_in' | 'signed_out' | 'expired' | 'denied';
+  account?: string | null;
+  error?: string;
+  interval?: number;
 }
 
 export interface McpOverview {
@@ -247,6 +283,10 @@ export interface Settings {
   hitl: { tier2_requires_approval: boolean; tier3_requires_approval: boolean };
   code_runner?: { enabled: boolean; timeout_seconds: number; memory_mb: number };
   dictation?: { language: string };
+  /** v2.3 connected features (SPEC §34): all off by default, online mode only */
+  web?: { enabled: boolean; allowed_domains: string[]; search_url: string; max_kb: number };
+  connectors?: { m365?: { enabled: boolean; client_id: string; tenant: string }; google?: { enabled: boolean; client_id: string; client_secret: string } };
+  helpers?: { enabled: boolean; max_parallel: number; local_slots: number };
   agent?: { plan_mode: 'auto' | 'always' | 'off'; preview_plan: 'risky' | 'always' | 'off'; escalate_to_cloud: boolean };
   /** cloud-mode sensitive data guard (v1.7, SPEC §22.1) */
   pii?: { mode: PiiMode; contacts: boolean; allowed_email_domains: string[] };

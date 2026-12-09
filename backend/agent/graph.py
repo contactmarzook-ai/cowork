@@ -78,6 +78,16 @@ GROUP_KEYWORDS: dict[str, tuple[str, str]] = {
     "calendar": (r"calendar|invite|appointment|meetings? (today|tomorrow|this|next)|my meetings|book a meeting|"
                  r"schedule a meeting|set up a meeting",
                  r"meeting(?!\s*(notes|minutes))|agenda|\bevents?\b|availability|free slot|this week|next week"),
+    # v2.3 connected groups (SPEC §34.7): only present when switched on, so default selection is unchanged
+    "web": (r"https?://|\bwebsite|web ?page|\bintranet|search the web|\bonline\b|\bgoogle (it|for)\b|\burl\b",
+            r"\bweb\b|internet|latest news|look (it )?up online|\bsite\b"),
+    "m365": (r"sharepoint|onedrive|office ?365|microsoft ?365|\bm365\b|outlook ?365", r"\bcloud files?\b|teams? site"),
+    "teams": (r"\bteams\b (channel|chat|message|post)|post (it |this )?(to|in|on) teams|teams channel",
+              r"\bchannel\b"),
+    "gdrive": (r"google drive|\bgdrive\b|google docs?|google sheets?|google slides", r"\bdrive\b"),
+    "helpers": (r"\bin parallel\b|at the same time|each of (these|the|my) (\d+ )?(folders|files|documents|reports)|"
+                r"for each (folder|file|document|report)",
+                r"\b(\d|two|three|four|five|six) (folders|reports|documents|files)\b|separately"),
 }
 EXT_GROUPS: dict[str, str] = {
     **{e: "excel" for e in (".xlsx", ".xlsm", ".xls", ".csv", ".tsv")},

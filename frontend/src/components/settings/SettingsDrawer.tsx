@@ -12,6 +12,7 @@ import { BrandKitSettings } from './BrandKitSettings';
 import { SearchSettings } from './SearchSettings';
 import { McpSettings } from './McpSettings';
 import { PrivacySettings } from './PrivacySettings';
+import { ConnectedSettings } from './ConnectedSettings';
 import { RolePacks } from './RolePacks';
 import { AuditLogSettings } from './AuditLogSettings';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
@@ -317,6 +318,10 @@ export function SettingsDrawer() {
 
               <Section title="Privacy (online mode)">
                 <PrivacySettings settings={settings} patch={patch} />
+              </Section>
+
+              <Section title="Connected (online)">
+                <ConnectedSettings settings={settings} patch={patch} />
               </Section>
 
               <Section title="Local models">

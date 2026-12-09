@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from agent.service import AgentService, sse
 from core.db import Database
-from core.errors import CoworkError, NotFound, ValidationFailed
+from core.errors import Conflict, CoworkError, NotFound, ValidationFailed
 from core.memory import MemoryStore
 from core import brand as brand_mod
 from core.notify import NotificationHub
@@ -42,7 +42,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -74,6 +74,12 @@ class Container:
                                     workspace_key=self._workspace_key)
         self.llama = LlamaManager(self.settings)
         self.models = ModelManager(self.settings, self.llama)
+        # v2.3 connected features (SPEC §34): tools read the live settings / llama slots through these modules
+        from core import online as online_mod
+        from tools import helpers as helpers_mod
+
+        online_mod.set_settings(self.settings)
+        helpers_mod.set_llama(self.llama)
         load_all_tools()
         outlook_mod.BRIDGE.enabled = bool(self.settings.get("outlook.enabled", True)) and \
             self.settings.get("outlook_choice") != "skipped"
@@ -513,6 +519,14 @@ class McpServerPatch(BaseModel):
     enabled: bool
 
 
+class McpTokenIn(BaseModel):
+    token: str = Field(..., min_length=1, max_length=8000)
+
+
+class WebTestIn(BaseModel):
+    url: str = Field(..., min_length=1, max_length=2000)
+
+
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
@@ -888,11 +902,18 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     def patch_settings(patch: dict[str, Any]):
         before_local = c.settings.get("llm.local")
         before_mode = c.settings.get("llm.mode")
+        before_helpers = c.settings.get("helpers")
         c.settings.update(patch)
         if "outlook" in patch and isinstance(patch["outlook"], dict) and "enabled" in patch["outlook"]:
             outlook_mod.BRIDGE.enabled = bool(patch["outlook"]["enabled"])
             if patch["outlook"]["enabled"]:
                 c.settings.update({"outlook_choice": "connected"})
+        if before_mode != c.settings.get("llm.mode"):
+            c.mcp.refresh_online()  # remote MCP servers run only in online mode (SPEC §34.4)
+        slot_keys = (lambda h: (bool((h or {}).get("enabled")), (h or {}).get("local_slots")))
+        if slot_keys(before_helpers) != slot_keys(c.settings.get("helpers")) and \
+                c.settings.get("llm.mode") == "local" and c.llama.state in ("ready", "starting"):
+            c.llama.restart_async()  # new llama-server --parallel slot count (SPEC §34.6)
         after_local = c.settings.get("llm.local")
         # the idle-unload timer (SPEC §27.3) is read live: changing it alone must not restart the engine
         strip = (lambda d: {k: v for k, v in (d or {}).items() if k != "idle_unload_minutes"})
@@ -1271,6 +1292,89 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     @app.post("/api/mcp/servers/{sid}/restart")
     def mcp_restart(sid: str):
         return c.mcp.restart(sid)
+
+    @app.put("/api/mcp/servers/{sid}/token")
+    def mcp_set_token(sid: str, body: McpTokenIn):
+        st = c.mcp._get(sid)
+        if not st.config.remote or st.config.auth != "bearer":
+            raise ValidationFailed("Only remote servers with \"auth\": \"bearer\" take a saved token")
+        c.settings.set_secret(f"mcp_token:{sid}", body.token.strip())
+        c.agent.audit.record(tool="connector_sign_in", source="chat", tier=1, summary=f"Saved a token for {sid}")
+        return c.mcp.restart(sid)
+
+    @app.delete("/api/mcp/servers/{sid}/token")
+    def mcp_delete_token(sid: str):
+        c.mcp._get(sid)
+        c.settings.set_secret(f"mcp_token:{sid}", None)
+        return c.mcp.restart(sid)
+
+    # ---------------- connected features (SPEC §34) ----------------
+    def _connected_state() -> dict:
+        from core import oauth, online
+        from tools import helpers
+
+        on = online.online(c.settings)
+
+        def conn(name: str) -> dict:
+            cfg = c.settings.get(f"connectors.{name}") or {}
+            return {"enabled": bool(cfg.get("enabled")), "has_client_id": bool(cfg.get("client_id")),
+                    "active": online.feature_on(name, c.settings), **oauth.status(c.settings, name)}
+
+        return {"online": on,
+                "reason": None if on else "Connected features work only in online mode (Settings → AI model).",
+                "web": {**(c.settings.get("web") or {}), "active": online.feature_on("web", c.settings)},
+                "connectors": {"m365": conn("m365"), "google": conn("google")},
+                "helpers": {**(c.settings.get("helpers") or {}), "available": helpers.enabled(c.settings),
+                            "parallel": helpers.parallel_limit(c.settings), "local_slots_now": c.llama.slots}}
+
+    @app.get("/api/connected")
+    def connected_state():
+        return _connected_state()
+
+    @app.post("/api/connectors/{provider}/sign-in")
+    def connector_sign_in(provider: str):
+        from core import oauth
+
+        return oauth.start(c.settings, provider)
+
+    @app.post("/api/connectors/{provider}/sign-in/poll")
+    def connector_sign_in_poll(provider: str):
+        from core import oauth
+
+        res = oauth.poll(c.settings, provider)
+        if res.get("status") == "signed_in":
+            c.agent.audit.record(tool="connector_sign_in", source="chat", tier=1,
+                                 summary=f"Signed in to {provider}" + (f" as {res['account']}" if res.get("account") else ""))
+            if provider.startswith("mcp:"):
+                c.mcp.restart(provider[4:])
+        return res
+
+    @app.delete("/api/connectors/{provider}/sign-in")
+    def connector_sign_out(provider: str):
+        from core import oauth
+
+        res = oauth.sign_out(c.settings, provider)
+        c.agent.audit.record(tool="connector_sign_in", source="chat", tier=1, summary=f"Signed out of {provider}")
+        if provider.startswith("mcp:") and provider[4:] in c.mcp.servers:
+            c.mcp.restart(provider[4:])
+        return res
+
+    @app.post("/api/connected/web/test")
+    def web_test(body: WebTestIn):
+        from core import online
+        from tools import web
+
+        online.require_online(c.settings, "Web access")
+        if not c.settings.get("web.enabled"):
+            raise ValidationFailed("Turn on web access first")
+        try:
+            page = web.fetch(c.settings, body.url)
+        except ValueError as e:
+            raise ValidationFailed(str(e)) from None
+        except Exception as e:
+            raise Conflict(f"Could not open {body.url}: {e.__class__.__name__}") from None
+        return {"url": page["url"], "status": page["status"], "title": page["title"], "chars": len(page["text"]),
+                "excerpt": page["text"][:600]}
 
     # ---------------- schedules (SPEC §20.1) ----------------
     @app.get("/api/schedules")

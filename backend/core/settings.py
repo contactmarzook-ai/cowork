@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import json
 import os
 import threading
@@ -68,8 +69,61 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # v2.2 (SPEC §33): dictation language ("" = detect); first-run sample workspace state
     "dictation": {"language": ""},
     "first_run": {"sample_path": None, "dismissed": False},
+    # v2.3 (SPEC §34): connected features — all off by default and online mode only
+    "web": {"enabled": False, "allowed_domains": [], "search_url": "", "max_kb": 2048},
+    "connectors": {"m365": {"enabled": False, "client_id": "", "tenant": "organizations"},
+                   "google": {"enabled": False, "client_id": "", "client_secret": ""}},
+    "helpers": {"enabled": False, "max_parallel": 4, "local_slots": 0},
     "brand": {"word_template_path": None, "ppt_template_path": None, "logo_path": None, "email_signature": None},
 }
+
+
+_DOMAIN_RE = re.compile(r"^(\*\.)?[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))*$")
+
+
+def _check_connected(patch: dict) -> None:
+    """Validate the v2.3 connected-feature settings (SPEC §34)."""
+    web = patch.get("web")
+    if isinstance(web, dict):
+        if "allowed_domains" in web:
+            doms = web["allowed_domains"]
+            if not isinstance(doms, list) or len(doms) > 200:
+                raise ValidationFailed("web.allowed_domains must be a list (at most 200)")
+            clean = []
+            for d in doms:
+                d = str(d).strip().lower().rstrip(".")
+                if d.startswith(("http://", "https://")):
+                    d = d.split("://", 1)[1].split("/", 1)[0]
+                d = d.split(":", 1)[0]
+                if not d:
+                    continue
+                if not _DOMAIN_RE.match(d):
+                    raise ValidationFailed(f"'{d}' is not a domain name")
+                clean.append(d[2:] if d.startswith("*.") else d)
+            web["allowed_domains"] = sorted(set(clean))
+        url = web.get("search_url")
+        if url and (not str(url).lower().startswith(("http://", "https://")) or "{q}" not in str(url)):
+            raise ValidationFailed("web.search_url must start with http(s):// and contain {q}")
+        if "max_kb" in web:
+            mk = web["max_kb"]
+            if not (isinstance(mk, int) and not isinstance(mk, bool) and 64 <= mk <= 20480):
+                raise ValidationFailed("web.max_kb must be a whole number from 64 to 20480")
+    hp = patch.get("helpers")
+    if isinstance(hp, dict):
+        for key, lo, hi in (("max_parallel", 1, 8), ("local_slots", 0, 4)):
+            if key in hp and not (isinstance(hp[key], int) and not isinstance(hp[key], bool) and lo <= hp[key] <= hi):
+                raise ValidationFailed(f"helpers.{key} must be a whole number from {lo} to {hi}")
+    conn = patch.get("connectors")
+    if isinstance(conn, dict):
+        for name, cfg in conn.items():
+            if name not in ("m365", "google"):
+                raise ValidationFailed(f"Unknown connector '{name}'")
+            if not isinstance(cfg, dict):
+                raise ValidationFailed(f"connectors.{name} must be an object")
+            for k in ("client_id", "tenant", "client_secret"):
+                v = cfg.get(k)
+                if v is not None and (not isinstance(v, str) or len(v) > 200 or any(c.isspace() for c in v)):
+                    raise ValidationFailed(f"connectors.{name}.{k} must be text without spaces")
 
 
 def _deep_merge(base: dict, patch: dict) -> dict:
@@ -146,6 +200,7 @@ class Settings:
                 if key in cr and not (isinstance(cr[key], int) and not isinstance(cr[key], bool)
                                       and lo <= cr[key] <= hi):
                     raise ValidationFailed(f"code_runner.{key} must be a whole number from {lo} to {hi}")
+        _check_connected(patch)
         pii = patch.get("pii")
         if isinstance(pii, dict) and pii.get("mode") not in (None, "warn", "auto_mask", "off"):
             raise ValidationFailed("pii.mode must be 'warn', 'auto_mask' or 'off'")
@@ -220,6 +275,22 @@ class Settings:
         with self._lock:
             self._data.setdefault("secrets", {}).pop(provider, None)
             self.save()
+
+    # generic DPAPI-protected secrets (OAuth tokens, MCP bearer tokens; SPEC §34.2) — never in public()
+    def set_secret(self, name: str, value: str | None) -> None:
+        with self._lock:
+            store = self._data.setdefault("secrets", {})
+            if value:
+                store[name] = secrets.protect(value)
+            else:
+                store.pop(name, None)
+            self.save()
+
+    def secret(self, name: str) -> str | None:
+        try:
+            return secrets.unprotect(self._data.get("secrets", {}).get(name))
+        except Exception:
+            return None
 
     def api_key(self, provider: str) -> str | None:
         try:

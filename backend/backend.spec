@@ -83,6 +83,8 @@ hiddenimports += [
     "matplotlib", "matplotlib.pyplot", "matplotlib.backends.backend_agg",
     # v2.2 projects, dictation, first run (SPEC §33)
     "core.projects", "core.dictation", "core.first_run", "tools.project_memory",
+    "core.online", "core.oauth", "tools.web", "tools.connectors", "tools.helpers",
+    "mcp.client.streamable_http", "mcp.shared._httpx_utils",
 ]
 if sys.platform == "win32":
     hiddenimports += ["win32com", "win32com.client", "pythoncom", "pywintypes", "win32timezone", "win32crypt",

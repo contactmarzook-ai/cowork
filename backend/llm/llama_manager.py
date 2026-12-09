@@ -40,6 +40,25 @@ def find_binary() -> Path | None:
     return Path(found) if found else None
 
 
+GIB = 1024 ** 3
+
+
+def helper_slots(settings: Settings, model: Path | None = None) -> int:
+    """llama-server slots for parallel helpers (SPEC §34.6): 1 unless helpers are enabled. ``helpers.local_slots``
+    0 = automatic: one extra slot per 2 GB of RAM still free after the model, at most 4 slots."""
+    if not settings.get("helpers.enabled", False):
+        return 1
+    fixed = int(settings.get("helpers.local_slots") or 0)
+    if fixed:
+        return max(1, min(4, fixed))
+    try:
+        size = model.stat().st_size if model is not None else 0
+    except OSError:
+        size = 0
+    spare = psutil.virtual_memory().available - size
+    return 1 + max(0, min(3, int(spare // (2 * GIB))))
+
+
 def auto_threads() -> int:
     phys = psutil.cpu_count(logical=False) or psutil.cpu_count() or 4
     return max(2, phys - 1) if phys > 4 else max(1, phys)
@@ -81,6 +100,7 @@ class LlamaManager:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.state = "stopped"  # stopped|starting|ready|error|mock|no_model|sleeping
+        self.slots = 1  # llama-server --parallel slots (parallel helpers, SPEC §34.6)
         self.error: str | None = None
         self.port: int | None = None
         self.model_file: str | None = None
@@ -156,12 +176,20 @@ class LlamaManager:
     def _build_cmd(self, binary: Path, model: Path) -> list[str]:
         local = self.settings.get("llm.local", {})
         threads = int(local.get("threads") or 0) or auto_threads()
+        extra = [str(a) for a in (local.get("extra_args") or [])]
+        user_np = next((extra[i + 1] for i, a in enumerate(extra[:-1]) if a in ("-np", "--parallel")), None)
+        auto = user_np is None
+        self.slots = helper_slots(self.settings, model) if auto else max(1, int(user_np) if user_np.isdigit() else 1)
+        # each automatic slot keeps the full context; a user's own --parallel keeps their -c as given
+        ctx = int(local.get("ctx_size") or 16384) * (self.slots if auto else 1)
         cmd = [*self._launcher(binary), "--host", "127.0.0.1", "--port", str(self.port), "-m", str(model),
-               "--alias", "local", "--jinja", "-c", str(int(local.get("ctx_size") or 16384)),
+               "--alias", "local", "--jinja", "-c", str(ctx),
                "-t", str(threads), "-ngl", str(int(local.get("gpu_layers") or 0))]
         if "--no-webui" in self._help(binary):
             cmd.append("--no-webui")
-        cmd += [str(a) for a in (local.get("extra_args") or [])]
+        if auto and self.slots > 1:
+            cmd += ["--parallel", str(self.slots)]
+        cmd += extra
         return cmd
 
     @staticmethod

@@ -10,6 +10,9 @@ import type {
   Health,
   LiveOfficeContext,
   McpOverview,
+  ConnectedState,
+  DeviceCode,
+  SignInPoll,
   MeetingDevices,
   MeetingSession,
   Flow,
@@ -308,6 +311,16 @@ export const api = {
   setMcpEnabled: (id: string, enabled: boolean) =>
     request<McpOverview>('PATCH', `/api/mcp/servers/${encodeURIComponent(id)}`, { enabled }),
   restartMcp: (id: string) => request<McpServer>('POST', `/api/mcp/servers/${encodeURIComponent(id)}/restart`),
+  setMcpToken: (id: string, token: string) =>
+    request<McpServer>('PUT', `/api/mcp/servers/${encodeURIComponent(id)}/token`, { token }),
+  // v2.3 connected features (SPEC §34)
+  connected: () => request<ConnectedState>('GET', '/api/connected'),
+  signIn: (provider: string) => request<DeviceCode>('POST', `/api/connectors/${encodeURIComponent(provider)}/sign-in`),
+  pollSignIn: (provider: string) =>
+    request<SignInPoll>('POST', `/api/connectors/${encodeURIComponent(provider)}/sign-in/poll`),
+  signOut: (provider: string) => request<SignInPoll>('DELETE', `/api/connectors/${encodeURIComponent(provider)}/sign-in`),
+  testWeb: (url: string) =>
+    request<{ url: string; status: number; title: string; chars: number; excerpt: string }>('POST', '/api/connected/web/test', { url }),
 
   // skills / playbooks (v1.1)
   skills: () => request<Skill[]>('GET', '/api/skills'),

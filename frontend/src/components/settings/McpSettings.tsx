@@ -19,6 +19,50 @@ const EXAMPLE = `{
   ]
 }`;
 
+function RemoteToken({ id, onSaved }: { id: string; onSaved: () => void }) {
+  const toast = useUi((s) => s.toast);
+  const [token, setToken] = useState('');
+  return (
+    <div className="mt-1 flex items-center gap-1.5 text-xs">
+      <input type="password" className="input !py-0.5 text-xs" aria-label={`Access token for ${id}`} placeholder="Access token (stored encrypted)"
+        value={token} onChange={(e) => setToken(e.target.value)} />
+      <button className="btn-secondary !py-0.5 text-xs" disabled={!token.trim()}
+        onClick={async () => {
+          try {
+            await api.setMcpToken(id, token);
+            setToken('');
+            toast('success', 'Token saved — reconnecting');
+            onSaved();
+          } catch (e) {
+            toast('error', errMsg(e));
+          }
+        }}>Save</button>
+    </div>
+  );
+}
+
+function SignInLink({ provider }: { provider: string }) {
+  const toast = useUi((s) => s.toast);
+  const [code, setCode] = useState<{ user_code: string; verification_uri: string } | null>(null);
+  if (code)
+    return (
+      <span>
+        Open <a className="text-indigo-700 underline" href={code.verification_uri} target="_blank" rel="noreferrer">{code.verification_uri}</a>, enter{' '}
+        <b className="font-mono">{code.user_code}</b>, then{' '}
+        <button className="underline" onClick={async () => {
+          const r = await api.pollSignIn(provider).catch((e) => { toast('error', errMsg(e)); return null; });
+          if (r?.status === 'signed_in') { setCode(null); toast('success', 'Signed in — reconnecting'); }
+          else if (r) toast('error', r.status === 'pending' ? 'Not finished yet' : `Sign-in ${r.status}`);
+        }}>check</button>
+      </span>
+    );
+  return (
+    <button className="btn-secondary !py-0.5 text-xs" onClick={async () => {
+      try { setCode(await api.signIn(provider)); } catch (e) { toast('error', errMsg(e)); }
+    }}>Sign in…</button>
+  );
+}
+
 const STATE_DOT: Record<string, string> = {
   ready: 'bg-emerald-500',
   starting: 'bg-amber-400',
@@ -102,6 +146,11 @@ export function McpSettings() {
               <span className="text-xs text-slate-400">
                 {s.state === 'ready' ? `${s.tools.length} tool(s)` : s.state}
               </span>
+              {s.remote && (
+                <span className="rounded bg-sky-50 px-1.5 text-[11px] text-sky-700" title="Runs on another computer over HTTPS — online mode only; its arguments pass the privacy guard">
+                  remote{s.auth && s.auth !== 'none' ? (s.signed_in ? ' · signed in' : ' · sign-in needed') : ''}
+                </span>
+              )}
               {s.isolated && (
                 <span className="rounded bg-emerald-50 px-1.5 text-[11px] text-emerald-700" title="Runs in a locked-down process with a memory limit; stopping it ends all its processes">
                   isolated
@@ -115,7 +164,11 @@ export function McpSettings() {
                 ↻
               </button>
             </div>
-            {s.error && <div className="mt-1 text-xs text-red-600">{s.error}</div>}
+            {s.error && <div className={`mt-1 text-xs ${s.state === 'offline' ? 'text-slate-500' : 'text-red-600'}`}>{s.error}</div>}
+            {s.remote && s.auth === 'bearer' && <RemoteToken id={s.id} onSaved={() => void act(() => api.mcp())} />}
+            {s.remote && s.auth === 'oauth' && !s.signed_in && s.state !== 'offline' && (
+              <div className="mt-1 text-xs"><SignInLink provider={`mcp:${s.id}`} /></div>
+            )}
             {s.state === 'ready' && s.tools.length > 0 && (
               <div className="mt-1 flex flex-wrap gap-1">
                 {s.tools.map((t) => (
