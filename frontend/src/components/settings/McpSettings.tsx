@@ -102,6 +102,11 @@ export function McpSettings() {
               <span className="text-xs text-slate-400">
                 {s.state === 'ready' ? `${s.tools.length} tool(s)` : s.state}
               </span>
+              {s.isolated && (
+                <span className="rounded bg-emerald-50 px-1.5 text-[11px] text-emerald-700" title="Runs in a locked-down process with a memory limit; stopping it ends all its processes">
+                  isolated
+                </span>
+              )}
               <label className="ml-auto flex items-center gap-1 text-xs">
                 <input type="checkbox" checked={s.enabled} onChange={(e) => void act(() => api.setMcpEnabled(s.id, e.target.checked))} />
                 on

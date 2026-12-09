@@ -263,6 +263,7 @@ def available_specs(groups: set[str] | None = None) -> list[ToolSpec]:
 
 def load_all_tools() -> dict[str, ToolSpec]:
     # importing registers the tools
-    from tools import audio, batch, diff_docs, excel, files, office_live, outlook, pdf_ocr, ppt, word  # noqa: F401
+    from tools import (audio, batch, code_runner, diff_docs, excel, excel_rich, files, office_live,  # noqa: F401
+                       outlook, pdf_ocr, ppt, word, word_review)
 
     return REGISTRY

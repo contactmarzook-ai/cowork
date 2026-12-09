@@ -1690,3 +1690,71 @@ Settings → **Multi-step tasks**: Plan multi-step tasks (auto/always/off), Prev
 - `--self-test` check `plan_check`.
 - Vitest `plan.test.ts`.
 - Electron/xvfb in light and dark: plan review, step approval, checked plan, deliverables, compare, settings.
+
+## 32. v2.1 — Sandboxed code runner, process isolation, richer documents
+
+Offline-first, like the rest: nothing here touches the internet. Every new tool has a tier, an audit-log entry (the operations log stores its arguments, including the full code) and an undo path. Tool filtering keeps every request inside the 3 600-token schema budget, because the new tools live in their own groups: `code`, `excel_charts`, `word_review`.
+
+### 32.1 Code runner — `run_python` (`tools/code_runner.py`, `security/code_sandbox.py`)
+- **Purpose:** one-off analysis, statistics and charts that the other tools cannot do.
+- **Arguments:**
+  - `code`. `pd`, `np` and `plt` are ready; `INPUTS` holds the input paths; `OUTPUT_DIR` is the working folder.
+  - `inputs`: files the code reads.
+  - `output_folder`: defaults to a new *Python output <date time>* folder next to the first input, or in the first workspace.
+- **Tier:** 2 (create) for a new or empty output folder. Tier 3 (overwrite) for an existing folder with files; its files are backed up first, and only the ones the code changed stay in the record.
+- **Process:** the backend starts itself again as a child, `cowork-backend --run-script <job.json>` (in development, `python main.py --run-script`), with:
+  - a minimal environment: no proxies, secrets or user site-packages; TEMP and HOME point to the job folder; `MPLBACKEND=Agg`;
+  - a time limit, enforced by the parent (`code_runner.timeout_seconds`, default 120 s, 5–1 800) plus CPU time inside the child;
+  - a memory limit (`code_runner.memory_mb`, default 2 048, 256–16 384).
+- **Guards inside the child** (`sys.addaudithook`, installed after pandas, numpy, openpyxl and matplotlib have loaded):
+  - blocked: sockets and DNS, subprocesses, `os.system`/exec/spawn/fork, `ctypes` loading, registry writes;
+  - reads are allowed only inside the approved workspaces and the runtime; writes, renames and deletes only inside the output and job folders.
+- **Results:**
+  - `stdout` (max 8 000 characters);
+  - the error, trimmed to the frames of the model's code;
+  - the list of files written; these are tool outputs, so they appear in the Deliverables panel;
+  - the isolation report;
+  - the preview (`kind: "code"`): the code, its output, the files, and the first PNG chart inline.
+- **Undo** removes the new files and the new folder, and restores the files it changed.
+- **Off switch:** Settings → **Code runner** (`code_runner.enabled`). The step card shows the code as a code block.
+
+### 32.2 Isolation — `security/isolation.py`
+- **Windows, code runner:**
+  - The child starts suspended. It is placed in a **Job Object** before it runs, with: kill-on-close, a per-process and per-job memory limit, a CPU-time limit, **one active process** (it cannot start children), die-on-unhandled-exception, and all UI restrictions (clipboard, desktop, global atoms, system parameters, exit Windows).
+  - For a new or empty output folder, the job and output folders are labelled **Low integrity** (`icacls /setintegritylevel (OI)(CI)low`). After loading its libraries, the child lowers its own token to **Low integrity**, so Windows itself refuses writes anywhere else. The audit hook still blocks the network; an AppContainer or firewall rule would need administrator rights or packaging, so neither is used.
+- **Elsewhere:** `RLIMIT_AS`, `RLIMIT_CPU` and no core files.
+- **MCP servers (Windows):** right after a stdio server starts, its new child processes are placed in their own kill-on-close Job Object with a memory cap (`isolation.mcp_memory_mb`, default 2 048) and UI restrictions. Stopping or crashing the server closes the job, which ends the whole process tree. The server list shows **isolated**.
+- **Verification:**
+  - `--self-test` runs a real script through the frozen bundle (`code_runner`). It checks that DNS is blocked, that a chart is written, and that the guards and either the Job Object (Windows) or the rlimits (elsewhere) are active.
+  - The Windows CI build (`scripts/build_windows.ps1`) runs the full pytest suite on Windows, including the Windows-only Job Object test, and then the installed app's self-test.
+
+### 32.3 Richer documents
+- **`excel_pivot`** (group `excel_charts`; Tier 2 edit, Tier 3 when it replaces an existing sheet):
+  - Adds a summary sheet (default *Summary*): one row per `rows` value, optional `columns` values as columns, and `agg` = sum, count, average, min or max of `values`.
+  - The cells hold **live formulas**: `SUMIFS`, `COUNTIFS`, `AVERAGEIFS`, or `MINIFS`/`MAXIFS` wrapped in `IFERROR`. They reference the source sheet, so the summary updates when the data changes.
+  - Sum and count get a Total row (and a Total column with `columns`).
+  - The result returns the computed values (pandas) for the answer. An optional native chart can be added. The workbook is backed up, so undo restores it.
+- **`excel_add_chart`** (`excel_charts`, Tier 2 edit): a native, editable chart over a range. The types are column, bar, line, pie and scatter. The header row gives the series names and the first column the categories. The default anchor is right of the data. The workbook is backed up.
+- **`word_review`** (group `word_review`; Tier 2 create, Tier 3 overwrite):
+  - Each change is `{find, replace?, comment?}` on an existing .docx. `replace` becomes a real **tracked change**: `w:del` with the old text and `w:ins` with the new, by *Star Desk*, keeping the original run formatting. `replace: ""` is a tracked deletion. `comment` adds a **margin comment** anchored to the text.
+  - Matches inside one paragraph, body or table; runs are split at the match boundaries. Text that is not found, or that crosses a field, tab or picture, is skipped and reported.
+  - Output goes to *<name> (reviewed).docx* by default; the original is never changed. The user accepts or rejects each change in Word.
+- **PowerPoint charts:** a `ppt_create` slide may carry `chart {type: column|bar|line|pie, categories, series:[{name, values}]}`. This makes a native, editable chart slide; data labels for small single-series charts and the accent colour on the styled deck.
+
+### 32.4 Settings and UI
+- **Settings → Code runner:** on/off, time limit (seconds), memory limit (MB), validated on both sides.
+- The step card shows run_python code as a code block.
+- The preview shows the chart, the code, the output and the files written.
+- MCP servers show an **isolated** badge on Windows.
+
+### 32.5 Tests
+- pytest `test_v21.py`:
+  - run_python: outputs, undo, audit args; the sandbox (network, DNS, read and write outside, subprocess, ctypes); errors, CPU and memory limits, the off switch and validation; the existing folder at Tier 3 with undo; paths outside the workspace;
+  - isolation helpers, and Windows Job Object + Low integrity (Windows CI);
+  - the MCP isolation field;
+  - pivot formulas, totals, chart, Tier 3 and undo; native charts;
+  - Word tracked changes and comments; PPT charts;
+  - tool groups and the schema budget.
+- `--self-test`: `code_runner`.
+- Vitest `code.test.ts`.
+- Electron/xvfb in light and dark: Python analysis, Word review, pivot, settings.

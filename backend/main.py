@@ -418,6 +418,20 @@ def self_test() -> int:
         ok = (_first["run"] == 1 and _again["run"] == 0 and len(_mail_runs) == 1 and len(_mail_runs[0]) == 1
               and Path(_mail_runs[0][0]).is_file() and dc.email.get(_er["id"])["last_status"] == "ok")
         results["email_triggers"] = "ok" if ok else f"failed: {_first} {_again} {_mail_runs}"
+        # sandboxed code runner (SPEC §32): the frozen bundle runs itself in --run-script mode
+        from tools import code_runner as _cr
+
+        _out = fws / "py-out"
+        _out.mkdir()
+        _res = _cr.execute("import socket\ntry:\n    socket.getaddrinfo('example.com', 80)\n    print('NET')\n"
+                           "except Exception:\n    print('offline')\n"
+                           "pd.DataFrame({'a': [1, 2]}).plot(); plt.savefig('c.png'); print(np.arange(3).sum())",
+                           [], _out, [str(fws)], {"timeout_seconds": 120, "memory_mb": 2048})
+        _iso = _res.get("isolation", {})
+        print("code runner isolation:", json.dumps(_iso), file=sys.stderr)
+        ok = (_res.get("ok") and _res.get("stdout", "").split() == ["offline", "3"] and (_out / "c.png").exists()
+              and _iso.get("guards") and (_iso.get("job_object") if sys.platform == "win32" else _iso.get("rlimits")))
+        results["code_runner"] = "ok" if ok else f"failed: {_res}"
         # plan → do → check (SPEC §31): a two-step plan runs step by step, each step checked, no LLM needed here
         from agent import planning as _planning
 
@@ -475,7 +489,13 @@ def main() -> int:
     ap.add_argument("--no-llama", action="store_true", help="Do not start llama-server (mock LLM)")
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--mcp-echo-server", action="store_true", help=argparse.SUPPRESS)  # self-test helper
+    ap.add_argument("--run-script", help=argparse.SUPPRESS)  # the sandboxed code runner's child (SPEC §32.1)
     args = ap.parse_args()
+
+    if args.run_script:
+        from security.code_sandbox import child_main
+
+        return child_main(args.run_script)
 
     if args.mcp_echo_server:
         from devtools import mcp_echo_server

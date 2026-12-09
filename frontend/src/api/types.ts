@@ -136,6 +136,8 @@ export interface McpServer {
   error: string | null;
   stderr_tail: string[];
   tools: McpTool[];
+  /** v2.1: its processes run in a locked-down Windows Job Object (SPEC §32.2) */
+  isolated?: boolean;
 }
 
 export interface McpOverview {
@@ -243,6 +245,7 @@ export interface Settings {
     max_tool_iterations?: number;
   };
   hitl: { tier2_requires_approval: boolean; tier3_requires_approval: boolean };
+  code_runner?: { enabled: boolean; timeout_seconds: number; memory_mb: number };
   agent?: { plan_mode: 'auto' | 'always' | 'off'; preview_plan: 'risky' | 'always' | 'off'; escalate_to_cloud: boolean };
   /** cloud-mode sensitive data guard (v1.7, SPEC §22.1) */
   pii?: { mode: PiiMode; contacts: boolean; allowed_email_domains: string[] };
@@ -300,6 +303,7 @@ export type Preview =
   | { kind: 'email'; subject: string; to: string[]; cc?: string[]; body_html?: string; body?: string; body_text?: string; attachments?: string[] }
   | { kind: 'diff'; format: 'unified' | 'table'; before?: unknown; after?: unknown; unified?: string; path?: string }
   | { kind: 'binary'; path?: string; size_bytes: number }
+  | { kind: 'code'; language: string; code: string; stdout?: string; files?: string[]; path?: string; image?: string; image_name?: string }
   | DocDiffPreview;
 
 /** compare_documents side-by-side preview (SPEC §23.2). parts: [text, changed]. */

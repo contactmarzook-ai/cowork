@@ -16,6 +16,7 @@ import { RolePacks } from './RolePacks';
 import { AuditLogSettings } from './AuditLogSettings';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
 import { MeetingSettings } from './MeetingSettings';
+import { CODE_RUNNER_DEFAULTS, codeLimitError } from '../../state/code';
 import { ThemePicker } from '../layout/ThemeToggle';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -82,6 +83,56 @@ function PlanSettings({ settings, patch }: { settings: Settings; patch: (p: unkn
           onChange={(e) => patch({ agent: { escalate_to_cloud: e.target.checked } })}
         />
       </label>
+    </div>
+  );
+}
+
+function CodeRunnerSettings({ settings, patch }: { settings: Settings; patch: (p: unknown, msg?: string) => Promise<void> | void }) {
+  const c = { ...CODE_RUNNER_DEFAULTS, ...(settings.code_runner ?? {}) };
+  const [t, setT] = useState(c.timeout_seconds);
+  const [m, setM] = useState(c.memory_mb);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    setT(c.timeout_seconds);
+    setM(c.memory_mb);
+  }, [c.timeout_seconds, c.memory_mb]);
+  const save = (field: 'timeout_seconds' | 'memory_mb', v: number) => {
+    const e = codeLimitError(field, v);
+    setErr(e);
+    if (!e && v !== c[field]) void patch({ code_runner: { [field]: v } }, 'Saved');
+  };
+  return (
+    <div className="space-y-2 text-sm">
+      <label className="flex items-center justify-between gap-3">
+        <span>
+          Let the assistant run Python for analysis and charts
+          <span className="block text-xs text-slate-500">
+            In a locked-down process: no internet, reads only your approved folders, writes only to a new output folder. The code is shown in the step and kept in the audit log.
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          className="h-4 w-4 accent-indigo-600"
+          aria-label="Let the assistant run Python"
+          checked={c.enabled}
+          onChange={(e) => void patch({ code_runner: { enabled: e.target.checked } }, e.target.checked ? 'Code runner on' : 'Code runner off')}
+        />
+      </label>
+      <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 ${c.enabled ? '' : 'opacity-50'}`}>
+        <label className="flex items-center gap-1.5">
+          Time limit
+          <input className="input !w-20 !px-1.5 !py-0.5 text-center text-xs" type="number" min={5} max={1800} aria-label="Time limit (seconds)"
+            value={t} disabled={!c.enabled} onChange={(e) => setT(Number(e.target.value))} onBlur={() => save('timeout_seconds', t)} />
+          seconds
+        </label>
+        <label className="flex items-center gap-1.5">
+          Memory limit
+          <input className="input !w-20 !px-1.5 !py-0.5 text-center text-xs" type="number" min={256} max={16384} step={256} aria-label="Memory limit (MB)"
+            value={m} disabled={!c.enabled} onChange={(e) => setM(Number(e.target.value))} onBlur={() => save('memory_mb', m)} />
+          MB
+        </label>
+      </div>
+      {err && <div className="text-xs text-red-600">{err}</div>}
     </div>
   );
 }
@@ -400,6 +451,10 @@ export function SettingsDrawer() {
 
               <Section title="Multi-step tasks">
                 <PlanSettings settings={settings} patch={patch} />
+              </Section>
+
+              <Section title="Code runner">
+                <CodeRunnerSettings settings={settings} patch={patch} />
               </Section>
 
               <Section title="Audit Log">

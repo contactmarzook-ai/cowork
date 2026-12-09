@@ -117,10 +117,14 @@ class ServerState:
     session: Any = None
     stop_event: asyncio.Event | None = None
     task: asyncio.Task | None = None
+    jobs: list = field(default_factory=list)  # Windows Job Objects holding the server's processes (SPEC §32.2)
+    contained: bool = False
+    pids: list = field(default_factory=list)
 
     def public(self) -> dict:
         return {"id": self.config.id, "name": self.config.label, "enabled": self.config.enabled,
                 "state": self.state, "error": self.error, "stderr_tail": _tail(self.log_path),
+                "isolated": self.contained,
                 "tools": [{"name": t["name"], "tool": t["tool"], "description": t["description"], "tier": t["tier"],
                            "annotations": t.get("annotations")} for t in self.tools]}
 
@@ -148,6 +152,7 @@ class McpManager:
         self.log_dir = log_dir
         self.servers: dict[str, ServerState] = {}
         self.errors: list[str] = []
+        self.memory_mb: int | None = 2048  # per-server memory cap on Windows (settings isolation.mcp_memory_mb)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._lock = threading.RLock()
@@ -311,6 +316,7 @@ class McpManager:
                                        cwd=c.cwd)
         try:
             async with stdio_client(params, errlog=sink) as (read, write):
+                self._contain(st)
                 async with ClientSession(read, write) as session:
                     # starting a server (python/npx cold start) can take longer than one tool call may
                     boot = max(c.timeout_seconds, STARTUP_TIMEOUT_S)
@@ -332,9 +338,33 @@ class McpManager:
         finally:
             self._unregister(st)
             st.session = None
+            for job in st.jobs:  # kill-on-close: no orphaned server processes
+                job.close()
+            st.jobs, st.pids, st.contained = [], [], False
             if st.state == "ready":
                 st.state = "stopped"
             sink.close()
+
+    def _contain(self, st: ServerState) -> None:
+        """Windows: put the server's new child processes into kill-on-close Job Objects with a memory cap."""
+        from security import isolation
+
+        if not isolation.IS_WIN:
+            return
+        try:
+            import psutil
+
+            known = {j for s in self.servers.values() for j in getattr(s, "pids", ())}
+            for child in psutil.Process().children(recursive=False):
+                if child.pid in known or "--run-script" in " ".join(child.cmdline()):
+                    continue
+                job = isolation.contain_pid(child.pid, memory_mb=self.memory_mb)
+                if job is not None:
+                    st.jobs.append(job)
+                    st.pids.append(child.pid)
+            st.contained = bool(st.jobs)
+        except Exception as e:
+            log.warning("MCP server %s could not be isolated: %s", st.config.id, e)
 
     # ---- tools -----------------------------------------------------------
     @staticmethod

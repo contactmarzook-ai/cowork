@@ -15,6 +15,7 @@ import { APP_ICON, liveContextFrom, useOfficeActive } from '../../live/office';
 import { useFlows } from '../../state/flows';
 import { matchSkills, useSkills } from '../../state/skills';
 import { clipboardImage, uploadPastedImage } from '../../api/paste';
+import { splitStepArgs } from '../../state/code';
 import { firstPlaceholder, GALLERY } from '../../state/gallery';
 
 
@@ -169,7 +170,21 @@ function ToolBadge({ it }: { it: Extract<ChatItem, { kind: 'tool' }> }) {
         {open && (
           <div className="border-t border-slate-100 px-2.5 py-2 font-mono text-[11px] text-slate-600">
             <div className="mb-1 text-slate-400">{it.tool}</div>
-            <pre className="whitespace-pre-wrap break-all">{JSON.stringify(it.args ?? {}, null, 2)}</pre>
+            {(() => {
+              const { code, rest } = splitStepArgs(it.tool, it.args as Record<string, unknown> | undefined);
+              return (
+                <>
+                  {code !== null && (
+                    <pre aria-label="Python code" className="mb-1.5 max-h-72 overflow-auto rounded bg-slate-50 p-2 text-slate-800">
+                      {code}
+                    </pre>
+                  )}
+                  {(code === null || Object.keys(rest).length > 0) && (
+                    <pre className="whitespace-pre-wrap break-all">{JSON.stringify(rest, null, 2)}</pre>
+                  )}
+                </>
+              );
+            })()}
           </div>
         )}
       </div>

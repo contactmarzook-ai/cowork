@@ -78,6 +78,9 @@ hiddenimports += [
     "security.pii_guard", "tools.audio", "llm.speech_models",
     "core.hot_folders", "core.email_triggers", "core.deliverables", "agent.planning", "core.packs", "tools.diff_docs",
     "core.audit", "core.observability", "core.doctor", "core.support_bundle", "core.meeting_recorder", "core.flows", "core.lowram", "agent.flow_runner", "core.startup", "yaml", "devtools.fake_office", "devtools.mcp_echo_server",
+    # v2.1 code runner, isolation and richer documents (SPEC §32)
+    "tools.code_runner", "tools.excel_rich", "tools.word_review", "security.isolation", "security.code_sandbox",
+    "matplotlib", "matplotlib.pyplot", "matplotlib.backends.backend_agg",
 ]
 if sys.platform == "win32":
     hiddenimports += ["win32com", "win32com.client", "pythoncom", "pywintypes", "win32timezone", "win32crypt",
@@ -91,7 +94,7 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     runtime_hooks=[],
-    excludes=["tkinter", "matplotlib", "IPython", "pytest", "notebook", "jupyter", "PyQt5", "PySide6", "torch",
+    excludes=["tkinter", "IPython", "pytest", "notebook", "jupyter", "PyQt5", "PySide6", "torch",
               "tensorflow"],
     noarchive=False,
 )

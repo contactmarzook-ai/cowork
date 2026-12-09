@@ -109,10 +109,22 @@ class SlideTable(BaseModel):
     rows: list[list[Any]] = Field(default_factory=list)
 
 
+class ChartSeries(BaseModel):
+    name: str
+    values: list[float]
+
+
+class SlideChart(BaseModel):
+    type: Literal["column", "bar", "line", "pie"] = "column"
+    categories: list[str]
+    series: list[ChartSeries] = Field(..., min_length=1)
+
+
 class SlideSpec(BaseModel):
     title: str
     bullets: list[Union[str, Bullet]] = Field(default_factory=list)
     table: Optional[SlideTable] = None
+    chart: Optional[SlideChart] = None
     notes: Optional[str] = None
     kind: Literal["bullets", "table", "section", "summary"] = "bullets"
 
@@ -225,6 +237,40 @@ def _add_table(slide, prs, columns: list, rows: list[list]) -> None:
                     r.font.size = Pt(size)
 
 
+def _add_chart(slide, prs, chart: SlideChart) -> None:
+    """A native, editable PowerPoint chart (SPEC §32.3)."""
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
+    from pptx.util import Emu, Pt
+
+    kind = {"column": XL_CHART_TYPE.COLUMN_CLUSTERED, "bar": XL_CHART_TYPE.BAR_CLUSTERED,
+            "line": XL_CHART_TYPE.LINE_MARKERS, "pie": XL_CHART_TYPE.PIE}[chart.type]
+    data = CategoryChartData()
+    data.categories = [str(c) for c in chart.categories]
+    n = len(chart.categories)
+    for s in (chart.series[:1] if chart.type == "pie" else chart.series):
+        vals = list(s.values[:n]) + [None] * max(0, n - len(s.values))
+        data.add_series(s.name, vals)
+    left, top = Emu(int(prs.slide_width * 0.07)), Emu(int(prs.slide_height * 0.2))
+    gf = slide.shapes.add_chart(kind, left, top, Emu(int(prs.slide_width * 0.86)),
+                                Emu(int(prs.slide_height * 0.72)), data)
+    ch = gf.chart
+    ch.font.size = Pt(14)
+    ch.has_legend = chart.type == "pie" or len(chart.series) > 1
+    if ch.has_legend:
+        ch.legend.position = XL_LEGEND_POSITION.BOTTOM
+        ch.legend.include_in_layout = False
+    if chart.type != "pie":
+        ch.plots[0].has_data_labels = n <= 12 and len(chart.series) == 1
+        if ch.plots[0].has_data_labels:
+            ch.plots[0].data_labels.number_format = '#,##0.##'
+            ch.plots[0].data_labels.number_format_is_linked = False
+        if chart.type in ("column", "bar") and len(chart.series) == 1:
+            fill = ch.plots[0].series[0].format.fill
+            fill.solid()
+            fill.fore_color.rgb = _rgb(ACCENT)
+
+
 def _remove_empty_placeholders(slide) -> None:
     for ph in list(slide.placeholders):
         if ph.has_text_frame and not ph.text_frame.text.strip():
@@ -287,6 +333,17 @@ def build_pptx(dest: Path, a: CreateArgs, template: Path | None) -> int:
             if spec.notes:
                 sl.notes_slide.notes_text_frame.text = spec.notes
             continue
+        if spec.chart is not None:
+            sl = prs.slides.add_slide(_layout(prs, 5 if len(prs.slide_layouts) > 5 else 1))
+            _set_title(sl, spec.title, styled)
+            _add_chart(sl, prs, spec.chart)
+            _remove_empty_placeholders(sl)
+            if styled:
+                _band(sl, prs)
+            if spec.notes:
+                sl.notes_slide.notes_text_frame.text = spec.notes
+            if spec.table is None and not bullets:
+                continue
         if spec.table is not None:
             chunks = _chunks(spec.table.rows, MAX_TABLE_ROWS_PER_SLIDE)
             for ci, rows in enumerate(chunks):

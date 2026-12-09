@@ -68,6 +68,13 @@ GROUP_KEYWORDS: dict[str, tuple[str, str]] = {
     "diff": (r"\bcompare\b|\bcomparison\b|\bdiff\b|redline|red-line|what (has |have )?changed|changes between|"
              r"track(ed)? changes|differences? between",
              r"\bversions?\b|\brevised\b|\bold and new\b|\bv\d\b"),
+    "word_review": (r"\breview\w*|redline|red-line|mark ?up|track(ed)? changes|add comments?|comment on|negotiat\w*",
+                    r"\bcontract|clause|agreement|\bterms?\b"),
+    "excel_charts": (r"pivot|\bcharts?\b|\bgraphs?\b|summary (sheet|table)|summari[sz]e by|break ?down by|"
+                     r"totals? (by|per)\b|subtotals?", r"\bby (region|month|quarter|year|category|team|product)"),
+    "code": (r"\bpython\b|\bscript\b|\bplot\b|regression|correlat\w*|histogram|forecast\w*|statistic\w*|"
+             r"scatter|trend ?line|moving average|standard deviation|\bmedian\b|percentile",
+             r"\bchart\b|\bgraph\b|analy[sz]\w*|outliers?|distribution|\bmodel\b"),
     "calendar": (r"calendar|invite|appointment|meetings? (today|tomorrow|this|next)|my meetings|book a meeting|"
                  r"schedule a meeting|set up a meeting",
                  r"meeting(?!\s*(notes|minutes))|agenda|\bevents?\b|availability|free slot|this week|next week"),

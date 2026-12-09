@@ -23,9 +23,13 @@ Rules:
 
 GROUP_HINTS = {
     "excel": "Excel: excel_inspect first, then excel_transform / excel_write_table to a NEW file.",
+    "excel_charts": "Summaries/charts in a workbook: excel_pivot adds a live summary sheet (optional chart); "
+                    "excel_add_chart puts a native chart over a range.",
     "pdf": "PDF/scans: pdf_extract_text (OCR is automatic for scans and images); pdf_create_report for PDF output.",
     "word": "Word: word_read to read; word_create for memos/minutes/reports (Markdown content); "
             "word_fill_template fills {{placeholders}} — word_read the template first to see them.",
+    "word_review": "Review an existing .docx: word_read it, then word_review marks tracked changes and comments "
+                   "(saved as a reviewed copy). Use exact text from the document in `find`.",
     "ppt": "PowerPoint: ppt_read to read; ppt_create builds a deck (title + slides with bullets/tables/notes).",
     "archive": "Zip: zip_extract unpacks into a new folder; zip_create bundles files/folders.",
     "outlook": "Email: outlook_search → outlook_read; outlook_create_draft (never send unless asked).",
@@ -37,6 +41,8 @@ GROUP_HINTS = {
              "outlook_create_draft for minutes and follow-ups.",
     "diff": "Two versions of a document: compare_documents returns only the changed clauses (add output_path "
             "for a redline .docx or .xlsx changes table); summarize the changes by section.",
+    "code": "Analysis/charts no other tool can do: run_python (sandboxed; pd/np/plt ready; read INPUTS, save files in "
+            "OUTPUT_DIR, print key numbers). Prefer excel_* tools for plain tables.",
     "calendar": "Calendar: outlook_list_events (today/this_week/…); outlook_create_draft_invite saves an UNSENT invite.",
     "office_live": "Live Office: office_get_active_context shows what is open. Edits appear in the open file at once; "
                    "never save (office_live_save) unless the user asked.",

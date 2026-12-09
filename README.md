@@ -181,6 +181,18 @@ Star Desk now opens with a small startup screen straight away instead of an empt
 |---|---|---|---|
 | ![](docs/screenshots/90-splash.png) | ![](docs/screenshots/90-splash-dark.png) | ![](docs/screenshots/91-splash-slow.png) | ![](docs/screenshots/92-splash-error-dark.png) |
 
+### Python analysis, Word review and live Excel summaries (v2.1)
+
+**Python for the hard questions.** When a request needs real analysis — a trend with a moving average, a correlation, a forecast, an unusual chart — Star Desk writes a short Python script and runs it in a **locked-down sandbox**: no internet, it can read only your approved folders and write only into a new *Python output* folder, with time and memory limits (on Windows: a Job Object and Low integrity). You see the code in the step, the chart and printed results in the preview, the files in Deliverables, and Undo removes them. Turn it off or change the limits in Settings → **Code runner**.
+
+**Review a contract like a lawyer.** *"Review the supplier contract: 24-month term, 60 days notice, cap the liability"* produces *Supplier agreement (reviewed).docx* with real **tracked changes** and **margin comments** — accept or reject each one in Word. The original is never touched.
+
+**Excel that stays live.** Pivot-style summaries are built from `SUMIFS`/`COUNTIFS` formulas on a new sheet, so they update when the data changes; native Excel charts can be added to any range, and PowerPoint decks can now include real, editable charts. Plug-in (MCP) servers also run isolated on Windows, with a memory cap, and are cleaned up completely when stopped.
+
+| Python analysis | Word review | Live pivot (dark) | Code runner settings |
+|---|---|---|---|
+| ![](docs/screenshots/120-python.png) | ![](docs/screenshots/121-word-review.png) | ![](docs/screenshots/122-pivot-dark.png) | ![](docs/screenshots/123-code-settings.png) |
+
 ### Smarter multi-step work: plan → do → check (v2.0)
 
 Ask for something with several parts — *"clean the sales sheet, then total it by region, then draft an email with the totals"* — and Star Desk first writes a short **checklist** you can watch, then does one step at a time. After each step it **checks the result itself**: did the tool succeed, does the new file exist and open? A failed step is retried once; if it still fails, Star Desk stops and tells you what failed and what is already done (or, if you turned it on, tries that step once on the online model — off by default, privacy guard applies).

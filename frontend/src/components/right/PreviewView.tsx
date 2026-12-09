@@ -183,6 +183,25 @@ export function PreviewView({ p }: { p: Preview }) {
                 </div>
               </div>
             );
+          case 'code':
+            return (
+              <div className="space-y-2" aria-label="Python code and output">
+                {p.image && <img src={p.image} alt={p.image_name ?? 'chart'} className="max-w-full rounded border border-slate-200 bg-white" />}
+                <div className="text-[11px] uppercase tracking-wide text-slate-400">Code (sandboxed, no network)</div>
+                <pre className="max-h-[35vh] overflow-auto rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 text-slate-800">{p.code}</pre>
+                {p.stdout ? (
+                  <>
+                    <div className="text-[11px] uppercase tracking-wide text-slate-400">Output</div>
+                    <pre className="max-h-[30vh] overflow-auto whitespace-pre-wrap rounded-md border border-slate-200 bg-surface p-3 font-mono text-xs leading-5 text-slate-700">{p.stdout}</pre>
+                  </>
+                ) : null}
+                {p.files && p.files.length > 0 && (
+                  <div className="text-xs text-slate-600">
+                    Files written: {p.files.join(', ')}
+                  </div>
+                )}
+              </div>
+            );
           case 'image':
             return <img src={p.data_url} alt="preview" className="max-w-full rounded border border-slate-200" />;
           case 'email':

@@ -42,7 +42,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -82,6 +82,7 @@ class Container:
         self.backup.register_undo_handler("office_live_snapshot", office_live.undo_snapshot)
         _install_demo_office()
         self.mcp = mcp_client.McpManager(d / "mcp_servers.json", logs_dir())
+        self.mcp.memory_mb = int(self.settings.get("isolation.mcp_memory_mb", 2048) or 2048)
         mcp_client.set_manager(self.mcp)
         self.agent = AgentService(self.settings, self.sandbox, self.backup, self.llama, self.db,
                                   d / "checkpoints.db")
