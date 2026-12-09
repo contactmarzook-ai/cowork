@@ -315,6 +315,14 @@ Star Desk's icon is two glowing four-pointed stars. The **golden sun star** sits
 |---|---|
 | ![](docs/screenshots/170-logo-sizes.png) | ![](docs/screenshots/171-quick-logo-dark.png) |
 
+## Every page, light and dark
+
+All screens of Star Desk v2.6 (splash, onboarding, chat, approvals, Deliverables, Undo, Memory, skills, schedules, hot folders, flows, projects, meeting recorder, every Settings section, audit log, Run Inspector, chat search, the floating button and the Quick-Prompt bar) are in [docs/screenshots/pages](docs/screenshots/pages).
+
+| Light | Dark |
+|---|---|
+| ![](docs/screenshots/pages/00-all-pages-light.png) | ![](docs/screenshots/pages/00-all-pages-dark.png) |
+
 ## How it works
 
 ```

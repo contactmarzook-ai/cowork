@@ -21,7 +21,7 @@ Star Desk is an offline AI coworker for Windows. Every version below was built f
 | v2.3 Opt-in connected features | 266b755 | In online mode only, each switched on separately: web access, Microsoft 365 / Google Drive, remote MCP plug-ins, parallel helpers. |
 | v2.4 Enterprise deployment & quality set | 0a042a1 | Per-machine MSI, Group Policy (ADMX/ADML, locked settings shown in the UI), Ed25519-signed offline `.sdupdate` packages, 53-task quality set with JSON/HTML reports, model recommendation by RAM. |
 | v2.5 Team reporting | aa21533 | Each PC posts job results (scheduled skills, hot folders, email triggers, flows, ▶ Run) to a Teams channel; chats are never reported. Workflow (Adaptive Card) or legacy webhook URLs, offline outbox with retry/backoff, file names hidden on request, admin policies (TeamReporting, TeamsWebhookUrl, TeamReportLabel, TeamReportHideFileNames). |
-| v2.6 Earth-glow logo | see roadmap | The front star stays a golden sun; the star behind glows blue, green and violet like the Earth from space. Every icon size, tray, installer, splash, header, Quick-Prompt and pill; separate small-size layout so both stars read at 16 px in light and dark. |
+| v2.6 Earth-glow logo | 333c990 | The front star stays a golden sun; the star behind glows blue, green and violet like the Earth from space. Every icon size, tray, installer, splash, header, Quick-Prompt and pill; separate small-size layout so both stars read at 16 px in light and dark. |
 
 ## Upgrading
 - Per-user installer or per-machine MSI (`msiexec /i StarDesk-<version>.msi /qn`); settings, chats, skills, flows and audit logs in `%APPDATA%\StarDesk` are kept.
