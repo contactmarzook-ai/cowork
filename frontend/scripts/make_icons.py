@@ -1,4 +1,7 @@
-"""Render every Star Desk icon from one vector sparkle (SPEC §25).
+"""Render every Star Desk icon from two vector sparkles (SPEC §25, logo v2.6).
+
+The front sparkle is the golden "sun"; the smaller one behind it glows blue, violet and green like the Earth seen
+from space.
 
     python frontend/scripts/make_icons.py
 
@@ -10,7 +13,8 @@ Writes, under frontend/:
   public/favicon.svg   window favicon
 
 Each small size is rendered from the vector at that size (not scaled down from 512) with size-specific
-detail: the glow and the little companion sparkle are dropped where they would turn to mush.
+detail: at 16–32 px both sparkles move apart and the Earth sparkle grows, so both still read; the glow is dropped
+where it would turn to mush.
 Needs Pillow and numpy. The generated files are committed, so builds never need to run this.
 """
 from __future__ import annotations
@@ -36,10 +40,15 @@ SPREAD = 0.10    # handle pull toward the neighbouring arm; larger = rounder wai
 # small companion sparkle (upper right), in the main sparkle's unit space
 COMPANION = (0.66, -0.68, 0.27)  # cx, cy, scale
 
-# gold palette: pale centre → gold → amber → deep amber edge
+# gold palette (the sun, in front): pale centre → gold → amber → deep amber edge
 GOLD = [(0.0, (255, 249, 222)), (0.28, (255, 222, 115)), (0.62, (247, 176, 36)), (1.0, (196, 112, 10))]
 EDGE = (150, 82, 6)
 GLOW = (255, 196, 60)
+# Earth palette (the star behind): bright atmosphere centre → green land → ocean blue → violet edge of space
+EARTH = [(0.0, (236, 255, 247)), (0.18, (134, 239, 196)), (0.40, (52, 211, 153)), (0.62, (59, 130, 246)),
+         (0.84, (99, 102, 241)), (1.0, (124, 58, 237))]
+EARTH_EDGE = (67, 56, 202)
+EARTH_GLOW = (96, 165, 250)
 
 
 def segments(cx: float = 0.0, cy: float = 0.0, s: float = 1.0, reach: float | None = None) -> list[tuple]:
@@ -77,23 +86,26 @@ def polygon(segs: list[tuple], px: float, ox: float, oy: float, steps: int = 48)
 
 
 # --- layout per size ------------------------------------------------------------------------------------------
+SMALL_MAIN, SMALL_COMPANION = (-0.15, 0.15, 0.84), (0.58, -0.58, 0.41)  # 16–32 px: both stay readable
+
+
 def layout(size: int) -> dict:
-    """Detail level for a pixel size: the glow and companion are dropped where they would turn to mush."""
+    """Detail level for a pixel size. Small sizes pull the stars apart and enlarge the Earth star."""
     if size <= 20:
-        return {"main": (0.0, 0.0, 1.0), "companion": False, "glow": 0.0, "edge": 0.06, "reach": 0.52}
+        return {"main": SMALL_MAIN, "companion": SMALL_COMPANION, "glow": 0.0, "edge": 0.06, "reach": 0.52}
     if size <= 32:
-        return {"main": (0.0, 0.0, 0.96), "companion": False, "glow": 0.05, "edge": 0.04, "reach": 0.46}
+        return {"main": SMALL_MAIN, "companion": SMALL_COMPANION, "glow": 0.04, "edge": 0.04, "reach": 0.46}
     if size <= 64:
-        return {"main": (-0.06, 0.07, 0.86), "companion": True, "glow": 0.07, "edge": 0.025}
-    return {"main": (-0.06, 0.07, 0.84), "companion": True, "glow": 0.09, "edge": 0.010}
+        return {"main": (-0.08, 0.09, 0.85), "companion": (0.64, -0.65, 0.31), "glow": 0.07, "edge": 0.025}
+    return {"main": (-0.06, 0.07, 0.84), "companion": COMPANION, "glow": 0.09, "edge": 0.010}
 
 
-def gradient(size: int, cx: float, cy: float, radius: float) -> Image.Image:
-    """Radial gold gradient (RGB) centred on (cx, cy) in pixels."""
+def gradient(size: int, cx: float, cy: float, radius: float, palette=GOLD) -> Image.Image:
+    """Radial gradient (RGB) centred on (cx, cy) in pixels."""
     yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
     t = np.clip(np.hypot(xx - cx, yy - cy) / radius, 0, 1)
-    stops = np.array([g[0] for g in GOLD], dtype=np.float32)
-    rgb = np.stack([np.interp(t, stops, [g[1][i] for g in GOLD]) for i in range(3)], axis=-1)
+    stops = np.array([g[0] for g in palette], dtype=np.float32)
+    rgb = np.stack([np.interp(t, stops, [g[1][i] for g in palette]) for i in range(3)], axis=-1)
     return Image.fromarray(rgb.round().astype(np.uint8), "RGB")
 
 
@@ -111,27 +123,28 @@ def render(size: int) -> Image.Image:
     big = size * ss
     half = big / 2
     L = layout(size)
-    parts = [L["main"]] + ([COMPANION] if L["companion"] else [])
+    reach = L.get("reach")
+    # back to front: the Earth star first, then the sun
+    stars = [(L["companion"], EARTH, EARTH_EDGE, EARTH_GLOW), (L["main"], GOLD, EDGE, GLOW)]
 
     out = Image.new("RGBA", (big, big), (0, 0, 0, 0))
-    reach = L.get("reach")
-    full = shape_mask(big, [segments(*p, reach=reach) for p in parts])
-    if L["glow"]:
-        g = full.filter(ImageFilter.GaussianBlur(L["glow"] * big))
-        glow = Image.new("RGBA", (big, big), GLOW + (0,))
-        glow.putalpha(g.point(lambda v: round(v * 0.8)))
-        out = Image.alpha_composite(out, glow)
     edge_px = max(1, round(L["edge"] * big))
-    for cx, cy, s in parts:
+    for (cx, cy, s), palette, edge_rgb, glow_rgb in stars:
         mask = shape_mask(big, [segments(cx, cy, s, reach=reach)])
-        # each sparkle gets its own gradient: pale centre to deep amber tips
-        body = gradient(big, half + cx * half, half + cy * half, s * half * 0.95).convert("RGBA")
+        if L["glow"]:
+            # the halo scales with the star, so the small Earth star gets a soft round glow, not a square haze
+            g = mask.filter(ImageFilter.GaussianBlur(L["glow"] * big * min(1.0, s / 0.84) * 1.4))
+            glow = Image.new("RGBA", (big, big), glow_rgb + (0,))
+            glow.putalpha(g.point(lambda v: round(v * 0.8)))
+            out = Image.alpha_composite(out, glow)
+        body = gradient(big, half + cx * half, half + cy * half, s * half * 0.95, palette).convert("RGBA")
         body.putalpha(mask)
         out = Image.alpha_composite(out, body)
-        # thin deep-amber outline so the star reads on white and inside its own glow
-        ring = ImageChops.subtract(mask, mask.filter(ImageFilter.MinFilter(edge_px * 2 + 1)))
-        edge = Image.new("RGBA", (big, big), EDGE + (0,))
-        edge.putalpha(ring.point(lambda v: round(v * 0.8)))
+        # a thin darker outline so each star reads on white, on dark and inside its own glow
+        e_px = edge_px if palette is GOLD else max(1, round(edge_px * 0.6))  # keep the Earth colours at 16 px
+        ring = ImageChops.subtract(mask, mask.filter(ImageFilter.MinFilter(e_px * 2 + 1)))
+        edge = Image.new("RGBA", (big, big), edge_rgb + (0,))
+        edge.putalpha(ring.point(lambda v: round(v * (0.8 if palette is GOLD else 0.65))))
         out = Image.alpha_composite(out, edge)
     return out.resize((size, size), Image.LANCZOS)
 
@@ -153,29 +166,37 @@ def write_ico(path: Path, sizes: list[int]) -> None:
     path.write_bytes(header + entries + data)
 
 
-def svg_doc(size: int = 512, glow: bool = True) -> str:
-    L = layout(512)
-    cx, cy, s = L["main"]
-    kx, ky, ks = COMPANION
-    main = svg_path(segments(cx, cy, s), 50, 50, 50)
-    comp = svg_path(segments(kx, ky, ks), 50, 50, 50)
-    stops = "".join(f'<stop offset="{t:g}" stop-color="#{c[0]:02x}{c[1]:02x}{c[2]:02x}"/>' for t, c in GOLD)
+def _hex(c: tuple) -> str:
+    return f"#{c[0]:02x}{c[1]:02x}{c[2]:02x}"
 
-    def grad(gid: str, x: float, y: float, r: float) -> str:
+
+def svg_doc(size: int = 512, glow: bool = True, small: bool = False) -> str:
+    L = layout(16 if small else 512)
+    cx, cy, s = L["main"]
+    kx, ky, ks = L["companion"]
+    reach = L.get("reach")
+    main = svg_path(segments(cx, cy, s, reach=reach), 50, 50, 50)
+    comp = svg_path(segments(kx, ky, ks, reach=reach), 50, 50, 50)
+
+    def grad(gid: str, x: float, y: float, r: float, palette) -> str:
+        stops = "".join(f'<stop offset="{t:g}" stop-color="{_hex(c)}"/>' for t, c in palette)
         return (f'<radialGradient id="{gid}" gradientUnits="userSpaceOnUse" cx="{50 + x * 50:.2f}" '
                 f'cy="{50 + y * 50:.2f}" r="{r * 50 * 0.95:.2f}">{stops}</radialGradient>')
 
-    edge = f"#{EDGE[0]:02x}{EDGE[1]:02x}{EDGE[2]:02x}"
     glow_def = (
         '<filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.5"/></filter>'
         if glow else ""
     )
-    glow_use = f'<g filter="url(#glow)" fill="#ffc43c" opacity=".7"><path d="{main}"/><path d="{comp}"/></g>' if glow else ""
+    glow_earth = f'<path filter="url(#glow)" fill="{_hex(EARTH_GLOW)}" opacity=".75" d="{comp}"/>' if glow else ""
+    glow_sun = f'<path filter="url(#glow)" fill="#ffc43c" opacity=".7" d="{main}"/>' if glow else ""
+    sw = "2.2" if small else ".9"
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="{size}" height="{size}">'
-        f"<defs>{grad('gold', cx, cy, s)}{grad('gold2', kx, ky, ks)}{glow_def}</defs>{glow_use}"
-        f'<g stroke="{edge}" stroke-opacity=".8" stroke-width=".9" stroke-linejoin="round">'
-        f'<path fill="url(#gold)" d="{main}"/><path fill="url(#gold2)" d="{comp}"/></g></svg>\n'
+        f"<defs>{grad('gold', cx, cy, s, GOLD)}{grad('earth', kx, ky, ks, EARTH)}{glow_def}</defs>"
+        f'{glow_earth}<path fill="url(#earth)" stroke="{_hex(EARTH_EDGE)}" stroke-opacity=".8" stroke-width="{sw}" '
+        f'stroke-linejoin="round" d="{comp}"/>'
+        f'{glow_sun}<path fill="url(#gold)" stroke="{_hex(EDGE)}" stroke-opacity=".8" stroke-width="{sw}" '
+        f'stroke-linejoin="round" d="{main}"/></svg>\n'
     )
 
 
@@ -188,8 +209,10 @@ def main() -> None:
     write_ico(BUILD / "icon.ico", [16, 20, 24, 32, 40, 48, 64, 128, 256])
     render(16).save(BUILD / "tray.png", optimize=True)
     render(32).save(BUILD / "tray@2x.png", optimize=True)
-    print("main path:", svg_path(segments(*layout(512)["main"]), 50, 50, 50))
-    print("companion path:", svg_path(segments(*COMPANION), 50, 50, 50))
+    for name, size in (("large", 512), ("small", 16)):
+        L = layout(size)
+        print(f"{name} main:", svg_path(segments(*L["main"], reach=L.get("reach")), 50, 50, 50))
+        print(f"{name} companion:", svg_path(segments(*L["companion"], reach=L.get("reach")), 50, 50, 50))
 
 
 if __name__ == "__main__":

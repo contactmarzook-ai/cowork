@@ -1465,7 +1465,7 @@ Owner's request: a sparkle icon in the spirit of a four-pointed AI "sparkle", bu
 ### 25.1 Design
 - **Shape:** a four-pointed sparkle with concave sides (cubic Bézier arms, vertical arms 1.0, horizontal 0.82; handles at 40 % of each arm, pulled 10 % toward the neighbouring arm). A small companion sparkle sits at the upper right.
 - **Colour:** radial gold gradient per sparkle — `#fff9de` centre → `#ffde73` → `#f7b024` → `#c4700a` tips — with a thin deep-amber outline (`#965206`, 80 %) so it reads on white, and a soft gold glow (`#ffc43c`) so it reads on dark backgrounds.
-- **Per-size detail:** every size is drawn from the vector at that size, not scaled down from 512. 16–20 px: plumper arms, no glow, no companion, heavier outline. 24–32 px: slight glow, no companion. 40 px and up: glow and companion.
+- **Per-size detail:** every size is drawn from the vector at that size, not scaled down from 512. 16–20 px: plumper arms, no glow, heavier outline. 24–32 px: slight glow. Since v2.6 every size shows the companion (§37).
 
 ### 25.2 Files — one source
 `frontend/scripts/make_icons.py` (Pillow + numpy) writes everything; the outputs are committed so builds never run it:
@@ -1479,7 +1479,7 @@ Owner's request: a sparkle icon in the spirit of a four-pointed AI "sparkle", bu
 | `public/favicon.svg` | `<link rel="icon">` in `index.html`, `quick.html`, `pill.html` |
 
 ### 25.3 In the app
-`<StarMark size glow companion title>` (`components/common/StarMark.tsx`) is the same paths and gradient as inline SVG; the glow is a CSS `drop-shadow`, so it is never clipped. It replaces every ★ glyph mark: the header badge (22 px), the starting screen (56 px), the Quick-Prompt bar label (14 px, no companion) and the floating pill (34 px on a fixed dark disc `#111827` with a gold ring, the same in light and dark themes).
+`<StarMark size glow companion title>` (`components/common/StarMark.tsx`) is the same paths and gradient as inline SVG; the glow is a CSS `drop-shadow`, so it is never clipped. It replaces every ★ glyph mark: the header badge (22 px), the starting screen (56 px), the Quick-Prompt bar label (14 px) and the floating pill (34 px on a fixed dark disc `#111827` with a gold ring, the same in light and dark themes).
 
 ### 25.4 Verification
 - Vitest `state/icon.test.ts`: `StarMark` paths and colours match `build/icon.svg` and `public/favicon.svg`; the `.ico` directory is valid, every entry is a PNG of the declared size, and 16/24/32/48/256 are present; `icon.png` 512, tray 16 and 32; `electron-builder.yml` uses `icon.ico` and ships the tray files; all three pages link the favicon; no ★ glyph left in the header or pill.
@@ -1940,3 +1940,21 @@ Owner's request (docs/roadmap/teams-reporting.md): every PC that runs Star Desk 
   - the audit rows.
 - `--self-test` `team_report`: a report goes through the outbox into a MessageCard and an Adaptive Card without the network.
 - Vitest `v25.test.ts`; Electron/xvfb in light and dark: Settings → Team reporting.
+
+
+## 37. v2.6 — Logo: golden sun star in front, Earth-glow star behind
+
+Owner's request: keep the front star's golden sun glow; the star behind becomes a glowing blend of blue, violet and green, like the Earth seen from space. Everything else in §25 stands.
+
+### 37.1 Design
+- **Front (sun) star:** unchanged — gold gradient `#fff9de → #ffde73 → #f7b024 → #c4700a`, amber outline `#965206`, gold glow `#ffc43c`.
+- **Back (Earth) star:** radial gradient `#ecfff7` (bright atmosphere) → `#86efc4` → `#34d399` (green land) → `#3b82f6` (ocean blue) → `#6366f1` → `#7c3aed` (violet edge), indigo outline `#4338ca` (80 %), blue glow `#60a5fa` (75 %). Drawn **before** the sun star so it sits behind.
+- **Small sizes (≤ 32 px):** a separate layout — sun star at (−0.15, 0.15) scale 0.84, Earth star at (0.58, −0.58) scale 0.41 — so the two stars don't merge and the Earth star stays visible at 16 px on light and dark taskbars. 64 px: sun (−0.08, 0.09) 0.85, Earth (0.64, −0.65) 0.31. Larger: §25 layout.
+
+### 37.2 Files
+`scripts/make_icons.py` regenerates `build/icon.{svg,png,ico}`, `build/tray.png`, `build/tray@2x.png` and `public/favicon.svg` (also used by the splash). `StarMark` exports `STAR_EARTH`, `STAR_EARTH_EDGE`, `STAR_EARTH_GLOW` and the small-layout paths `STAR_MAIN_SMALL` / `STAR_COMPANION_SMALL`; sizes ≤ 32 px use them. The glow is an SVG blur on each star (blue behind, gold in front) with `overflow: visible`; there is no blur at 20 px and below. The Quick-Prompt label now shows both stars.
+
+### 37.3 Verification
+- `state/icon.test.ts` also checks the Earth palette, outline and glow in `icon.svg` and `favicon.svg`, and that the Earth star is drawn before the sun star.
+- A contact sheet of 16/20/24/32/48/64/256 px on white and on `#0b1020`: both stars visible at every size.
+- Electron/xvfb, light and dark: splash, header, starting screen, Quick-Prompt and pill.

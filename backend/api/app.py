@@ -43,7 +43,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 

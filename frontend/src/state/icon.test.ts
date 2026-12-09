@@ -1,7 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { STAR_COMPANION, STAR_EDGE, STAR_GOLD, STAR_MAIN } from '../components/common/StarMark';
+import {
+  STAR_COMPANION,
+  STAR_EARTH,
+  STAR_EARTH_EDGE,
+  STAR_EARTH_GLOW,
+  STAR_EDGE,
+  STAR_GOLD,
+  STAR_MAIN,
+} from '../components/common/StarMark';
 
 // SPEC §25: one sparkle everywhere: in-app mark, favicon, app/installer .ico and tray icons.
 const root = resolve(__dirname, '..', '..');
@@ -21,7 +29,18 @@ describe('Star Desk icon', () => {
       expect(svg).toContain(`d="${STAR_COMPANION}"`);
       for (const [, c] of STAR_GOLD) expect(svg).toContain(c);
       expect(svg).toContain(STAR_EDGE);
+      for (const [, c] of STAR_EARTH) expect(svg).toContain(c);
+      expect(svg).toContain(STAR_EARTH_EDGE);
+      expect(svg).toContain(STAR_EARTH_GLOW);
+      // the Earth star is drawn first, behind the golden sun
+      expect(svg.indexOf(`d="${STAR_COMPANION}"`)).toBeLessThan(svg.indexOf(`d="${STAR_MAIN}"`));
     }
+  });
+
+  it('keeps the gold sun in front and the Earth star glowing blue-green-violet behind it', () => {
+    expect(STAR_GOLD.map(([, c]) => c)).toContain('#f7b024');
+    const earth = STAR_EARTH.map(([, c]) => c);
+    expect(earth).toEqual(expect.arrayContaining(['#34d399', '#3b82f6', '#7c3aed']));
   });
 
   it('ships a multi-size .ico for Windows (16–256, PNG-compressed)', () => {

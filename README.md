@@ -1,4 +1,4 @@
-<img src="frontend/build/icon.png" width="96" alt="Star Desk golden sparkle icon" align="right" />
+<img src="frontend/build/icon.png" width="96" alt="Star Desk icon: golden sun star with an Earth-glow star behind" align="right" />
 
 # Star Desk
 
@@ -20,6 +20,8 @@
 <sub>48-second demo ([1080p MP4](demo/stardesk-demo.mp4)), recorded with `npm run record-demo` (see [Demo recording](#demo-recording)).</sub>
 
 ## Get the app
+
+What changed in each version: [release notes](docs/RELEASE_NOTES.md).
 
 **Download:** open the repository's **Actions** tab, select the latest green **Build & test** run, and download the **StarDesk-Windows** artifact. It contains:
 
@@ -303,11 +305,15 @@ Star Desk has a quieter, cleaner look in light and dark: soft warm greys instead
 
 ### New icon
 
-Star Desk now has a golden, glowing four-pointed sparkle as its icon: on the taskbar, desktop and Start-menu shortcuts, the installer, the system tray, notifications, the window header and the floating Office button. Small sizes (the 16-pixel tray icon) are drawn separately so they stay crisp.
+Star Desk's icon is two glowing four-pointed stars. The **golden sun star** sits in front, and behind it a smaller **Earth star** glows blue, green and violet, like the Earth seen from space (v2.6). The icon appears on the taskbar, the desktop and Start-menu shortcuts, the installer, the system tray, notifications, the startup screen, the window header, the Quick-Prompt bar and the floating Office button. Small sizes (down to the 16-pixel tray icon) are drawn separately, with the stars further apart, so both stay readable on light and dark taskbars.
 
 | Header (light / dark) | Floating button | Starting screen |
 |---|---|---|
 | ![](docs/screenshots/60-header-light.png) ![](docs/screenshots/60-header-dark.png) | ![](docs/screenshots/61-pill.png) | ![](docs/screenshots/62-starting.png) |
+
+| Every icon size on white and on a dark taskbar | Quick-Prompt bar (dark) |
+|---|---|
+| ![](docs/screenshots/170-logo-sizes.png) | ![](docs/screenshots/171-quick-logo-dark.png) |
 
 ## How it works
 
