@@ -26,6 +26,6 @@ each in its own work session. The next session is scheduled only after the previ
 | Final full report (release notes for everything above) | [../RELEASE_NOTES.md](../RELEASE_NOTES.md) | done (333c990) |
 | Screenshots of every page, light and dark (last) | [screenshots.md](screenshots.md) | done |
 | v2.7 Teams chat, desktop app control, regulator web scraping, online code help | [v2.7.md](v2.7.md) | done (a8eb174) |
-| v2.8 Web toggle and Short / Normal / Deep dive answers | [v2.8.md](v2.8.md) | in progress |
+| v2.8 Web toggle and Short / Normal / Deep dive answers | [v2.8.md](v2.8.md) | done (f6a7700) |
 
 When a version ships, its row becomes `done (<commit>)`.
