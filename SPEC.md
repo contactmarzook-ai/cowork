@@ -1831,3 +1831,58 @@ New groups only: `web`, `m365`, `teams`, `gdrive`, `helpers`, plus remote `mcp:<
 - pytest `test_v23.py` (no real network: `httpx.MockTransport`): offline gating and 409s; settings validation; device-code sign-in, polling, refresh and DPAPI storage; Graph and Drive tools (search, download + undo, Teams Tier 3); web allow-list, redirects, size cap, HTML to text, search JSON; outbound privacy block; remote MCP over HTTP against an in-process MCP server; helpers concurrency, read-only toolset, cancellation; llama `--parallel` arguments.
 - `--self-test`: `connected` (gating + web text extraction offline).
 - Vitest `v23.test.ts`; Electron/xvfb in light and dark: Connected settings, sign-in code, web answer, helpers progress.
+
+## 35. v2.4 — Enterprise deployment (MSI, Group Policy, offline updates) and the quality test set
+
+Offline-first is unchanged; nothing here needs the internet. Policies only ever *restrict* or *pre-set* — they never turn an online feature on.
+
+### 35.1 Silent install and MSI
+- The NSIS installer (`StarDesk-Setup-<v>.exe`, per user) installs silently with `/S`; `/D=<folder>` sets the folder.
+- New **MSI** (`StarDesk-<v>.msi`, per machine, Program Files) for Intune, SCCM and GPO software installation: `msiexec /i StarDesk-<v>.msi /qn /norestart`, removed with `msiexec /x … /qn`. CI installs the MSI silently, checks the installed files, runs the installed backend's self-test and uninstalls it.
+- `docs/deployment.md` explains both, the policy templates and offline updates.
+
+### 35.2 Group Policy (`core/policy.py`, `deploy/policy/StarDesk.admx` + `en-US/StarDesk.adml`)
+- Read at start-up from `HKLM\Software\Policies\StarDesk` (computer) and `HKCU\Software\Policies\StarDesk` (user; the computer value wins). For tests and non-Windows development, `COWORK_POLICY_FILE` points to a JSON file with the same value names.
+- Policies (value name → effect; every one is **locked**: the Settings page shows it as *Managed by your organisation*, and `PATCH /api/settings` refuses to change it):
+
+  | Value | Type | Effect |
+  |---|---|---|
+  | `AllowOnlineMode` | DWORD 0 | `llm.mode` locked to `local`; API keys cannot be saved |
+  | `LlmMode` | SZ local\|cloud | `llm.mode` locked to this value |
+  | `AllowedProviders` | SZ (comma list) | only these online providers can be chosen or get a key |
+  | `ApprovedFolders` | MULTI_SZ | these folders are added as workspaces and cannot be removed |
+  | `RestrictFoldersToApproved` | DWORD 1 | the user may only add folders inside the approved folders |
+  | `RequireApprovalForEdits` | DWORD 1 | Tier 2 approval locked on (Tier 3 approval is always on) |
+  | `PrivacyGuardMode` | SZ warn\|auto_mask | the online privacy guard locked to this mode (`off` is not accepted) |
+  | `AllowCodeRunner` | DWORD 0 | the Python code runner locked off |
+  | `AllowConnectedFeatures` | DWORD 0 | web access, Microsoft 365 and Google Drive locked off; remote MCP servers blocked |
+  | `AllowRemoteMcp` | DWORD 0 | remote MCP servers blocked (local ones still run) |
+  | `AllowParallelHelpers` | DWORD 0 | parallel helpers locked off |
+  | `WebAllowedDomains` | MULTI_SZ | the web allow-list, locked |
+  | `M365ClientId`, `M365Tenant` | SZ | the Microsoft 365 app registration, locked |
+  | `GoogleClientId`, `GoogleClientSecret` | SZ | the Google Drive client, locked |
+  | `UpdateFolder` | SZ | a folder or share where IT puts update packages (§35.3) |
+  | `UpdatePublicKeys` | MULTI_SZ | extra trusted update-signing keys (base64 Ed25519) |
+  | `AllowUnsignedUpdates` | DWORD 1 | accept packages that are only checksum-verified (test labs) |
+- `GET /api/policy` returns the active policies, their source and the locked setting keys; `GET /api/settings` includes `policy.locked`. Invalid values are ignored and listed as problems (Diagnostics shows them).
+- The ADMX/ADML templates define every value above under *Administrative Templates → Star Desk* (computer and user). A test checks that the templates and `policy.py` list the same values.
+
+### 35.3 Offline update packages (`core/updates.py`, `scripts/make_update_package.py`)
+- A package is a `.sdupdate` zip: `manifest.json` (`product`, `version`, `min_version`, `created`, `notes`, `installer` and every file's `sha256` and size), `manifest.sig` (Ed25519 signature of the manifest bytes) and the installer (`.exe` or `.msi`).
+- **Checks on import** (`POST /api/updates/import {path}`, or found in the policy `UpdateFolder`): a zip with only the expected names (no paths outside it), the product name, a newer version than the running one and not below `min_version`, every file's SHA-256 and size, and the signature by a **trusted key** — keys bundled in `resources/update_keys/*.pub` plus the policy `UpdatePublicKeys`. Without a valid signature the package is refused unless the policy `AllowUnsignedUpdates` is set. Every import is in the audit log.
+- `GET /api/updates` lists imported packages and those waiting in the update folder; `POST /api/updates/{version}/install` (Windows only) checks the package again, then starts the installer silently (`/S`, or `msiexec /i … /qn /norestart` for an MSI) and Star Desk closes. Nothing is downloaded, ever.
+- `scripts/make_update_package.py` builds and signs a package (`--keygen` makes a key pair; the private key stays with IT).
+- Settings → **Updates**: the version, *Import update package…*, the package's check result and notes, *Install and restart*.
+
+### 35.4 Quality test set (`quality/`)
+- **52 realistic office tasks** in 8 categories (Excel, Word, PDF, PowerPoint, files and folders, analysis, review and compare, email-style writing). Each task has its input files (generated on the fly), a prompt, **checks** on the result (file exists, sheet/cell/row values, document text, answer text, tool used, no file outside the output folder changed) and a **reference solution** (the tool calls a correct run would make).
+- `cowork-backend --quality [--tasks id,…] [--categories …] [--out report]` (and `POST /api/quality/run`, `GET /api/quality/status`, `GET /api/quality/report`) runs the set against the current model in a throw-away workspace, approving every step automatically, and writes a **scored report** (JSON + HTML): per-task pass/fail with the failed checks, score per category, total, time per task, the model and the release.
+- The reference solutions are run in the tests with a scripted model and must score 100 %: the checks themselves are tested.
+- **Model recommendation by RAM** (`GET /api/models/recommendation`): from the model catalogue, the best model whose `min_ram_gb` fits the PC's RAM (with headroom for Windows and Office), and what to expect; shown in Settings → Local models and in the setup wizard. The quality report records the RAM so results can be compared across PCs.
+- Settings → Diagnostics → **Quality test set**: run it (all or one category), see the score and open the report.
+
+### 35.5 Tests
+- pytest `test_v24.py`: policy parsing and locking (settings, folders, providers, connected features, remote MCP), ADMX/ADML consistency, Windows registry reading (Windows CI); update packages (good, tampered, wrong key, unsigned, older version, path tricks, folder scan, install command); quality runner with the reference solutions (100 %) and with a model that does nothing (low score), report files; RAM recommendation.
+- `--self-test`: `policy_updates` (policy file + a signed package round trip) and `quality_set` (task definitions load, fixtures build).
+- CI: silent MSI install/uninstall.
+- Vitest `v24.test.ts`; Electron/xvfb in light and dark: managed settings, update import, quality report.

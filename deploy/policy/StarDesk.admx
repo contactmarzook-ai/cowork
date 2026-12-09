@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Star Desk Group Policy template (SPEC §35.2). Copy to %SystemRoot%\PolicyDefinitions (or the central store) with en-US\StarDesk.adml. -->
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="stardesk" namespace="StarDesk.Policies" />
+    <using prefix="windows" namespace="Microsoft.Policies.Windows" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <supportedOn>
+    <definitions>
+      <definition name="SUPPORTED_StarDesk24" displayName="$(string.SUPPORTED_StarDesk24)" />
+    </definitions>
+  </supportedOn>
+  <categories>
+    <category name="StarDesk" displayName="$(string.StarDesk)" />
+  </categories>
+  <policies>
+    <policy name="AllowOnlineMode" class="Both" displayName="$(string.AllowOnlineMode)" explainText="$(string.AllowOnlineMode_Help)" key="Software\Policies\StarDesk" valueName="AllowOnlineMode">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="LlmMode" class="Both" displayName="$(string.LlmMode)" explainText="$(string.LlmMode_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.LlmMode)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <elements>
+        <enum id="LlmMode" valueName="LlmMode" required="true">
+          <item displayName="$(string.LlmMode_local)"><value><string>local</string></value></item>
+          <item displayName="$(string.LlmMode_cloud)"><value><string>cloud</string></value></item>
+        </enum>
+      </elements>
+    </policy>
+    <policy name="AllowedProviders" class="Both" displayName="$(string.AllowedProviders)" explainText="$(string.AllowedProviders_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.AllowedProviders)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <elements>
+        <text id="AllowedProviders" valueName="AllowedProviders" required="true" />
+      </elements>
+    </policy>
+    <policy name="ApprovedFolders" class="Both" displayName="$(string.ApprovedFolders)" explainText="$(string.ApprovedFolders_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.ApprovedFolders)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <elements>
+        <multiText id="ApprovedFolders" valueName="ApprovedFolders" required="true" />
+      </elements>
+    </policy>
+    <policy name="RestrictFoldersToApproved" class="Both" displayName="$(string.RestrictFoldersToApproved)" explainText="$(string.RestrictFoldersToApproved_Help)" key="Software\Policies\StarDesk" valueName="RestrictFoldersToApproved">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="RequireApprovalForEdits" class="Both" displayName="$(string.RequireApprovalForEdits)" explainText="$(string.RequireApprovalForEdits_Help)" key="Software\Policies\StarDesk" valueName="RequireApprovalForEdits">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="PrivacyGuardMode" class="Both" displayName="$(string.PrivacyGuardMode)" explainText="$(string.PrivacyGuardMode_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.PrivacyGuardMode)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <elements>
+        <enum id="PrivacyGuardMode" valueName="PrivacyGuardMode" required="true">
+          <item displayName="$(string.PrivacyGuardMode_warn)"><value><string>warn</string></value></item>
+          <item displayName="$(string.PrivacyGuardMode_auto_mask)"><value><string>auto_mask</string></value></item>
+        </enum>
+      </elements>
+    </policy>
+    <policy name="AllowCodeRunner" class="Both" displayName="$(string.AllowCodeRunner)" explainText="$(string.AllowCodeRunner_Help)" key="Software\Policies\StarDesk" valueName="AllowCodeRunner">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowConnectedFeatures" class="Both" displayName="$(string.AllowConnectedFeatures)" explainText="$(string.AllowConnectedFeatures_Help)" key="Software\Policies\StarDesk" valueName="AllowConnectedFeatures">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowRemoteMcp" class="Both" displayName="$(string.AllowRemoteMcp)" explainText="$(string.AllowRemoteMcp_Help)" key="Software\Policies\StarDesk" valueName="AllowRemoteMcp">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowParallelHelpers" class="Both" displayName="$(string.AllowParallelHelpers)" explainText="$(string.AllowParallelHelpers_Help)" key="Software\Policies\StarDesk" valueName="AllowParallelHelpers">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="WebAllowedDomains" class="Both" displayName="$(string.WebAllowedDomains)" explainText="$(string.WebAllowedDomains_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.WebAllowedDomains)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <elements>
+        <multiText id="WebAllowedDomains" valueName="WebAllowedDomains" required="true" />
+      </elements>
+    </policy>
+    <policy name="M365ClientId" class="Both" displayName="$(string.M365ClientId)" explainText="$(string.M365ClientId_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.M365ClientId)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <elements>
+        <text id="M365ClientId" valueName="M365ClientId" required="true" />
+      </elements>
+    </policy>
+    <policy name="M365Tenant" class="Both" displayName="$(string.M365Tenant)" explainText="$(string.M365Tenant_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.M365Tenant)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <elements>
+        <text id="M365Tenant" valueName="M365Tenant" required="true" />
+      </elements>
+    </policy>
+    <policy name="GoogleClientId" class="Both" displayName="$(string.GoogleClientId)" explainText="$(string.GoogleClientId_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.GoogleClientId)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <elements>
+        <text id="GoogleClientId" valueName="GoogleClientId" required="true" />
+      </elements>
+    </policy>
+    <policy name="GoogleClientSecret" class="Both" displayName="$(string.GoogleClientSecret)" explainText="$(string.GoogleClientSecret_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.GoogleClientSecret)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <elements>
+        <text id="GoogleClientSecret" valueName="GoogleClientSecret" required="true" />
+      </elements>
+    </policy>
+    <policy name="UpdateFolder" class="Both" displayName="$(string.UpdateFolder)" explainText="$(string.UpdateFolder_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.UpdateFolder)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <elements>
+        <text id="UpdateFolder" valueName="UpdateFolder" required="true" />
+      </elements>
+    </policy>
+    <policy name="UpdatePublicKeys" class="Both" displayName="$(string.UpdatePublicKeys)" explainText="$(string.UpdatePublicKeys_Help)" key="Software\Policies\StarDesk" presentation="$(presentation.UpdatePublicKeys)">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <elements>
+        <multiText id="UpdatePublicKeys" valueName="UpdatePublicKeys" required="true" />
+      </elements>
+    </policy>
+    <policy name="AllowUnsignedUpdates" class="Both" displayName="$(string.AllowUnsignedUpdates)" explainText="$(string.AllowUnsignedUpdates_Help)" key="Software\Policies\StarDesk" valueName="AllowUnsignedUpdates">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk24" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+  </policies>
+</policyDefinitions>

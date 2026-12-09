@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Star Desk</displayName>
+  <description>Settings for the Star Desk offline AI coworker</description>
+  <resources>
+    <stringTable>
+      <string id="StarDesk">Star Desk</string>
+      <string id="SUPPORTED_StarDesk24">Star Desk 2.4 or later</string>
+      <string id="AllowOnlineMode">Allow online mode</string>
+      <string id="AllowOnlineMode_Help">Disabled: Star Desk stays in offline (local model) mode and online API keys cannot be saved. Enabled or not configured: the user may choose online mode.</string>
+      <string id="LlmMode">AI mode</string>
+      <string id="LlmMode_Help">Sets and locks the AI mode. Online mode still needs an API key and an allowed provider.</string>
+      <string id="LlmMode_local">Offline (local model)</string>
+      <string id="LlmMode_cloud">Online API</string>
+      <string id="AllowedProviders">Allowed online providers</string>
+      <string id="AllowedProviders_Help">Comma-separated list of the online providers users may choose: openai, anthropic, openrouter. Empty: none.</string>
+      <string id="ApprovedFolders">Approved folders</string>
+      <string id="ApprovedFolders_Help">Folders added for every user as approved workspaces. Users cannot remove them.</string>
+      <string id="RestrictFoldersToApproved">Only allow folders inside the approved folders</string>
+      <string id="RestrictFoldersToApproved_Help">Enabled: users may only add folders that are inside the approved folders.</string>
+      <string id="RequireApprovalForEdits">Ask before creating or editing files (Tier 2)</string>
+      <string id="RequireApprovalForEdits_Help">Enabled: every file creation or edit asks first. Tier 3 actions (delete, overwrite, send) always ask.</string>
+      <string id="PrivacyGuardMode">Online privacy guard</string>
+      <string id="PrivacyGuardMode_Help">Sets and locks how PAN, Aadhaar, card and bank numbers are protected in online mode. It cannot be turned off by policy.</string>
+      <string id="PrivacyGuardMode_warn">Ask the user</string>
+      <string id="PrivacyGuardMode_auto_mask">Mask automatically</string>
+      <string id="AllowCodeRunner">Allow the Python code runner</string>
+      <string id="AllowCodeRunner_Help">Disabled: the sandboxed Python code runner is turned off.</string>
+      <string id="AllowConnectedFeatures">Allow connected features</string>
+      <string id="AllowConnectedFeatures_Help">Disabled: web access, Microsoft 365 and Google Drive are locked off and remote MCP servers are blocked.</string>
+      <string id="AllowRemoteMcp">Allow remote MCP servers</string>
+      <string id="AllowRemoteMcp_Help">Disabled: plug-in (MCP) servers over HTTP are blocked; local ones still run.</string>
+      <string id="AllowParallelHelpers">Allow parallel helpers</string>
+      <string id="AllowParallelHelpers_Help">Disabled: parallel helpers are locked off.</string>
+      <string id="WebAllowedDomains">Web access: allowed sites</string>
+      <string id="WebAllowedDomains_Help">Sets and locks the sites web access may open (one domain per line; subdomains included).</string>
+      <string id="M365ClientId">Microsoft 365: application (client) ID</string>
+      <string id="M365ClientId_Help">The Entra ID app registration used to sign in to Microsoft 365 (device-code flow).</string>
+      <string id="M365Tenant">Microsoft 365: tenant</string>
+      <string id="M365Tenant_Help">Tenant ID or domain, for example contoso.onmicrosoft.com. Default: organizations.</string>
+      <string id="GoogleClientId">Google Drive: client ID</string>
+      <string id="GoogleClientId_Help">OAuth client of type 'TVs and limited input devices'.</string>
+      <string id="GoogleClientSecret">Google Drive: client secret</string>
+      <string id="GoogleClientSecret_Help">The secret of that OAuth client.</string>
+      <string id="UpdateFolder">Offline updates: package folder</string>
+      <string id="UpdateFolder_Help">A folder or network share where IT places .sdupdate packages. Star Desk offers newer signed packages found there.</string>
+      <string id="UpdatePublicKeys">Offline updates: trusted signing keys</string>
+      <string id="UpdatePublicKeys_Help">Extra Ed25519 public keys (base64), one per line, trusted to sign update packages.</string>
+      <string id="AllowUnsignedUpdates">Offline updates: accept unsigned packages</string>
+      <string id="AllowUnsignedUpdates_Help">Enabled: packages that are only checksum-verified are accepted. For test labs only.</string>
+    </stringTable>
+    <presentationTable>
+    <presentation id="LlmMode"><dropdownList refId="LlmMode" noSort="true">AI mode</dropdownList></presentation>
+    <presentation id="AllowedProviders"><textBox refId="AllowedProviders"><label>Allowed online providers</label></textBox></presentation>
+    <presentation id="ApprovedFolders"><multiTextBox refId="ApprovedFolders">Approved folders</multiTextBox></presentation>
+    <presentation id="PrivacyGuardMode"><dropdownList refId="PrivacyGuardMode" noSort="true">Online privacy guard</dropdownList></presentation>
+    <presentation id="WebAllowedDomains"><multiTextBox refId="WebAllowedDomains">Web access: allowed sites</multiTextBox></presentation>
+    <presentation id="M365ClientId"><textBox refId="M365ClientId"><label>Microsoft 365: application (client) ID</label></textBox></presentation>
+    <presentation id="M365Tenant"><textBox refId="M365Tenant"><label>Microsoft 365: tenant</label></textBox></presentation>
+    <presentation id="GoogleClientId"><textBox refId="GoogleClientId"><label>Google Drive: client ID</label></textBox></presentation>
+    <presentation id="GoogleClientSecret"><textBox refId="GoogleClientSecret"><label>Google Drive: client secret</label></textBox></presentation>
+    <presentation id="UpdateFolder"><textBox refId="UpdateFolder"><label>Offline updates: package folder</label></textBox></presentation>
+    <presentation id="UpdatePublicKeys"><multiTextBox refId="UpdatePublicKeys">Offline updates: trusted signing keys</multiTextBox></presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

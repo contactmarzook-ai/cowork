@@ -136,6 +136,9 @@ def _deep_merge(base: dict, patch: dict) -> dict:
     return out
 
 
+_MISSING = object()
+
+
 class Settings:
     """Thread-safe accessor around ``config.json``."""
 
@@ -143,6 +146,9 @@ class Settings:
         self.path = path or (data_dir() / "config.json")
         self._lock = threading.RLock()
         self._data = self._load()
+        from core import policy as _policy
+
+        self.policy = _policy.load()  # Group Policy (SPEC §35.2): pre-set and locked values
 
     # ---- persistence -------------------------------------------------
     def _load(self) -> dict[str, Any]:
@@ -168,20 +174,29 @@ class Settings:
     @property
     def data(self) -> dict[str, Any]:
         with self._lock:
-            return copy.deepcopy(self._data)
+            d = self.policy.apply_all(copy.deepcopy(self._data))
+        d["workspaces"] = self.workspaces()
+        return d
 
     def get(self, dotted: str, default: Any = None) -> Any:
+        if dotted == "workspaces":
+            return self.workspaces()
         cur: Any = self._data
         for part in dotted.split("."):
             if not isinstance(cur, dict) or part not in cur:
-                return default
+                cur = _MISSING
+                break
             cur = cur[part]
-        return copy.deepcopy(cur)
+        val = self.policy.overlay(dotted, None if cur is _MISSING else cur)
+        if val is None and cur is _MISSING:
+            return default
+        return copy.deepcopy(val)
 
     def update(self, patch: dict[str, Any]) -> dict[str, Any]:
         patch = copy.deepcopy(patch)
-        for forbidden in ("secrets", "schema_version", "workspaces"):
+        for forbidden in ("secrets", "schema_version", "workspaces", "policy"):
             patch.pop(forbidden, None)
+        self.policy.check_patch(patch)
         hitl = patch.get("hitl")
         if isinstance(hitl, dict) and hitl.get("tier3_requires_approval") is False:
             raise ValidationFailed("Tier 3 approval cannot be disabled")
@@ -259,6 +274,7 @@ class Settings:
             keys[p] = {"has_key": bool(val), "masked": secrets.mask(val)}
         d["llm"]["cloud"]["keys"] = keys
         d["models_dir"] = str(self.models_dir())
+        d["policy"] = self.policy.public()
         return d
 
     # ---- secrets -------------------------------------------------------
@@ -267,6 +283,12 @@ class Settings:
             raise ValidationFailed(f"Unknown provider {provider}")
         if not key or not key.strip():
             raise ValidationFailed("API key is empty")
+        from core.policy import PolicyLocked
+
+        if self.policy.values.get("llm.mode") == "local":
+            raise PolicyLocked("Your organisation does not allow online mode on this PC")
+        if self.policy.allowed_providers is not None and provider not in self.policy.allowed_providers:
+            raise PolicyLocked(f"Your organisation does not allow {provider}")
         with self._lock:
             self._data.setdefault("secrets", {})[provider] = secrets.protect(key.strip())
             self.save()
@@ -300,9 +322,20 @@ class Settings:
 
     # ---- workspaces ----------------------------------------------------
     def workspaces(self) -> list[dict[str, Any]]:
-        return self.get("workspaces", [])
+        with self._lock:
+            own = copy.deepcopy(self._data.get("workspaces", []))
+        pol = self.policy.folder_workspaces()
+        seen = {os.path.normcase(w["path"]) for w in pol}
+        return pol + [w for w in own if os.path.normcase(w["path"]) not in seen]
 
     def add_workspace(self, path: str, label: str | None, kind: str) -> dict[str, Any]:
+        for ws in self.policy.folder_workspaces():
+            if os.path.normcase(ws["path"]) == os.path.normcase(path):
+                return ws
+        if not self.policy.folder_allowed(path):
+            from core.policy import PolicyLocked
+
+            raise PolicyLocked("Your organisation allows only folders inside: " + "; ".join(self.policy.folders))
         with self._lock:
             for ws in self._data["workspaces"]:
                 if os.path.normcase(ws["path"]) == os.path.normcase(path):
@@ -314,6 +347,10 @@ class Settings:
             return copy.deepcopy(ws)
 
     def remove_workspace(self, ws_id: str) -> bool:
+        if any(w["id"] == ws_id for w in self.policy.folder_workspaces()):
+            from core.policy import PolicyLocked
+
+            raise PolicyLocked("This folder is set by your organisation and cannot be removed")
         with self._lock:
             before = len(self._data["workspaces"])
             self._data["workspaces"] = [w for w in self._data["workspaces"] if w["id"] != ws_id]

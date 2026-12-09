@@ -340,6 +340,9 @@ class McpManager:
         from core import online
 
         st = self.servers[sid]
+        if st.config.remote and online.SETTINGS is not None and not online.SETTINGS.get("mcp.allow_remote", True):
+            st.state, st.error, st.tools = "offline", "Remote servers are blocked by your organisation's policy", []
+            return
         if st.config.remote and not online.online():
             st.state, st.error, st.tools = "offline", "Remote servers run only in online mode", []
             return
