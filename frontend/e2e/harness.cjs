@@ -292,7 +292,13 @@ async function main() {
   await scenario('python: sandboxed run + "Not what I wanted" button', async () => {
     await ask('Total sales by region from sales.csv');
     const ap = win.getByRole('button', { name: /^Approve/ });
-    await Promise.race([ap.waitFor({ timeout: 40000 }).then(() => ap.click()), see(/Totals by region/, 40000)]).catch(() => {});
+    // the run may or may not ask; once this scenario is over, the waiter must not click a later scenario's card
+    let over = false;
+    await Promise.race([
+      ap.waitFor({ timeout: 40000 }).then(() => (over ? undefined : ap.click({ timeout: 5000 }))),
+      see(/Totals by region/, 40000),
+    ]).catch(() => {});
+    over = true;
     await see(/Totals by region/, 60000);
     ok(toolMsgs(0).some((t) => /North\s+150/.test(t)), 'python output not seen by the model');
     await win.getByText('Not what I wanted — ask the online model').first().waitFor({ timeout: 10000 });
