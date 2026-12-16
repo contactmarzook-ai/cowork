@@ -1,10 +1,10 @@
-/** v2.8 (SPEC §39): 🌐 Web toggle and answer length, under the chat box. */
+/** v2.8 (SPEC §39): 🌐 Web toggle and answer length, under the chat box. v2.10 (SPEC §42): the Visual toggle. */
 import { useApp } from '../../state/app';
 import { ANSWER_STYLES, useChatOptions } from '../../state/chatOptions';
 import { useUi } from '../../state/ui';
 
 export function ChatOptionsBar() {
-  const { web, style, setWeb, setStyle } = useChatOptions();
+  const { web, style, setWeb, setStyle, visual, setVisual } = useChatOptions();
   const webReady = useApp((s) => Boolean(s.settings?.web?.enabled));
   const openSettings = useUi((s) => s.setSettingsOpen);
   const on = web && webReady;
@@ -26,6 +26,21 @@ export function ChatOptionsBar() {
         onClick={() => (webReady ? setWeb(!web) : openSettings(true))}
       >
         🌐 {on ? 'Web on' : 'Web off'}
+      </button>
+      <button
+        className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 ${
+          visual ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 text-slate-500 hover:bg-slate-50'
+        }`}
+        aria-pressed={visual}
+        aria-label="Visual mode"
+        title={
+          visual
+            ? 'Visual on: the assistant may open a visible browser or click in desktop apps for this message (press Esc twice to stop)'
+            : 'Background (default): the assistant works through files and Office in the background, without moving your mouse'
+        }
+        onClick={() => setVisual(!visual)}
+      >
+        🖱️ {visual ? 'Visual on' : 'Visual off'}
       </button>
       <span role="radiogroup" aria-label="Answer length" className="inline-flex overflow-hidden rounded-full border border-slate-200">
         {ANSWER_STYLES.map((s) => (

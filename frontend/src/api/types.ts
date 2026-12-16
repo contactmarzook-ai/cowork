@@ -836,10 +836,14 @@ export interface FlowStep {
   continue_on_error: boolean;
   enabled: boolean;
 }
+/** v2.10 (SPEC §42): Background flows use Python / COM / Office tools; Visual flows click on screen. */
+export type FlowMode = 'background' | 'visual';
 export interface Flow {
   id: string | null;
   name: string;
   description: string;
+  mode?: FlowMode;
+  visual?: { slow_mo: number };
   inputs: FlowInput[];
   steps: FlowStep[];
   created_at?: string | null;
@@ -851,8 +855,17 @@ export interface FlowSummary {
   name: string;
   description: string;
   steps: number;
+  mode?: FlowMode;
   inputs: FlowInput[];
   updated_at?: string | null;
+}
+/** v2.10: polled by the Electron shell for the badge and double-Esc (SPEC §42.6) */
+export interface VisualState {
+  active: boolean;
+  sessions: { key: string; kinds: string[] }[];
+  badge: string;
+  banner: string;
+  last_abort: { at: number; reason: string; sessions: string[] } | null;
 }
 export interface FlowTool {
   name: string;

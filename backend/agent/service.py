@@ -18,6 +18,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from agent import planning
 from agent.graph import GATED, REVIEW, AgentDeps, build_graph, select_tools
 from agent.prompts import ANSWER_STYLES, system_prompt
+from core import visual
 from core.audit import AuditLog, error_code_for, target_paths
 from core.db import Database
 from core.observability import Metrics, RunRecorder
@@ -648,20 +649,24 @@ class AgentService:
                     auto_tier2: bool = False, source: str | None = None,
                     pii_decision: str | None = None, _extra_kwargs: dict | None = None,
                     checklist: list[str] | None = None, web: bool | None = None, copy_first: bool = True,
-                    answer_style: str | None = None) -> Iterator[str]:
+                    answer_style: str | None = None, visual_mode: bool | None = None) -> Iterator[str]:
         """``display``: what the chat shows as the user's message (skills show '▶ <name>', SPEC §15.7).
         ``auto_tier2``: run Tier 2 without asking even if the setting says ask (scheduled runs, SPEC §20.1);
         Tier 3 always waits for the user. ``source``: chat | skill | schedule (stored on the thread).
         ``pii_decision``: the answer to a ``pii.review`` event — mask | send (cloud mode, SPEC §22.1).
         ``checklist``: a skill's steps; with plan mode on they become the plan (SPEC §31.1).
         ``web``: the chat box's 🌐 Web toggle — False keeps every web tool out of this turn (SPEC §39.1).
-        ``answer_style``: short | normal | deep (SPEC §39.2)."""
+        ``answer_style``: short | normal | deep (SPEC §39.2).
+        ``visual_mode``: the chat box's Visual toggle — True offers the visual browser / app tools this turn
+        (SPEC §42); otherwise they stay out."""
         if not message or not message.strip():
             raise ValidationFailed("Message is empty")
         if answer_style not in (None,) + ANSWER_STYLES:
             raise ValidationFailed("answer_style must be 'short', 'normal' or 'deep'")
         if web is not None and not isinstance(web, bool):
             raise ValidationFailed("web must be true or false")
+        if visual_mode is not None and not isinstance(visual_mode, bool):
+            raise ValidationFailed("visual must be true or false")
         if pii_decision not in (None, "mask", "send"):
             raise ValidationFailed("pii_decision must be 'mask' or 'send'")
         self._check_idle(tid)
@@ -699,10 +704,14 @@ class AgentService:
             groups = set(groups) | {"project"}
         if web is False and groups is not None:
             groups = set(groups) - {"web"}
+        if visual_mode and groups is not None:
+            groups = set(groups) | set(visual.GROUPS)
         kwargs = {"display": display or message, "context_files": [c["path"] for c in context],
                   "tool_groups": sorted(groups) if groups else []}
         if web is not None:
             kwargs["web"] = web
+        if visual_mode:
+            kwargs["visual"] = True
         if answer_style:
             kwargs["answer_style"] = answer_style
         if live:
@@ -813,6 +822,7 @@ class AgentService:
             finally:
                 with self._lock:
                     self.active.pop(tid, None)
+                visual.release(f"thread:{tid}")  # the badge goes away; the visual browser stays open
                 for fn in self.run_listeners:
                     try:
                         fn(tid, dict(handle.outcome or {"status": "error"}))
@@ -859,6 +869,8 @@ class AgentService:
         guard = self._guard(tid)
         opts = self._turn_opts(tid, graph_input)
         blocked = {"web"} if opts.get("web") is False else set()
+        if not opts.get("visual"):
+            blocked |= set(visual.GROUPS)  # visual control only when the chat box's Visual toggle is on
         if blocked and groups is None:
             groups = {sp.group for sp in available_specs(None)} - blocked
         style = opts.get("answer_style")

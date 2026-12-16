@@ -2,8 +2,13 @@
 
 A flow is one JSON file in ``<data>/flows/<id>.json``::
 
-    {"id", "name", "description", "inputs": [{"name", "type", "default"}],
+    {"id", "name", "description", "mode": "background" | "visual", "visual": {"slow_mo"},
+     "inputs": [{"name", "type", "default"}],
      "steps": [{"id", "tool", "args", "require_approval", "continue_on_error", "enabled", "title"}]}
+
+``mode``: Background flows (the default) work through Python, COM and the Office tools; Visual flows (SPEC §42)
+click and type on screen in a visible browser or desktop app, by the exact selectors locked in when the flow was
+saved from a successful chat run.
 
 Step arguments may reference ``{{input.<name>}}`` and ``{{steps.<id>.<field>}}`` (``ok``, ``summary``, ``output``
 (the first file written), ``outputs``, ``text`` (an ``llm_prompt`` answer) or ``data.<key>…``). Two step kinds are
@@ -25,12 +30,14 @@ HUMAN_REVIEW = "human_review"
 LLM_PROMPT = "llm_prompt"
 SPECIAL = (HUMAN_REVIEW, LLM_PROMPT)
 INPUT_TYPES = ("text", "path", "number")
+MODES = ("background", "visual")
+VISUAL_GROUPS = ("visual_web", "visual_desktop")  # = core.visual.GROUPS (no import: flows stay dependency-free)
 MAX_STEPS = 100
 REF = re.compile(r"\{\{\s*(input|steps)\.([A-Za-z0-9_\-]+)((?:\.[A-Za-z0-9_\-]+)*)\s*\}\}")
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]{0,39}$")
 _ID = re.compile(r"^[A-Za-z0-9_\-]{1,40}$")
 # tools that only exist for the chat (planning, memory) never become flow steps
-SKIP_FROM_THREAD = {"remember", "forget"}
+SKIP_FROM_THREAD = {"remember", "forget", "app_list_windows"}
 
 
 class FlowError(Exception):
@@ -155,9 +162,20 @@ def normalize(raw: dict, known_tools: set[str] | None = None) -> dict:
                       "require_approval": bool(s.get("require_approval", tool == HUMAN_REVIEW)),
                       "continue_on_error": bool(s.get("continue_on_error", False)),
                       "enabled": bool(s.get("enabled", True))})
-    return {"id": raw.get("id"), "name": name[:80], "description": str(raw.get("description") or "")[:500],
-            "inputs": inputs, "steps": steps, "created_at": raw.get("created_at"),
-            "updated_at": raw.get("updated_at"), "source_thread": raw.get("source_thread")}
+    mode = raw.get("mode") or "background"
+    if mode not in MODES:
+        raise ValidationFailed("mode must be 'background' or 'visual'")
+    vis = raw.get("visual") if isinstance(raw.get("visual"), dict) else {}
+    try:
+        slow_mo = max(0, min(2000, int(vis.get("slow_mo", 250))))
+    except (TypeError, ValueError):
+        raise ValidationFailed("visual.slow_mo must be a number of milliseconds (0–2000)") from None
+    out = {"id": raw.get("id"), "name": name[:80], "description": str(raw.get("description") or "")[:500],
+           "mode": mode, "inputs": inputs, "steps": steps, "created_at": raw.get("created_at"),
+           "updated_at": raw.get("updated_at"), "source_thread": raw.get("source_thread")}
+    if mode == "visual":
+        out["visual"] = {"slow_mo": slow_mo}
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -187,6 +205,7 @@ class FlowStore:
                 continue
             out.append({"id": f.get("id") or p.stem, "name": f.get("name") or p.stem,
                         "description": f.get("description") or "", "steps": len(f.get("steps") or []),
+                        "mode": f.get("mode") or "background",
                         "inputs": f.get("inputs") or [], "updated_at": f.get("updated_at")})
         out.sort(key=lambda f: (f["name"].lower(), f["id"]))
         return out
@@ -284,22 +303,74 @@ def parameterize(steps: list[dict]) -> tuple[list[dict], list[dict]]:
 
 
 def steps_from_messages(messages: list) -> list[dict]:
-    """Tool calls that succeeded in a chat, in order, as flow steps (``messages`` = LangChain messages)."""
+    """Tool calls that succeeded in a chat, in order, as flow steps (``messages`` = LangChain messages).
+
+    A visual step is saved with the arguments it really used (``data.locked_args``: the DOM selector or the
+    accessibility-tree id it clicked, not the element number the model gave), so the flow replays without a model.
+    A dry-run (highlight-only) step is not a success to lock in."""
     from langchain_core.messages import AIMessage, ToolMessage
 
     ok_ids: set[str] = set()
+    locked: dict[str, dict] = {}
     for m in messages:
         if isinstance(m, ToolMessage):
+            body: dict = {}
             try:
-                ok = bool(json.loads(m.content).get("ok")) if isinstance(m.content, str) else False
+                body = json.loads(m.content) if isinstance(m.content, str) else {}
+                ok = bool(body.get("ok"))
             except ValueError:
                 ok = getattr(m, "status", "success") != "error"
+            data = body.get("data") if isinstance(body.get("data"), dict) else {}
+            if ok and data.get("highlight_only"):
+                continue
             if ok:
                 ok_ids.add(m.tool_call_id)
+                if isinstance(data.get("locked_args"), dict):
+                    locked[m.tool_call_id] = data["locked_args"]
     steps = []
     for m in messages:
         if isinstance(m, AIMessage):
             for c in m.tool_calls:
                 if c["id"] in ok_ids and c["name"] not in SKIP_FROM_THREAD:
-                    steps.append({"id": f"s{len(steps) + 1}", "tool": c["name"], "args": dict(c["args"] or {})})
+                    args = dict(locked.get(c["id"]) or c["args"] or {})
+                    steps.append({"id": f"s{len(steps) + 1}", "tool": c["name"], "args": args})
     return steps
+
+
+def is_visual_tool(name: str, group_of: Any = None) -> bool:
+    """``group_of(name)`` -> the tool's group (the registry); without it, by the visual tools' name prefixes."""
+    if group_of is not None:
+        try:
+            return group_of(name) in VISUAL_GROUPS
+        except Exception:
+            return False
+    return name.startswith(("browser_", "app_"))
+
+
+# ---------------------------------------------------------------------------
+# replay by text or voice (SPEC §42.5): "run the Vendor upload flow" starts that saved flow with no model
+# ---------------------------------------------------------------------------
+_RUN_CMD = re.compile(
+    r"^\s*(?:please\s+)?(?:run|replay|start|play|execute|launch)\s+(?:the\s+|my\s+)?(?:(?:saved\s+)?flow\s+)?"
+    r"(?P<name>.+?)(?:\s+(?:flow|workflow))?\s*[.!]?\s*$", re.IGNORECASE)
+
+
+def _words(s: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", s.lower()))
+
+
+def match_flow(text: str, flows: list[dict]) -> dict | None:
+    """The saved flow a "run/replay/start <name> [flow]" command names, or None. Exact name first (ignoring case
+    and punctuation), then a unique flow whose name contains the spoken words. Never guesses between several."""
+    m = _RUN_CMD.match(text or "")
+    if not m:
+        return None
+    want = _words(m.group("name"))
+    if not want:
+        return None
+    for f in flows:
+        if _words(f.get("name") or "") == want:
+            return f
+    hits = [f for f in flows if want in _words(f.get("name") or "") or _words(f.get("name") or "") in want]
+    hits = [f for f in hits if len(_words(f.get("name") or "")) >= 3]
+    return hits[0] if len(hits) == 1 else None

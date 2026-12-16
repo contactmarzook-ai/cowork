@@ -54,6 +54,9 @@ libraries. PDF handling uses pypdfium2/PDFium, pypdf and pdfplumber; PyMuPDF (AG
 | jsonschema | 4.26.0 | MIT | https://github.com/python-jsonschema/jsonschema |
 | pywin32 | 311 | PSF-2.0 | https://github.com/mhammond/pywin32 |
 | uiautomation | 2.0.29 | Apache-2.0 | https://github.com/yinkaisheng/Python-UIAutomation-for-Windows |
+| playwright (Python, with its bundled Node.js driver: MIT) | 1.66.0 | Apache-2.0 | https://github.com/microsoft/playwright-python |
+| pywinauto (Windows only) | 0.6.9 | BSD-3-Clause | https://github.com/pywinauto/pywinauto |
+| PyAutoGUI (Windows only; with PyMsgBox, PyTweening, PyScreeze, PyGetWindow, MouseInfo: BSD) | 0.9.54 | BSD-3-Clause | https://github.com/asweigart/pyautogui |
 | PyYAML | 6.0.4 | MIT License | https://pyyaml.org/ |
 | fastembed | 0.9.1 | Apache-2.0 | https://github.com/qdrant/fastembed |
 | tokenizers | 0.23.3 | Apache Software License | https://github.com/huggingface/tokenizers |

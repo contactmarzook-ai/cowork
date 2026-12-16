@@ -14,7 +14,7 @@ export const SPECIAL_TOOLS: Pick<FlowTool, 'name' | 'description' | 'tier'>[] = 
 ];
 
 export function emptyFlow(): Flow {
-  return { id: null, name: 'New flow', description: '', inputs: [], steps: [] };
+  return { id: null, name: 'New flow', description: '', mode: 'background', inputs: [], steps: [] };
 }
 
 export function nextStepId(steps: FlowStep[]): string {
@@ -110,6 +110,8 @@ export type StepStatus = 'pending' | 'awaiting' | 'running' | 'done' | 'failed' 
 export interface FlowRunState {
   runId: string | null;
   dryRun: boolean;
+  /** v2.10: visual highlight-only dry run (outlines targets, clicks nothing) */
+  highlightOnly: boolean;
   running: boolean;
   plan: FlowPlanStep[];
   status: Record<string, StepStatus>;
@@ -126,6 +128,7 @@ export interface FlowRunState {
 export const idleRun = (): FlowRunState => ({
   runId: null,
   dryRun: false,
+  highlightOnly: false,
   running: false,
   plan: [],
   status: {},
@@ -143,7 +146,7 @@ export const idleRun = (): FlowRunState => ({
 export function applyFlowEvent(run: FlowRunState, event: string, data: any): FlowRunState {
   switch (event) {
     case 'run.started':
-      return { ...run, runId: data.run_id ?? run.runId, running: true, dryRun: !!data.dry_run };
+      return { ...run, runId: data.run_id ?? run.runId, running: true, dryRun: !!data.dry_run, highlightOnly: !!data.highlight_only };
     case 'status':
       return { ...run, notice: data.message ?? null };
     case 'plan': {
@@ -196,7 +199,9 @@ interface FlowsState {
   save(): Promise<Flow | null>;
   remove(): Promise<void>;
   fromThread(tid: string, name?: string): Promise<void>;
-  start(inputs: Record<string, string>, dryRun: boolean): Promise<void>;
+  start(inputs: Record<string, string>, dryRun: boolean, highlightOnly?: boolean): Promise<void>;
+  /** "run the <name> flow" from the chat box (typed or dictated): open it and run it with its defaults */
+  runSaved(id: string): Promise<void>;
   decide(decision: 'approve' | 'edit' | 'stop', args?: Record<string, unknown>): Promise<void>;
   cancel(): Promise<void>;
 }
@@ -297,7 +302,24 @@ export const useFlows = create<FlowsState>((set, get) => ({
     }
   },
 
-  async start(inputs, dryRun) {
+  async runSaved(id) {
+    if (get().run.running) {
+      toast('info', 'A flow is already running.');
+      return;
+    }
+    await get().open(id);
+    const d = get().draft;
+    if (!d) return;
+    const missing = missingInputs(d.inputs, {});
+    if (missing.length) {
+      toast('info', `Flow "${d.name}" needs: ${missing.join(', ')}. Fill them in and press Run.`);
+      return;
+    }
+    toast('info', `Running flow "${d.name}" — no AI used.`);
+    await get().start({}, false);
+  },
+
+  async start(inputs, dryRun, highlightOnly = false) {
     let d = get().draft;
     if (!d || get().run.running) return;
     if (get().dirty || !d.id) {
@@ -305,9 +327,14 @@ export const useFlows = create<FlowsState>((set, get) => ({
       if (!d?.id) return;
     }
     const ab = new AbortController();
-    set({ abort: ab, run: { ...idleRun(), running: true, dryRun } });
+    set({ abort: ab, run: { ...idleRun(), running: true, dryRun, highlightOnly } });
     try {
-      await api.runFlow(d.id!, { inputs, dry_run: dryRun }, (ev, data) => set({ run: applyFlowEvent(get().run, ev, data) }), ab.signal);
+      await api.runFlow(
+        d.id!,
+        { inputs, dry_run: dryRun, ...(highlightOnly ? { highlight_only: true } : {}) },
+        (ev, data) => set({ run: applyFlowEvent(get().run, ev, data) }),
+        ab.signal,
+      );
     } catch (e) {
       if (!ab.signal.aborted) set({ run: { ...get().run, running: false, ok: false, final: errMsg(e) } });
     } finally {

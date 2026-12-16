@@ -92,6 +92,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "desktop": {"enabled": False, "trusted_apps": [], "blocked_apps": []},
     "teams_chat": {"enabled": False, "chat_id": "", "chat_label": "", "poll_seconds": 15, "prefix": "",
                    "allow_approvals": True, "mask_identifiers": True, "max_reply_chars": 3000},
+    # v2.10 visual flows (SPEC §42): the chat box's Visual toggle and Visual flows; desktop apps also need "desktop"
+    "visual": {"enabled": True, "slow_mo": 250, "browser_path": ""},
     "brand": {"word_template_path": None, "ppt_template_path": None, "logo_path": None, "email_signature": None},
 }
 
@@ -137,6 +139,15 @@ def _check_v27(patch: dict) -> None:
                     raise ValidationFailed(f"desktop.{key} must be a list of program names like EXCEL.EXE")
                 dk[key] = sorted({x.strip().lower() if x.strip().lower().endswith(".exe") else x.strip().lower() + ".exe"
                                   for x in v})
+    vs = patch.get("visual")
+    if isinstance(vs, dict):
+        if "enabled" in vs and not isinstance(vs["enabled"], bool):
+            raise ValidationFailed("visual.enabled must be true or false")
+        if "slow_mo" in vs and not (isinstance(vs["slow_mo"], int) and not isinstance(vs["slow_mo"], bool)
+                                    and 0 <= vs["slow_mo"] <= 2000):
+            raise ValidationFailed("visual.slow_mo must be a whole number of milliseconds from 0 to 2000")
+        if "browser_path" in vs and (not isinstance(vs["browser_path"], str) or len(vs["browser_path"]) > 400):
+            raise ValidationFailed("visual.browser_path must be the path of msedge.exe or chrome.exe (or empty)")
     tc = patch.get("teams_chat")
     if isinstance(tc, dict):
         for key in ("enabled", "allow_approvals", "mask_identifiers"):

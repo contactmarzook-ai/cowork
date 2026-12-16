@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { VISUAL_POLL_MS, badgeUrl, createDoublePress } from '../src/state/visualGuard';
 
 type BackendStatus = 'starting' | 'ready' | 'crashed' | 'stopped';
 
@@ -685,6 +686,93 @@ function updatePillPolling(): void {
   }
 }
 
+// ---------- visual control guard (SPEC §42.6): badge + double-Esc kill switch ----------
+// While a Visual run is moving the mouse or driving the browser, a small always-on-top badge says so and a global
+// Esc hotkey is armed: two presses within 600 ms abort every visual run at once (the backend cancels the chat or
+// flow run and closes the visual browser). Esc is only taken over while visual control is active. Playwright and
+// the desktop runner never press Esc at the OS level, so a run cannot stop itself by accident.
+const BADGE_W = 520;
+const BADGE_H = 52;
+let visualBadge: BrowserWindow | null = null;
+let visualArmed = false;
+let visualPolling = false;
+const escPressed = createDoublePress();
+
+function showVisualBadge(text: string): void {
+  if (!visualBadge) {
+    const d = screen.getPrimaryDisplay().workArea;
+    const win = new BrowserWindow({
+      width: BADGE_W,
+      height: BADGE_H,
+      x: Math.round(d.x + (d.width - BADGE_W) / 2),
+      y: d.y + 12,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      focusable: false,
+      show: false,
+      hasShadow: false,
+      title: 'Star Desk visual control',
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, javascript: false },
+    });
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.setIgnoreMouseEvents(true); // clicks go through to the app underneath
+    lockDown(win);
+    win.on('closed', () => {
+      visualBadge = null;
+    });
+    visualBadge = win;
+  }
+  void visualBadge.loadURL(badgeUrl(text));
+  if (!visualBadge.isVisible()) visualBadge.showInactive();
+}
+
+async function abortVisual(): Promise<void> {
+  log('visual control: Esc pressed twice — stopping');
+  void visualBadge?.loadURL(badgeUrl('', true));
+  try {
+    await backendFetch('/api/visual/abort', { method: 'POST', body: JSON.stringify({ reason: 'Esc pressed twice' }) });
+  } catch (err) {
+    log(`visual abort failed: ${String(err)}`);
+  }
+  void pollVisual();
+}
+
+function armVisual(on: boolean): void {
+  if (on && !visualArmed) {
+    visualArmed = globalShortcut.register('Escape', () => {
+      if (escPressed()) void abortVisual();
+    });
+    if (!visualArmed) log('visual control: could not take the Esc key; use the Stop button');
+  } else if (!on && visualArmed) {
+    globalShortcut.unregister('Escape');
+    visualArmed = false;
+  }
+}
+
+async function pollVisual(): Promise<void> {
+  if (backendStatus !== 'ready' || visualPolling) return;
+  visualPolling = true;
+  try {
+    const r = await backendFetch('/api/visual/state', { signal: AbortSignal.timeout(2000) });
+    const st = (await r.json()) as { active?: boolean; badge?: string };
+    if (st.active) {
+      armVisual(true);
+      showVisualBadge(st.badge || 'Star Desk is controlling the mouse — press Esc twice to stop.');
+    } else {
+      armVisual(false);
+      visualBadge?.hide();
+    }
+  } catch {
+    /* backend busy — next tick */
+  } finally {
+    visualPolling = false;
+  }
+}
+
 // ---------- live meeting recorder (SPEC §26.3) ----------
 
 interface MeetingState {
@@ -1066,6 +1154,7 @@ if (!app.requestSingleInstanceLock()) {
     await startBackend();
     await refreshSchedulerState();
     setInterval(() => void refreshSchedulerState(), 30_000);
+    setInterval(() => void pollVisual(), VISUAL_POLL_MS);
     void followEvents();
   });
 

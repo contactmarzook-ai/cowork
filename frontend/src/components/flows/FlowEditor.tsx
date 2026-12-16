@@ -15,7 +15,30 @@ import {
 } from '../../state/flows';
 import { basename } from '../common/util';
 import { Spinner } from '../common/Spinner';
+import { VisualBanner } from '../common/VisualBanner';
 import { FlowApprovalModal } from './FlowApprovalModal';
+
+/** v2.10 (SPEC §42): Background (default) or Visual flow. */
+function ModeToggle({ visual, disabled, onChange }: { visual: boolean; disabled: boolean; onChange: (visual: boolean) => void }) {
+  const opt = (on: boolean, label: string, hint: string) => (
+    <button
+      role="radio"
+      aria-checked={visual === on}
+      disabled={disabled}
+      title={hint}
+      className={`whitespace-nowrap px-3 py-1 text-xs ${visual === on ? 'bg-slate-900 text-surface' : 'text-slate-600 hover:bg-slate-50'}`}
+      onClick={() => onChange(on)}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <span role="radiogroup" aria-label="Flow mode" className="inline-flex overflow-hidden rounded-full border border-slate-200">
+      {opt(false, '⚙️ Background', 'Runs through files, Excel, Word and Outlook in the background — fastest, does not touch your mouse')}
+      {opt(true, '🖱️ Visual', 'Clicks and types on screen in a visible browser or desktop app, using the saved selectors')}
+    </span>
+  );
+}
 
 const STATUS: Record<StepStatus, { label: string; cls: string }> = {
   pending: { label: 'Waiting', cls: 'bg-slate-100 text-slate-500' },
@@ -281,6 +304,7 @@ export function FlowEditor() {
   const missing = missingInputs(draft.inputs, values);
   const runnable = draft.steps.some((s) => s.enabled) && problems.length === 0;
   const ai = usesAi(draft);
+  const isVisual = draft.mode === 'visual';
 
   return (
     <div className="flex h-full flex-col" aria-label="Flow editor">
@@ -297,6 +321,16 @@ export function FlowEditor() {
         <button className="btn-secondary !py-1 text-xs" disabled={!runnable || run.running} onClick={() => void start(values, true)} title="Check every step without changing anything">
           Dry run
         </button>
+        {isVisual && (
+          <button
+            className="btn-secondary !py-1 text-xs"
+            disabled={!runnable || run.running || missing.length > 0}
+            onClick={() => void start(values, false, true)}
+            title="Outline each target on screen and move the mouse there, without clicking or typing, so you can check the flow finds the right buttons"
+          >
+            🔍 Highlight-only dry run
+          </button>
+        )}
         {run.running ? (
           <button className="btn-primary !bg-red-600 !text-white !py-1 text-xs hover:!bg-red-700" onClick={() => void cancel()}>
             Stop
@@ -312,6 +346,31 @@ export function FlowEditor() {
         <div className="mx-auto max-w-3xl space-y-5 px-5 py-5">
           <div>
             <input className="input text-sm" placeholder="What does this flow do? (optional)" value={draft.description} aria-label="Flow description" onChange={(e) => edit({ description: e.target.value })} />
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <ModeToggle
+                visual={isVisual}
+                disabled={run.running}
+                onChange={(v) => edit(v ? { mode: 'visual', visual: draft.visual ?? { slow_mo: 250 } } : { mode: 'background' })}
+              />
+              {isVisual && (
+                <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                  Slow motion
+                  <select
+                    className="input !w-auto !py-0.5 text-xs"
+                    aria-label="Slow motion between steps"
+                    value={draft.visual?.slow_mo ?? 250}
+                    disabled={run.running}
+                    onChange={(e) => edit({ visual: { slow_mo: Number(e.target.value) } })}
+                  >
+                    <option value={0}>Off</option>
+                    <option value={250}>250 ms (default)</option>
+                    <option value={500}>500 ms</option>
+                    <option value={1000}>1 s</option>
+                  </select>
+                </label>
+              )}
+            </div>
+            {isVisual && <VisualBanner className="mt-2" />}
             <p className="mt-1.5 text-xs text-slate-500">
               {ai
                 ? '✨ This flow has an AI step — only that step uses the model; every other step runs exactly as saved.'

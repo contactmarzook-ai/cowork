@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { requestOptions, useChatOptions } from './chatOptions';
+import { looksLikeRunCommand, requestOptions, useChatOptions } from './chatOptions';
+import { useFlows } from './flows';
 import { useApp } from './app';
 import { api, errMsg } from '../api/client';
 import type {
@@ -325,6 +326,14 @@ export const useChat = create<ChatState>((set, get) => {
 
     async send(text, contextFiles, live, piiDecision?: PiiDecision) {
       if (!text.trim() || get().running) return;
+      // typed or dictated "run the <name> flow": replay that saved flow directly, no model (SPEC §42.5)
+      if (!piiDecision && !contextFiles.length && looksLikeRunCommand(text)) {
+        const hit = await api.matchFlow(text).catch(() => null);
+        if (hit?.flow) {
+          await useFlows.getState().runSaved(hit.flow.id);
+          return;
+        }
+      }
       lastRequest = { kind: 'chat', text, contextFiles, live };
       let threadId = get().threadId;
       if (!threadId) {

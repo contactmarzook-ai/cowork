@@ -25,6 +25,8 @@ from core.db import Database
 from core.errors import Conflict, CoworkError, NotFound, ValidationFailed
 from core.memory import MemoryStore
 from core import brand as brand_mod
+from core import visual
+from core.flows import is_visual_tool, match_flow
 from core.notify import NotificationHub
 from core.scheduler import PRESETS, Scheduler, run_skill_schedule
 from core.skills import SkillStore, draft_from_thread, render as render_skill, render_steps
@@ -38,12 +40,12 @@ from security.sandbox import Sandbox, _norm
 from tools import mcp_client
 from tools import office_live
 from tools import outlook as outlook_mod
-from tools.base import load_all_tools
+from tools.base import REGISTRY, load_all_tools
 from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "2.9.0"
+VERSION = "2.10.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -152,6 +154,8 @@ class Container:
         self.flows = FlowStore(d / "flows", known_tools=lambda: [n for n, s in REGISTRY.items() if s.available()])
         self.flow_runner = FlowRunner(self.agent, self.flows)  # SPEC §27.1
         self.flow_runner.on_finished = self._flow_finished
+        visual.register_hook("thread", self.agent.cancel)  # double-Esc cancels the chat run behind the clicks
+        visual.register_hook("flow", self.flow_runner.cancel)
         self.lowram = Watcher(self.llama)  # SPEC §27.3
         self._audit_pruned_at = 0.0
         self.start_llama = start_llama
@@ -283,6 +287,13 @@ class Container:
         self.lowram.stop()
         for rid in list(self.flow_runner.runs):
             self.flow_runner.cancel(rid)
+        visual.abort_all("Star Desk is closing")
+        try:
+            from tools import visual_web
+
+            visual_web.shutdown()
+        except Exception:
+            pass
         self.rag.stop()
         self.team.stop()
         self.teams_chat.stop()
@@ -386,6 +397,7 @@ class ChatIn(BaseModel):
     source: Optional[str] = None  # chat | quick_prompt (audit log, SPEC §24.1)
     web: Optional[bool] = None  # 🌐 Web toggle in the chat box: False = no web tools this turn (SPEC §39.1)
     answer_style: Optional[str] = None  # short | normal | deep (SPEC §39.2)
+    visual: Optional[bool] = None  # Visual toggle: True offers the visual browser / app tools (SPEC §42)
 
 
 class ApproveIn(BaseModel):
@@ -429,6 +441,11 @@ class SkillRunIn(BaseModel):
 class FlowRunIn(BaseModel):
     inputs: dict = Field(default_factory=dict)
     dry_run: bool = False
+    highlight_only: bool = False  # visual flows: outline each target on screen, click / type nothing (SPEC §42.4)
+
+
+class FlowMatchIn(BaseModel):
+    text: str = Field(..., max_length=500)
 
 
 class FlowDecisionIn(BaseModel):
@@ -439,6 +456,7 @@ class FlowDecisionIn(BaseModel):
 
 class FlowFromThreadIn(BaseModel):
     name: str | None = None
+    mode: str | None = None  # background | visual; default: visual when any step is a visual one
 
 
 class MeetingStartIn(BaseModel):
@@ -1122,7 +1140,7 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         gen = c.agent.stream_chat(tid, body.message, body.context_files, body.live_office_context,
                                   pii_decision=body.pii_decision,
                                   source="quick_prompt" if body.source == "quick_prompt" else "chat",
-                                  web=body.web, answer_style=body.answer_style)
+                                  web=body.web, answer_style=body.answer_style, visual_mode=body.visual)
         return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Thread-Id": tid})
 
     # ---------------- refreshable outputs (SPEC §23.4) ----------------
@@ -1305,13 +1323,26 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
             raise ValidationFailed("This chat has no completed actions to save as a flow.")
         name = ((body.name if body else None) or row.get("title") or "New flow").strip()[:80]
         inputs, steps = parameterize(steps)
-        return c.flows.save({"name": name, "description": "Saved from a chat", "inputs": inputs, "steps": steps,
-                             "source_thread": tid})
+        has_visual = any(is_visual_tool(s["tool"], lambda n: REGISTRY[n].group) for s in steps)
+        mode = (body.mode if body and body.mode else None) or ("visual" if has_visual else "background")
+        flow = {"name": name, "description": "Saved from a chat", "inputs": inputs, "steps": steps,
+                "source_thread": tid, "mode": mode}
+        if mode == "visual":
+            flow["description"] = "Visual flow saved from a chat: replays the exact selectors, no AI"
+            flow["visual"] = {"slow_mo": c.settings.get("visual.slow_mo", visual.DEFAULT_SLOW_MO)}
+        return c.flows.save(flow)
+
+    @app.post("/api/flows/match")
+    def flows_match(body: FlowMatchIn):
+        """Typed or dictated "run the <name> flow": the saved flow it names, so the chat box starts it directly
+        with no model (SPEC §42.5)."""
+        f = match_flow(body.text, c.flows.list())
+        return {"flow": f}
 
     @app.post("/api/flows/{fid}/run")
     def flows_run(fid: str, body: FlowRunIn | None = None):
         body = body or FlowRunIn()
-        run_id, gen = c.flow_runner.stream(fid, body.inputs, body.dry_run)
+        run_id, gen = c.flow_runner.stream(fid, body.inputs, body.dry_run, highlight_only=body.highlight_only)
         return StreamingResponse(gen, media_type="text/event-stream", headers={**SSE_HEADERS, "X-Run-Id": run_id})
 
     @app.post("/api/flows/runs/{run_id}/decision")
@@ -1322,6 +1353,18 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     @app.post("/api/flows/runs/{run_id}/cancel")
     def flows_cancel(run_id: str):
         return {"cancelled": c.flow_runner.cancel(run_id)}
+
+    # ---------------- visual control (SPEC §42) ----------------
+    @app.get("/api/visual/state")
+    def visual_state():
+        """Polled by the Electron shell: show the badge and arm double-Esc while a visual run is active."""
+        return {**visual.state(), "banner": visual.BANNER_TEXT}
+
+    @app.post("/api/visual/abort")
+    def visual_abort(body: dict | None = None):
+        """Double-Esc (or the badge's Stop): end every visual run now."""
+        reason = str((body or {}).get("reason") or "Esc pressed twice")[:80]
+        return visual.abort_all(reason)
 
     # ---------------- workspace memory (SPEC §15.8) ----------------
     def _ws_path(ws_id: str) -> str:

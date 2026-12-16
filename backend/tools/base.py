@@ -237,8 +237,11 @@ def describe_call(ctx: ToolContext, c: Classified) -> dict:
 
 
 # groups the user switched off for one message (SPEC §39.1)
+_VISUAL_OFF = ("Visual mode is off for this message. Do the task with the background tools (files, Excel, Word, "
+               "Outlook), or ask the user to turn on Visual in the chat box.")
 BLOCKED_MESSAGES = {"web": "Web search is off for this message. Answer from the files and your own knowledge, "
-                           "or ask the user to turn on 🌐 Web in the chat box."}
+                           "or ask the user to turn on 🌐 Web in the chat box.",
+                    "visual_web": _VISUAL_OFF, "visual_desktop": _VISUAL_OFF}
 
 
 def execute_call(ctx: ToolContext, name: str, args: dict) -> ToolResult:
@@ -277,7 +280,8 @@ def available_specs(groups: set[str] | None = None) -> list[ToolSpec]:
 def load_all_tools() -> dict[str, ToolSpec]:
     # importing registers the tools
     from tools import (audio, batch, code_assist, code_runner, connectors, desktop, diff_docs, excel,  # noqa: F401
-                       excel_rich, files, helpers, office_live, outlook, pdf_ocr, ppt, project_memory, web, word,
-                       word_review)
+                       excel_rich, files, helpers, office_live, outlook, pdf_ocr, ppt, project_memory,
+                       visual_desktop, visual_web,
+                       web, word, word_review)
 
     return REGISTRY

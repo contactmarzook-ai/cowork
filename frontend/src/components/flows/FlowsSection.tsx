@@ -39,7 +39,7 @@ export function FlowsSection() {
                 onClick={() => void open(f.id)}
                 title={f.description || f.name}
               >
-                <span aria-hidden>⛓️</span>
+                <span aria-hidden title={f.mode === 'visual' ? 'Visual flow' : undefined}>{f.mode === 'visual' ? '🖱️' : '⛓️'}</span>
                 <span className="min-w-0 flex-1 truncate">{f.name}</span>
                 <span className="shrink-0 text-[11px] text-slate-400">{f.steps}</span>
               </button>

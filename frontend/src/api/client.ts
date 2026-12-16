@@ -24,8 +24,10 @@ import type {
   MeetingDevices,
   MeetingSession,
   Flow,
+  FlowMode,
   FlowSummary,
   FlowTool,
+  VisualState,
   McpServer,
   OfficeActive,
   ModelInfo,
@@ -287,6 +289,8 @@ export const api = {
       /** v2.8 (SPEC §39) */
       web?: boolean;
       answer_style?: 'short' | 'normal' | 'deep';
+      /** v2.10 (SPEC §42): the Visual toggle */
+      visual?: boolean;
     },
     onEvent: (event: string, data: any) => void,
     signal?: AbortSignal,
@@ -481,11 +485,15 @@ export const api = {
   createFlow: (body: Flow) => request<Flow>('POST', '/api/flows', body),
   saveFlow: (id: string, body: Flow) => request<Flow>('PUT', `/api/flows/${encodeURIComponent(id)}`, body),
   deleteFlow: (id: string) => request<void>('DELETE', `/api/flows/${encodeURIComponent(id)}`),
-  flowFromThread: (tid: string, name?: string) =>
-    request<Flow>('POST', `/api/flows/from-thread/${encodeURIComponent(tid)}`, { name }),
+  flowFromThread: (tid: string, name?: string, mode?: FlowMode) =>
+    request<Flow>('POST', `/api/flows/from-thread/${encodeURIComponent(tid)}`, { name, mode }),
+  /** v2.10: typed or dictated "run the <name> flow" → that saved flow (no model) */
+  matchFlow: (text: string) => request<{ flow: FlowSummary | null }>('POST', '/api/flows/match', { text }),
+  visualState: () => request<VisualState>('GET', '/api/visual/state'),
+  visualAbort: () => request<{ stopped: number }>('POST', '/api/visual/abort', { reason: 'Stop pressed' }),
   runFlow: (
     id: string,
-    body: { inputs: Record<string, unknown>; dry_run: boolean },
+    body: { inputs: Record<string, unknown>; dry_run: boolean; highlight_only?: boolean },
     onEvent: (event: string, data: any) => void,
     signal?: AbortSignal,
   ) => stream('POST', `/api/flows/${encodeURIComponent(id)}/run`, body, onEvent, signal),

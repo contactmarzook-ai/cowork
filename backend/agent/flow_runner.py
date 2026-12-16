@@ -4,7 +4,11 @@ Every step still goes through the sandbox (tools resolve paths themselves), undo
 operations), the audit log (source ``flow``) and approvals: Tier 3 always pauses, Tier 2 pauses when the setting says
 so, and any step marked ``require_approval`` (or a ``human_review`` step) pauses before it runs. While paused the SSE
 stream stays open; the UI answers with ``decide()`` (approve | edit | stop). Only ``llm_prompt`` steps use the model,
-so a flow without one never wakes a sleeping local model."""
+so a flow without one never wakes a sleeping local model.
+
+Visual flows (SPEC §42) replay their locked-in selectors on screen, in the same way: no model. A highlight-only dry
+run outlines each target (and glides the mouse there) without clicking or typing, and skips every step that would
+change anything else."""
 from __future__ import annotations
 
 import logging
@@ -16,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
 
 from agent.service import HEARTBEAT_S, sse
+from core import visual
 from core.audit import error_code_for, target_paths
 from core.errors import Conflict, NotFound, ValidationFailed
 from core.flows import HUMAN_REVIEW, LLM_PROMPT, FlowError, render
@@ -35,6 +40,7 @@ class FlowRun:
     decisions: queue.Queue = field(default_factory=queue.Queue)
     waiting: str | None = None  # approval_id while paused
     llm_calls: int = 0
+    visual: dict | None = None  # visual flows: {"slow_mo", "highlight_only"}
 
 
 class FlowRunner:
@@ -69,10 +75,14 @@ class FlowRunner:
         return True
 
     # ---- running -------------------------------------------------------
-    def stream(self, fid: str, inputs: dict | None = None, dry_run: bool = False) -> tuple[str, Iterator[str]]:
+    def stream(self, fid: str, inputs: dict | None = None, dry_run: bool = False,
+               highlight_only: bool = False) -> tuple[str, Iterator[str]]:
         flow = self.store.get(fid)
         values = self._inputs(flow, inputs or {})
         run = FlowRun("flow_" + uuid.uuid4().hex[:10], fid)
+        if flow.get("mode") == "visual" or highlight_only:
+            run.visual = {"slow_mo": (flow.get("visual") or {}).get("slow_mo", visual.DEFAULT_SLOW_MO),
+                          "highlight_only": bool(highlight_only)}
         with self._lock:
             self.runs[run.run_id] = run
         q: queue.Queue = queue.Queue()
@@ -98,7 +108,8 @@ class FlowRunner:
             finally:
                 with self._lock:
                     self.runs.pop(run.run_id, None)
-                if self.on_finished and not dry_run:
+                visual.release(f"flow:{run.run_id}")  # the "controlling the mouse" badge goes away
+                if self.on_finished and not dry_run and not highlight_only:
                     try:
                         self.on_finished(flow, outcome)
                     except Exception:
@@ -143,7 +154,7 @@ class FlowRunner:
 
         return ToolContext(sandbox=self.sandbox, backup=self.backup, settings=self.settings, run_id=run.run_id,
                            call_id=call_id, cancel=run.cancel, progress_cb=progress,
-                           extras={"llm": lambda: self._llm(run)})
+                           extras={"llm": lambda: self._llm(run), **({"visual": dict(run.visual)} if run.visual else {})})
 
     def _llm(self, run: FlowRun):
         run.llm_calls += 1
@@ -174,7 +185,21 @@ class FlowRunner:
         c = classify_call(ctx, step["id"], step["tool"], args)
         return c.tier, c.risk, c.error
 
-    def _needs_approval(self, step: dict, tier: int) -> bool:
+    @staticmethod
+    def _is_visual(step: dict) -> bool:
+        spec = REGISTRY.get(step["tool"])
+        return spec is not None and spec.group in visual.GROUPS
+
+    def _highlight_skip(self, run: FlowRun, step: dict, tier: int) -> bool:
+        """Highlight-only dry run: visual steps only outline their target; any other step that changes something
+        (or asks the model) is skipped."""
+        if not (run.visual and run.visual.get("highlight_only")) or self._is_visual(step):
+            return False
+        return step["tool"] in (HUMAN_REVIEW, LLM_PROMPT) or tier >= 2
+
+    def _needs_approval(self, step: dict, tier: int, run: FlowRun | None = None) -> bool:
+        if run is not None and run.visual and run.visual.get("highlight_only"):
+            return False  # nothing is clicked, typed or changed: no approval card
         if step.get("require_approval") or step["tool"] == HUMAN_REVIEW:
             return True
         if tier >= 3:
@@ -183,7 +208,9 @@ class FlowRunner:
 
     def _work(self, run: FlowRun, flow: dict, inputs: dict, dry_run: bool, emit) -> None:
         steps = [s for s in flow.get("steps") or [] if s.get("enabled", True)]
-        emit("run.started", {"flow": flow.get("name"), "dry_run": dry_run, "mode": "flow"})
+        highlight = bool(run.visual and run.visual.get("highlight_only"))
+        emit("run.started", {"flow": flow.get("name"), "dry_run": dry_run, "mode": "flow",
+                             "visual": bool(run.visual), "highlight_only": highlight})
         results: dict[str, dict] = {}
         plan = []
         ctx0 = self._ctx(run, "plan", emit)
@@ -196,7 +223,7 @@ class FlowRunner:
                 err = None
             tier, risk, cerr = self._classify(ctx0, s, args) if err is None else (1, "read", err)
             plan.append({"id": s["id"], "title": self._title(s, args), "tool": s["tool"], "tier": tier, "risk": risk,
-                         "args": args, "pause": self._needs_approval(s, tier), "error": cerr or err,
+                         "args": args, "pause": self._needs_approval(s, tier, run), "error": cerr or err,
                          "status": "pending"})
         emit("plan", {"steps": plan})
         if dry_run:
@@ -211,8 +238,10 @@ class FlowRunner:
         outputs: list[str] = []
         failed = 0
         stopped = False
+        vkey = f"flow:{run.run_id}"
+        skipped = 0
         for s in steps:
-            if run.cancel.is_set():
+            if run.cancel.is_set() or (run.visual and visual.is_aborted(vkey)):
                 stopped = True
                 break
             sid = s["id"]
@@ -230,8 +259,16 @@ class FlowRunner:
                 res = None
                 if cerr:
                     res = ToolResult(False, cerr)
-                elif self._needs_approval(s, tier):
+                elif self._highlight_skip(run, s, tier):
+                    emit("step.updated", {"step_id": sid, "status": "skipped"})
+                    results[sid] = {"ok": True, "summary": "Skipped in the highlight-only dry run", "output": None,
+                                    "outputs": [], "data": None, "text": None}
+                    skipped += 1
+                    continue
+                elif self._needs_approval(s, tier, run):
                     emit("step.updated", {"step_id": sid, "status": "awaiting"})
+                    if run.visual:
+                        visual.release(vkey)  # waiting for the user: Star Desk is not moving the mouse
                     decision, new_args = self._wait(run, s, args, tier, risk, call_id, ctx, emit)
                     if decision == "stop":
                         self._audit(run, s["tool"], tier, args, "rejected", False, "Stopped by you", None)
@@ -278,11 +315,15 @@ class FlowRunner:
                     emit("run.completed", {"ok": False, "failed_step": sid, "llm_calls": run.llm_calls})
                     return
         if stopped:
-            emit("message.final", {"text": "Flow stopped.", "outputs": outputs, "cancelled": True})
+            why = " Visual control was stopped (Esc pressed twice)." if run.visual and visual.is_aborted(vkey) else ""
+            emit("message.final", {"text": "Flow stopped." + why, "outputs": outputs, "cancelled": True})
             emit("run.completed", {"ok": False, "cancelled": True, "llm_calls": run.llm_calls})
             return
-        done = len(results)
+        done = len(results) - skipped
         text = f"Flow finished: {done} step(s) ran" + (f", {failed} failed (continued)." if failed else ".")
+        if run.visual and run.visual.get("highlight_only"):
+            text = (f"Highlight-only dry run: {done} step(s) shown on screen, nothing was clicked or typed"
+                    + (f"; {skipped} other step(s) skipped." if skipped else "."))
         emit("message.final", {"text": text, "outputs": outputs})
         emit("run.completed", {"ok": failed == 0, "llm_calls": run.llm_calls})
 

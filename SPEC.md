@@ -1,6 +1,6 @@
 # Star Desk (formerly Cowork Desktop) — Technical Specification
 
-**Status:** **v2.9.0 as built** (§41) — v1.0 core · v1.1–v1.3 MCP, Live Office (§15–§18) · Star Desk rename (§19) · v1.4–v2.8 (§20–§40) · **Owner:** product/engineering · **Last updated:** 2026-12-16
+**Status:** **v2.10.0 as built** (§42) — v1.0 core · v1.1–v1.3 MCP, Live Office (§15–§18) · Star Desk rename (§19) · v1.4–v2.9 (§20–§41) · **Owner:** product/engineering · **Last updated:** 2026-12-16
 
 This document is the contract for every build phase. If code and SPEC disagree, fix one of them in the same change. Each section ends with explicit **Decisions** so later phases don't have to reopen them.
 
@@ -2181,3 +2181,71 @@ Owner's request and decisions: `docs/roadmap/v2.9.md`. Version 2.9.0.
 ### 41.6 Tests
 - `tests/test_v29.py` (copy-first, SQLite, speed flags, prompt order, local result size, lazy imports, hardware).
 - vitest: delta batching and the copy banner. Harness: copy-first default, Modify original, ⓘ guide.
+
+## 42. v2.10 — Prompt / voice-driven Visual Flows
+
+Owner's request and decisions: `docs/roadmap/v2.10.md`. Version 2.10.0. Not a screen recorder: every visual run is
+started by a text or voice prompt, finds its targets by DOM selector or the Windows accessibility tree (never by
+screen pixels), and once it works it is locked into a Flow that replays with no model.
+
+### 42.1 Two modes
+- **Background** (default): Python / COM / Office tools, as before. **Visual**: on screen, in a visible browser or
+  desktop app. Chat box: 🖱️ Visual pill (off by default, not remembered). Flow editor: ⚙️ Background | 🖱️ Visual.
+  Switching Visual on shows the ⓘ banner `core/visual.py BANNER_TEXT` (frontend `VISUAL_BANNER`).
+- Tool groups `visual_web` and `visual_desktop` are offered only when the chat turn has `visual: true`; otherwise they
+  are in `blocked_groups` (hard guard in `execute_call`, message "Visual mode is off for this message…").
+- Flow JSON: `mode: "background" | "visual"` (default background), `visual: {slow_mo}` (0–2000 ms, default 250).
+- Settings: `visual.enabled` (default true), `visual.slow_mo` (250), `visual.browser_path` (empty = Edge, then
+  Chrome). Visual desktop control also needs `desktop.enabled` (§38.3), and uses its trusted / blocked app lists.
+
+### 42.2 Web runner (`tools/visual_web.py`, Playwright)
+- One actor thread owns sync Playwright. A persistent context (profile `<data>/visual/browser-profile`, so sign-ins
+  persist; `reset_profile()` forgets them) launches the PC's **Microsoft Edge** (`channel="msedge"`), then Chrome;
+  no browser download. `headless=False`, `slow_mo` from the flow / setting. `COWORK_VISUAL_BROWSER` (executable)
+  and `COWORK_VISUAL_HEADLESS=1` are for tests and CI.
+- Before each click / type: scroll into view, a fixed golden glowing ring at the target's centre, an outline on the
+  target, a 600 ms pause, then the action.
+- Tools: `browser_open` (http/https only, T2), `browser_read` (T1: numbered controls with stable selectors:
+  unique non-generated `#id` → `data-testid/test/qa/cy` → `tag[name]` → `tag[aria-label]` → `role=button[name="…"]`
+  → short CSS path; page text is data), `browser_click`, `browser_type` (never password inputs; typed visibly),
+  `browser_select`, `browser_press` (no Enter: submit by clicking or `enter=true`).
+- Every action returns `data.locked_args` (`selector`, `label`, `text`…): what a saved Flow keeps.
+
+### 42.3 Desktop runner (`tools/visual_desktop.py`, pywinauto + PyAutoGUI)
+- Controls come from the UI Automation tree (`pywinauto`, `backend="uia"`): AutomationId, else name + control type.
+  Then `draw_outline`, `pyautogui.moveTo(x, y, duration=0.3)` to the control's centre and `click()`. Typing: glide,
+  click to focus, `set_edit_text` (else `pyautogui.write`). `pyautogui.FAILSAFE = True`: a `FailSafeException`
+  (mouse in a screen corner) calls `abort_all`.
+- One worker thread does all accessibility and mouse calls (COM). Demo provider ("Demo Ledger" with rectangles)
+  off Windows or with `COWORK_DEMO_DESKTOP=1`.
+- Tools: `app_list_windows`, `app_read_window` (T1), `app_click`, `app_type` (T2). Protected apps (§38.3) are never
+  listed or touched; password fields are never typed into. Results carry `locked_args`
+  (`window`, `app`, `automation_id` | `name`, `control_type`, `label`, `text`); replay finds the window by title,
+  else by program.
+
+### 42.4 Risk, approvals, highlight-only dry run
+- `visual.high_risk()`: Submit / File / Filing / Pay / Payment / Delete / Remove / Send / Transfer / Place order /
+  Purchase (whole words, camelCase and punctuation in selectors split) → **Tier 3**, the existing approval card
+  (chat) or flow approval modal, whatever the tier setting. The label, the selector and the live control's text all
+  count. A menu-bar "File" is exempt. Enter in a form whose buttons are risky is Tier 3 too.
+- Highlight-only dry run (`POST /api/flows/{id}/run {"highlight_only": true}`, flow button "🔍 Highlight-only dry
+  run"): visual steps outline the target and glide the mouse there; nothing is clicked or typed; no approval pauses;
+  non-visual Tier ≥ 2 steps, AI steps and reviews are skipped.
+
+### 42.5 Lock-in and zero-LLM replay
+- `steps_from_messages` uses `data.locked_args` instead of the model's arguments (element numbers become selectors);
+  highlight-only results are not locked in; `app_list_windows` is dropped. `from-thread` sets `mode: "visual"` when
+  any step is a visual tool.
+- Replay goes through `FlowRunner` with no model (`llm_calls: 0`). From the chat box, typed or dictated (Whisper)
+  "run / replay / start [the] [flow] <name> [flow]" → `POST /api/flows/match` → that flow opens and runs with its
+  defaults; ambiguous names never match.
+
+### 42.6 Kill switch and badge
+- `core/visual.py` sessions: `thread:<id>` or `flow:<run_id>`. `begin` marks a session active (and raises once it is
+  aborted); `release` at the end of the run (and while a flow waits for approval).
+- `POST /api/visual/abort` → `abort_all`: marks every session aborted, cancels the chat run / flow run behind it
+  (hooks registered by the app), kills the visual browser's processes. `GET /api/visual/state` → `{active,
+  sessions, badge, banner, last_abort}`.
+- Electron polls the state every second. While active: a click-through, always-on-top badge "Star Desk is
+  controlling the mouse — press Esc twice to stop." (static data: page, no script) and a global **Escape** hotkey;
+  two presses within 600 ms POST the abort. Esc is released as soon as no visual run is active.

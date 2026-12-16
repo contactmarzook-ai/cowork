@@ -27,8 +27,8 @@ What changed in each version: [release notes](docs/RELEASE_NOTES.md).
 
 | File | What it is |
 |---|---|
-| `StarDesk-Setup-2.9.0.exe` | Installer. Per-user, no admin rights needed. Installs to `%LOCALAPPDATA%\Programs\StarDesk` |
-| `StarDesk-Portable-2.9.0.zip` | Unzip and run `StarDesk.exe`, no install |
+| `StarDesk-Setup-2.10.0.exe` | Installer. Per-user, no admin rights needed. Installs to `%LOCALAPPDATA%\Programs\StarDesk` |
+| `StarDesk-Portable-2.10.0.zip` | Unzip and run `StarDesk.exe`, no install |
 | `SHA256SUMS.txt` | Checksums |
 
 Pushing a tag such as `v1.0.0` also publishes these files as a GitHub Release.
@@ -48,7 +48,7 @@ Pushing a tag such as `v1.0.0` also publishes these files as a GitHub Release.
 Put the installer and a model on a USB stick or network share:
 
 ```
-StarDesk-Setup-2.9.0.exe
+StarDesk-Setup-2.10.0.exe
 models\qwen2.5-3b-instruct-q4_k_m.gguf
 ```
 
@@ -219,6 +219,22 @@ funds`).
 |---|---|
 | ![](docs/screenshots/190-chat-options.png) | ![](docs/screenshots/191-deep-dive-dark.png) |
 
+### Visual Flows: let Star Desk click through a portal or an app while you watch (v2.10)
+
+- **Ask, watch, save.** Turn on 🖱️ **Visual** under the chat box and type or say what to do, for example "open the
+  vendor portal, fill in this month's invoice and stop before submitting". Star Desk opens a visible Microsoft Edge
+  window (or a desktop app), shows a glowing ring where it is about to click, and finds buttons and fields by the
+  page's own structure or the Windows accessibility tree — never by guessing pixels.
+- **Replay with no AI.** When it worked, choose **Save as flow**: the exact buttons and fields it used are saved.
+  Run it again with a click, or type or say "run the vendor invoice flow" — no model is used, so it is fast.
+- **Check first.** In a Visual flow, **🔍 Highlight-only dry run** outlines each button and moves the mouse there
+  without clicking or typing.
+- **You stay in control.** Submit, File, Pay, Delete and Send always ask first. While Star Desk controls the mouse
+  a small badge says so; **press Esc twice** (or push the mouse into a screen corner) to stop at once. Star Desk never
+  types passwords: sign in yourself in the window it opens. Desktop apps also need Settings → Desktop apps.
+- **What to expect.** Visual mode is slower than Background flows on 8 GB PCs and may pause on unexpected pop-ups;
+  it is best for repeatable tasks saved as a flow.
+
 ### Chat from Teams, drive desktop apps, regulator web sources, online code help (v2.7)
 
 - **Chat with Star Desk from Teams.** Send a request from a Teams chat (also from your phone) and get the answer
@@ -260,7 +276,7 @@ triggers, flows and ▶ Run of a skill. **Chats are never reported.**
 
 ### For IT: MSI, Group Policy, signed offline updates and a quality score (v2.4)
 
-- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.9.0.msi /qn`.
+- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.10.0.msi /qn`.
 - **Group Policy templates** (`deploy/policy/StarDesk.admx` + `.adml`). IT can:
   - lock online mode off, or allow only some providers;
   - push approved folders, and allow only those;
@@ -478,7 +494,7 @@ For real local inference in dev, put `llama-server(.exe)` and its DLLs in `resou
 On Windows with Python 3.11 and Node 20+:
 
 ```powershell
-.\scripts\build_windows.ps1                 # → release\StarDesk-Setup-2.9.0.exe + release\win-unpacked\
+.\scripts\build_windows.ps1                 # → release\StarDesk-Setup-2.10.0.exe + release\win-unpacked\
 .\scripts\build_windows.ps1 -Variant vulkan # GPU (Vulkan) build of llama.cpp
 .\scripts\build_windows.ps1 -BundleModel D:\models\qwen2.5-3b-instruct-q4_k_m.gguf
 ```

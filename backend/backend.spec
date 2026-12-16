@@ -32,6 +32,17 @@ for pkg in (
     "openpyxl",
     "send2trash",
     "uiautomation",  # v2.7 desktop control (Windows only; skipped elsewhere)
+    # v2.10 visual flows (SPEC §42): Playwright ships its Node driver as package data; pywinauto / PyAutoGUI are
+    # Windows only (skipped elsewhere)
+    "playwright",
+    "pywinauto",
+    "comtypes",
+    "pyautogui",
+    "pymsgbox",
+    "pytweening",
+    "pyscreeze",
+    "pygetwindow",
+    "mouseinfo",
     "docx",  # python-docx: default.docx template + XML parts
     "pptx",  # python-pptx: default.pptx template
     "lxml",

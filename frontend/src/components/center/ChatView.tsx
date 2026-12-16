@@ -6,6 +6,8 @@ import { useUi } from '../../state/ui';
 import { Spinner } from '../common/Spinner';
 import { basename, fileIcon, TIER_CLASS, TIER_LABEL } from '../common/util';
 import { ChatOptionsBar } from './ChatOptionsBar';
+import { VisualBanner } from '../common/VisualBanner';
+import { useChatOptions } from '../../state/chatOptions';
 import { ApprovalModal } from './ApprovalModal';
 import { PiiReviewModal } from './PiiReviewModal';
 import { PlanReviewModal } from './PlanReviewModal';
@@ -309,6 +311,7 @@ export function ChatView() {
   const [text, setText] = useState('');
   const skills = useSkills((s) => s.skills);
   const openRun = useSkills((s) => s.openRun);
+  const visualOn = useChatOptions((s) => s.visual);
   const suggested = running ? [] : matchSkills(text, skills);
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -435,6 +438,7 @@ export function ChatView() {
               ))}
             </div>
           )}
+          {visualOn && <VisualBanner className="mb-2" />}
           {suggested.length > 0 && (
             <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
               <span>Suggested skill:</span>
