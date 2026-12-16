@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CapabilityInfo } from '../common/CapabilityInfo';
 import { api, errMsg, native } from '../../api/client';
 import type { OnboardingDetect } from '../../api/types';
 import { useApp } from '../../state/app';
@@ -211,6 +212,9 @@ export function Wizard() {
                   <div className="text-sm font-medium">🌐 Online API</div>
                   <div className="text-xs text-slate-500">Use your OpenAI / Anthropic / OpenRouter key.</div>
                 </button>
+              </div>
+              <div className="mb-2 flex items-center gap-1.5 text-xs text-slate-600">
+                What can this PC handle? <CapabilityInfo />
               </div>
               {mode === 'local' ? <ModelManager compact /> : <CloudConfig />}
               <div className="mt-4 flex items-center gap-2">

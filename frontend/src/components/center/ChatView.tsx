@@ -166,6 +166,13 @@ function ToolBadge({ it }: { it: Extract<ChatItem, { kind: 'tool' }> }) {
           )}
           <span className="shrink-0 text-slate-300">{open ? '▾' : '▸'}</span>
         </button>
+        {it.onCopy && it.status === 'ok' && (
+          <div role="status" data-testid="copy-banner" className="mx-2.5 mb-1.5 flex items-center gap-2 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1.5 text-emerald-800">
+            <span aria-hidden>🛡️</span>
+            <span className="font-semibold">{it.onCopy.banner}</span>
+            <span className="min-w-0 truncate text-emerald-700">Saved as {basename(it.onCopy.copy)}</span>
+          </div>
+        )}
         {it.status === 'running' && typeof it.pct === 'number' && (
           <div className="mx-2.5 mb-1.5 h-1 overflow-hidden rounded bg-slate-100">
             <div className="h-full bg-indigo-500 transition-all" style={{ width: `${Math.min(100, Math.max(0, it.pct <= 1 ? it.pct * 100 : it.pct))}%` }} />

@@ -1,4 +1,4 @@
-import pymupdf
+from reportlab.pdfgen import canvas
 
 from tests.conftest import text_image
 from tools.base import execute_call
@@ -10,20 +10,21 @@ def run(ctx, name, **args):
 
 
 def digital_pdf(path, pages):
-    doc = pymupdf.open()
+    c = canvas.Canvas(str(path))
     for text in pages:
-        page = doc.new_page()
-        page.insert_text((72, 72), text, fontsize=12)
-    doc.save(path)
+        c.setFont("Helvetica", 12)
+        c.drawString(72, 770, text)
+        c.showPage()
+    c.save()
     return path
 
 
 def scanned_pdf(path, img_path):
     """An image-only PDF page (what a scanner produces)."""
-    doc = pymupdf.open()
-    page = doc.new_page(width=842, height=595)
-    page.insert_image(page.rect, filename=str(img_path))
-    doc.save(path)
+    c = canvas.Canvas(str(path), pagesize=(842, 595))
+    c.drawImage(str(img_path), 0, 0, width=842, height=595)
+    c.showPage()
+    c.save()
     return path
 
 
@@ -45,8 +46,11 @@ def test_digital_pdf_text(ctx, workspace):
 def test_scanned_pdf_is_ocrd(ctx, workspace):
     img = text_image(workspace / "scan.png", ["INVOICE 4471", "TOTAL DUE 1250.75"])
     scanned_pdf(workspace / "scanned.pdf", img)
-    with pymupdf.open(workspace / "scanned.pdf") as d:
-        assert d[0].get_text().strip() == ""  # really image-only
+    from tools import pdfkit
+
+    with pdfkit.open_pdf(workspace / "scanned.pdf") as d:
+        assert pdfkit.page_text(d[0]).strip() == ""  # really image-only
+        assert pdfkit.image_objects(d[0]) == 1 and pdfkit.looks_scanned(d[0], 25)
     progress = []
     ctx.progress_cb = lambda m, p: progress.append(m)
     r = run(ctx, "pdf_extract_text", path="scanned.pdf")
@@ -88,9 +92,9 @@ def test_report_tables_merge_split(ctx, workspace):
     text_image(workspace / "img.png", ["IMAGE PAGE"])
     r = run(ctx, "pdf_merge", paths=["report.pdf", "img.png"], output_path="merged.pdf")
     assert r.ok
-    with pymupdf.open(workspace / "merged.pdf") as d:
-        n = d.page_count
-    assert n == 2
+    from tools import pdfkit
+
+    assert pdfkit.page_count(workspace / "merged.pdf") == 2
     r = run(ctx, "pdf_split", path="merged.pdf", ranges=["1", "2-"])
     assert r.ok and len(r.outputs) == 2
     assert (workspace / "merged_p1.pdf").exists() and (workspace / "merged_p2-.pdf").exists()

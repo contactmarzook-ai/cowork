@@ -2,7 +2,7 @@
 # (../backend/dist/cowork-backend) and llama.cpp is in ../resources/bin.
 appId: com.stardesk.app
 productName: Star Desk
-copyright: Copyright © 2026 Star Desk
+copyright: Copyright © 2026 Star Desk. All Rights Reserved.
 directories:
   output: ../release
   buildResources: build
@@ -31,6 +31,12 @@ extraResources:
     to: models
     filter:
       - "*.gguf"
+# v2.9 (SPEC §41.2): the proprietary licence and third-party notices sit next to StarDesk.exe
+extraFiles:
+  - from: ../LICENSE
+    to: LICENSE.txt
+  - from: ../THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
 asar: true
 win:
   # multi-size .ico rendered by scripts/make_icons.py (16–256 px, each drawn for its size)

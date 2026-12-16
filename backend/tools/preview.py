@@ -64,14 +64,9 @@ def image_data_url(path: Path, max_side: int = 1200) -> str:
 
 
 def pdf_thumbnails(path: Path, n: int = 3, dpi: int = 60) -> tuple[int, list[str]]:
-    import pymupdf
+    from tools import pdfkit
 
-    with pymupdf.open(path) as doc:
-        thumbs = []
-        for i in range(min(n, doc.page_count)):
-            pix = doc[i].get_pixmap(dpi=dpi)
-            thumbs.append("data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode())
-        return doc.page_count, thumbs
+    return pdfkit.thumbnails(path, n, dpi)
 
 
 def build_preview(path: Path | str | None, sheet: str | None = None) -> dict | None:
@@ -100,11 +95,10 @@ def build_preview(path: Path | str | None, sheet: str | None = None) -> dict | N
             df, _ = read_df(path)
             return df_preview(df, str(path))
         if ext == ".pdf":
-            import pymupdf
+            from tools import pdfkit
 
             pages, thumbs = pdf_thumbnails(path)
-            with pymupdf.open(path) as doc:
-                text = "\n\n".join(doc[i].get_text() for i in range(min(5, doc.page_count)))
+            text = "\n\n".join(pdfkit.page_texts(path, 5))
             out = {"kind": "pdf", "path": str(path), "pages": pages, "thumbnails": thumbs[:MAX_THUMBS],
                    "text": text[:MAX_TEXT]}
             return out

@@ -5,20 +5,26 @@ import re
 from pathlib import Path
 from typing import Literal, Optional
 
-from openpyxl import load_workbook
-from openpyxl.chart import BarChart, LineChart, PieChart, Reference, ScatterChart, Series
-from openpyxl.styles import Font, PatternFill
-from openpyxl.utils import get_column_letter, quote_sheetname
+from core.lazy import lazy_module
 from pydantic import BaseModel, Field
 
 from tools.base import ToolContext, ToolResult, tool
 from tools.preview import table_preview
 
+# heavy libraries load on first use, not at startup (SPEC §41.4)
+_xl = lazy_module("openpyxl")
+_xs = lazy_module("openpyxl.styles")
+_xu = lazy_module("openpyxl.utils")
+_xc = lazy_module("openpyxl.chart")
+
+
+def _header_fill():
+    return _xs.PatternFill("solid", fgColor="F2EEE6")
+
 ChartType = Literal["column", "bar", "line", "pie", "scatter"]
 AGG_FUNCS = {"sum": "SUMIFS", "count": "COUNTIFS", "average": "AVERAGEIFS", "min": "_xlfn.MINIFS",
              "max": "_xlfn.MAXIFS"}
 MAX_KEYS = 200
-HEADER_FILL = PatternFill("solid", fgColor="F2EEE6")
 
 
 def _xlsx(ctx: ToolContext, path: str):
@@ -32,27 +38,27 @@ def make_chart(kind: str, title: str | None, ws, min_col: int, min_row: int, max
                x_title: str | None = None, y_title: str | None = None):
     """A native chart over a block whose first row holds series names and first column the categories."""
     if kind == "pie":
-        ch = PieChart()
-        data = Reference(ws, min_col=min_col + 1, min_row=min_row, max_col=min_col + 1, max_row=max_row)
+        ch = _xc.PieChart()
+        data = _xc.Reference(ws, min_col=min_col + 1, min_row=min_row, max_col=min_col + 1, max_row=max_row)
         ch.add_data(data, titles_from_data=True)
-        ch.set_categories(Reference(ws, min_col=min_col, min_row=min_row + 1, max_row=max_row))
+        ch.set_categories(_xc.Reference(ws, min_col=min_col, min_row=min_row + 1, max_row=max_row))
     elif kind == "scatter":
-        ch = ScatterChart()
+        ch = _xc.ScatterChart()
         ch.style = 13
-        xs = Reference(ws, min_col=min_col, min_row=min_row + 1, max_row=max_row)
+        xs = _xc.Reference(ws, min_col=min_col, min_row=min_row + 1, max_row=max_row)
         for c in range(min_col + 1, max_col + 1):
-            ys = Reference(ws, min_col=c, min_row=min_row, max_row=max_row)
-            s = Series(ys, xs, title_from_data=True)
+            ys = _xc.Reference(ws, min_col=c, min_row=min_row, max_row=max_row)
+            s = _xc.Series(ys, xs, title_from_data=True)
             s.marker.symbol = "circle"
             s.graphicalProperties.line.noFill = True
             ch.series.append(s)
     else:
-        ch = LineChart() if kind == "line" else BarChart()
+        ch = _xc.LineChart() if kind == "line" else _xc.BarChart()
         if kind in ("bar", "column"):
             ch.type = "bar" if kind == "bar" else "col"
-        data = Reference(ws, min_col=min_col + 1, min_row=min_row, max_col=max_col, max_row=max_row)
+        data = _xc.Reference(ws, min_col=min_col + 1, min_row=min_row, max_col=max_col, max_row=max_row)
         ch.add_data(data, titles_from_data=True)
-        ch.set_categories(Reference(ws, min_col=min_col, min_row=min_row + 1, max_row=max_row))
+        ch.set_categories(_xc.Reference(ws, min_col=min_col, min_row=min_row + 1, max_row=max_row))
     if title:
         ch.title = title
     if kind != "pie":
@@ -93,7 +99,7 @@ def excel_add_chart(ctx: ToolContext, a: ChartArgs) -> ToolResult:
 
 def _add_chart(ctx: ToolContext, a: ChartArgs) -> ToolResult:
     p = _xlsx(ctx, a.path)
-    wb = load_workbook(p)
+    wb = _xl.load_workbook(p)
     if a.sheet and a.sheet not in wb.sheetnames:
         return ToolResult(False, f"No sheet '{a.sheet}'. Sheets: {', '.join(wb.sheetnames)}")
     ws = wb[a.sheet] if a.sheet else wb.worksheets[0]
@@ -101,7 +107,7 @@ def _add_chart(ctx: ToolContext, a: ChartArgs) -> ToolResult:
     if max_row - min_row < 1 or (a.chart_type != "pie" and max_col <= min_col) or max_col < min_col + 1:
         return ToolResult(False, "The range needs a header row, a category column and at least one value column")
     ch = make_chart(a.chart_type, a.title, ws, min_col, min_row, max_col, max_row)
-    anchor = (a.anchor or f"{get_column_letter(max_col + 2)}{min_row}").upper()
+    anchor = (a.anchor or f"{_xu.get_column_letter(max_col + 2)}{min_row}").upper()
     op = ctx.begin_op("excel_add_chart", 2, a.model_dump())
     op.backup(p, "modified")
     ws.add_chart(ch, anchor)
@@ -148,7 +154,7 @@ def excel_pivot(ctx: ToolContext, a: PivotArgs) -> ToolResult:
 
 def _pivot(ctx: ToolContext, a: PivotArgs) -> ToolResult:
     p = _xlsx(ctx, a.path)
-    wb = load_workbook(p)
+    wb = _xl.load_workbook(p)
     if a.sheet and a.sheet not in wb.sheetnames:
         return ToolResult(False, f"No sheet '{a.sheet}'. Sheets: {', '.join(wb.sheetnames)}")
     src = wb[a.sheet] if a.sheet else wb.worksheets[0]
@@ -199,10 +205,10 @@ def _pivot(ctx: ToolContext, a: PivotArgs) -> ToolResult:
     if a.output_sheet in wb.sheetnames:
         del wb[a.output_sheet]
     out = wb.create_sheet(a.output_sheet)
-    q = quote_sheetname(src.title)
+    q = _xu.quote_sheetname(src.title)
 
     def rng(c: int) -> str:
-        L = get_column_letter(c)
+        L = _xu.get_column_letter(c)
         return f"{q}!${L}$2:${L}${last}"
 
     func = AGG_FUNCS[a.agg]
@@ -214,7 +220,7 @@ def _pivot(ctx: ToolContext, a: PivotArgs) -> ToolResult:
         out.cell(i, 1, k)
         targets = col_keys if cc else [None]
         for j, _ck in enumerate(targets, start=2):
-            crit = f"{rng(rc)},$A{i}" + (f",{rng(cc)},{get_column_letter(j)}$1" if cc else "")
+            crit = f"{rng(rc)},$A{i}" + (f",{rng(cc)},{_xu.get_column_letter(j)}$1" if cc else "")
             if a.agg == "count":
                 formula = f"=COUNTIFS({crit})"
             else:
@@ -222,24 +228,24 @@ def _pivot(ctx: ToolContext, a: PivotArgs) -> ToolResult:
             out.cell(i, j, formula)
         if cc and a.agg in ("sum", "count"):
             n = len(col_keys) + 1
-            out.cell(i, n + 1, f"=SUM(B{i}:{get_column_letter(n)}{i})")
+            out.cell(i, n + 1, f"=SUM(B{i}:{_xu.get_column_letter(n)}{i})")
     total_row = len(row_keys) + 2
     if a.agg in ("sum", "count"):
         out.cell(total_row, 1, "Total")
         for j in range(2, len(head) + 1):
-            L = get_column_letter(j)
+            L = _xu.get_column_letter(j)
             out.cell(total_row, j, f"=SUM({L}2:{L}{total_row - 1})")
         for c in out[total_row]:
-            c.font = Font(bold=True)
+            c.font = _xs.Font(bold=True)
     for c in out[1]:
-        c.font = Font(bold=True)
-        c.fill = HEADER_FILL
+        c.font = _xs.Font(bold=True)
+        c.fill = _header_fill()
     if cc:  # column keys must match the criteria exactly: keep them as values, not text
         for j, key in enumerate(col_keys, start=2):
             out.cell(1, j, key)
     out.column_dimensions["A"].width = max(12, min(40, max(len(str(k)) for k in row_keys + [rows_col]) + 2))
     for j in range(2, len(head) + 1):
-        out.column_dimensions[get_column_letter(j)].width = 16
+        out.column_dimensions[_xu.get_column_letter(j)].width = 16
         for i in range(2, total_row + 1):
             out.cell(i, j).number_format = "#,##0" if a.agg == "count" else "#,##0.00"
     out.freeze_panes = "B2"
@@ -247,7 +253,7 @@ def _pivot(ctx: ToolContext, a: PivotArgs) -> ToolResult:
         last_val_col = len(col_keys) + 1 if cc else 2
         ch = make_chart(a.chart, f"{a.agg.title()} of {vals_col} by {rows_col}", out, 1, 1, last_val_col,
                         len(row_keys) + 1)
-        out.add_chart(ch, f"{get_column_letter(len(head) + 2)}2")
+        out.add_chart(ch, f"{_xu.get_column_letter(len(head) + 2)}2")
     wb.save(p)
     table = table.reset_index()
     rows = [[None if pd.isna(v) else (round(float(v), 2) if isinstance(v, float) else v) for v in r]

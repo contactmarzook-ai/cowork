@@ -1,6 +1,6 @@
 # Star Desk (formerly Cowork Desktop) — Technical Specification
 
-**Status:** v1.0 as built · v1.1 Sub-phase A built (§15; B–C pending) · v1.2 MCP client (§16) · demo recorder (§17) · v1.3 Live Office Companion (§18) · renamed to **Star Desk** (§19) · **Owner:** product/engineering · **Last updated:** 2026-12-08
+**Status:** **v2.9.0 as built** (§41) — v1.0 core · v1.1–v1.3 MCP, Live Office (§15–§18) · Star Desk rename (§19) · v1.4–v2.8 (§20–§40) · **Owner:** product/engineering · **Last updated:** 2026-12-16
 
 This document is the contract for every build phase. If code and SPEC disagree, fix one of them in the same change. Each section ends with explicit **Decisions** so later phases don't have to reopen them.
 
@@ -421,7 +421,7 @@ All tools are Python functions with Pydantic argument models, registered in `too
 | `pdf_split` | 2 | `path`, `ranges:["1-3","4-"]`, `output_dir` |
 | `pdf_create_report` | 2 | `output_path`, `title`, `blocks:[{type:"heading\|paragraph\|table\|bullets\|image", ...}]` → reportlab Platypus, A4/Letter based on locale |
 
-**Scan detection:** a page is "scanned" when its PyMuPDF text layer has fewer than `ocr.min_chars_per_page` (default 25) non-whitespace characters **and** it contains at least one image covering 30% or more of the page area. Scanned pages are rendered with `page.get_pixmap(dpi=ocr.dpi)` (default 250, clamped to 200–300) and passed to `rapidocr_onnxruntime.RapidOCR()`. A `tool.progress` event is emitted per page. OCR text is cached in memory by `(path, mtime, page)` for the run.
+**Scan detection:** (v2.9, §41.1: pypdfium2) a page is "scanned" when its pdfium text layer has fewer than `ocr.min_chars_per_page` (default 25) non-whitespace characters, or fewer than four times that and at least one image object. Scanned pages are rendered with `pdfkit.render(page, ocr.dpi)` (pdfium) (default 250, clamped to 200–300) and passed to `rapidocr_onnxruntime.RapidOCR()`. A `tool.progress` event is emitted per page. OCR text is cached in memory by `(path, mtime, page)` for the run.
 
 ### 6.5 Classic Outlook — `tools/outlook.py`
 
@@ -669,7 +669,7 @@ Steps: check prerequisites (Python 3.11, Node 20+, git) → create `backend/.ven
 
 ## 14. Third-party licences
 
-llama.cpp (MIT), Qwen models (Apache-2.0 — the user downloads them, they are not redistributed unless `-BundleModel` is used), PyMuPDF (**AGPL-3.0** — commercial distribution needs an Artifex licence or AGPL compliance; **flagged for GTM legal review**), pdfplumber (MIT), reportlab (BSD), openpyxl (MIT), pandas (BSD), rapidocr-onnxruntime (Apache-2.0), onnxruntime (MIT), pywin32 (PSF), send2trash (BSD), FastAPI (MIT), LangGraph (MIT), Electron (MIT). `THIRD_PARTY_NOTICES.md` is generated in Phase 5.
+llama.cpp (MIT), Qwen models (Apache-2.0 — the user downloads them, they are not redistributed unless `-BundleModel` is used), pypdfium2 + PDFium (Apache-2.0 / BSD-3-Clause), pypdf (BSD-3-Clause) — v2.9 replaced PyMuPDF (AGPL-3.0), so no AGPL code ships (§41.1), pdfplumber (MIT), reportlab (BSD), openpyxl (MIT), pandas (BSD), rapidocr-onnxruntime (Apache-2.0), onnxruntime (MIT), pywin32 (PSF), send2trash (BSD), FastAPI (MIT), LangGraph (MIT), Electron (MIT). `THIRD_PARTY_NOTICES.md` (repo root, copied next to `StarDesk.exe`) lists every component and licence.
 
 ---
 
@@ -2113,3 +2113,71 @@ Owner's request and the product decisions are in `docs/roadmap/v2.7.md`. Every f
   and kills leftovers started with the run's data folder.
 - CI: the Tests (Linux) job runs it in light mode after the frontend build, and uploads `harness-report`.
 - Teams chat and Microsoft 365 need Microsoft Graph and are covered by pytest mocks (`test_v27.py`), not here.
+
+## 41. v2.9 — Licensing, 8 GB speed, copy-first safety, hardware guide
+
+Owner's request and decisions: `docs/roadmap/v2.9.md`. Version 2.9.0.
+
+### 41.1 PDF libraries (no AGPL)
+- `tools/pdfkit.py` is the only PDF entry point: `open_pdf` (context manager; password-protected and broken files
+  raise `ValidationFailed`), `page_text`, `page_texts`, `image_objects`, `looks_scanned`, `render`, `thumbnails`,
+  `image_to_pdf_bytes`, `merged_writer`, `split_writer`, `save_writer` (compressed, written to a temp file then
+  renamed). pypdfium2 renders/reads; pypdf writes; pdfplumber reads tables.
+- `requirements.txt`: `pypdfium2==5.15.2`, `pypdf==6.21.4`; `pymupdf` removed. `backend.spec` collects
+  `pypdfium2`, `pypdfium2_raw` (pdfium.dll), `pypdfium2_cfg`, `pypdf`. The Windows CI job fails if `pdfium.dll`
+  is missing from `resources/backend` or any `pymupdf*` folder is bundled.
+- `THIRD_PARTY_NOTICES.md` lists every component; no component is AGPL.
+
+### 41.2 Copyright
+- Root `LICENSE`; electron-builder copies it as `LICENSE.txt` plus `THIRD_PARTY_NOTICES.md` next to `StarDesk.exe`
+  (`extraFiles`) and sets `copyright`. `splash.html` shows "Copyright © 2026 Star Desk. All Rights Reserved.".
+
+### 41.3 Copy-first file safety
+- `tools/copyfirst.py`. `target(ctx, tool, args, risk)` finds the existing Office file (`.xlsx .xlsm .docx .pdf`) a
+  call would change: `path` for `excel_update_cells`, `excel_add_chart`, `excel_pivot`, `excel_write_table`;
+  otherwise `output_path` when it already exists (word_create, word_fill_template, word_review, pdf_merge,
+  pdf_create_report, excel_transform, excel_merge_files, compare_documents, batch_process_folder…). Read-only calls
+  and new files never match.
+- Graph `agent` node: after classification, `annotate` adds to each pending call either `on_copy` (args already
+  pointed at the copy: remembered "copy" choice or unattended run), nothing (remembered "original", files created
+  in this chat per `op_files`, or a `_StarDesk_Copy` file), or `file_choice {key, original, copy}`. `route` sends any
+  call with `file_choice` to the approval interrupt, even at Tier 2.
+- Approval payload actions carry `file_choice {path, name, copy_path, copy_name, default: "copy"}`.
+  `POST /api/chat/approve` takes `file_choices {call_id: "copy"|"original"}`; a missing answer means copy.
+- Tool node: a copy is made by an undoable `work_on_copy` operation (Undo removes it) just before the tool runs;
+  edited args that still name the original are pointed at the copy; the model's result says "worked on a copy (…);
+  the original … is untouched."; the `tool.result` event carries `on_copy {original, copy, banner}`.
+- `file_choices(thread_id, path_key, path, choice, copy_path, created_at)` in `cowork.db` remembers the answer per
+  chat and file. Copy names never overwrite: `_StarDesk_Copy_2`, `_3`, … when an older copy exists.
+- UI: approval card radio "Work on a copy (Recommended)" / "Modify original"; the tool row shows a green banner
+  "Completed on copy — your original file is untouched." (also after reloading the chat). The Quick-Prompt bar
+  always works on a copy and says so.
+
+### 41.4 8 GB speed
+- `llm.local.extra_args` default `["-fa","-ctk","q8_0","-ctv","q8_0"]` (`extra_args_rev: 2`; configs saved with an
+  empty list get them once). `adapt_args` fits them to `llama-server --help`: `-fa on` where the flag takes a value,
+  dropped where unknown; `-ctv` with a quantized type is dropped when flash attention is not kept.
+- llama-server starts with `CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS`.
+- System prompt order (`agent/prompts.system_prompt`): base rules → tool tips → workspaces/attachments/Outlook →
+  workspace notes → project block → answer style → "Today is …" → Live Office → `/no_think`. The prefix up to the
+  date is identical across turns and days of the same settings.
+- Tool results given to the model: local mode 1,800 tokens × 3 chars = 5,400 characters
+  (`LOCAL_RESULT_CHARS`); online 6,000 characters. Previews and files are not cut.
+- `core/lazy.lazy_module` stands in for pandas, numpy and openpyxl (tools/excel, tools/excel_rich, core/rag);
+  `backend.spec` lists them as hidden imports. reportlab, rapidocr_onnxruntime, faster_whisper and fastembed were
+  already imported inside their functions. Test: none of these is in `sys.modules` after the app starts.
+- SQLite: `cowork.db` and `checkpoints.db` use `journal_mode=WAL` and `synchronous=NORMAL`.
+- Frontend: `message.delta` text is buffered and applied every 50 ms (`DELTA_BATCH_MS`); any other event, and the
+  end of the stream, flushes first so order is kept.
+
+### 41.5 Hardware guide
+- `core/hardware.py`: `detect()` → `ram_gb`, `physical_cores`, `logical_cores`, `gpu {names, vulkan,
+  llama_gpu_build}` (GPU names from CIM on Windows, cached; virtual adapters ignored; Vulkan = loader present and a
+  real adapter). `capability(hw, mode)` → `current` (`16gb` from 15 GB, else `8gb_cpu`), the three `profiles`
+  (texts from the brief) and notes (below 8 GB, fewer than 4 cores, GPU found but CPU build).
+- `GET /api/models/recommendation` keeps its fields and adds `hardware` and `capability`.
+- `CapabilityInfo` (ⓘ, "What your PC can do") in the header, Settings → Local models and onboarding step 2.
+
+### 41.6 Tests
+- `tests/test_v29.py` (copy-first, SQLite, speed flags, prompt order, local result size, lazy imports, hardware).
+- vitest: delta batching and the copy banner. Harness: copy-first default, Modify original, ⓘ guide.

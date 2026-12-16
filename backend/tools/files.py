@@ -190,12 +190,9 @@ def _file_contains(p: Path, q: str) -> bool:
                 wb.close()
             return False
         if ext == ".pdf":
-            import pymupdf
+            from tools import pdfkit
 
-            with pymupdf.open(p) as doc:
-                for i in range(min(doc.page_count, 50)):
-                    if q in doc[i].get_text().lower():
-                        return True
+            return any(q in t.lower() for t in pdfkit.page_texts(p, 50))
     except Exception:
         return False
     return False

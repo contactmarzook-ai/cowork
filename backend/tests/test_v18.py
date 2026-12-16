@@ -284,16 +284,16 @@ def test_variance_xlsx(ctx, workspace):
 
 
 def test_compare_pdf_pair(ctx, workspace):
-    import pymupdf
+    from reportlab.pdfgen import canvas
 
     def pdf(path, paras):
-        doc = pymupdf.open()
-        page = doc.new_page()
-        y = 72
+        c = canvas.Canvas(str(path))
+        c.setFont("Helvetica", 10)
+        y = 770
         for t in paras:
-            page.insert_text((72, y), t, fontsize=10)
-            y += 28
-        doc.save(path)
+            c.drawString(72, y, t)
+            y -= 28
+        c.save()
         return path
 
     a = pdf(workspace / "a.pdf", ["1. Rent is 50,000 per month.", "2. Deposit is three months.", "3. Lock-in 12 months."])

@@ -6,20 +6,26 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-import numpy as np
-import pandas as pd
-from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
+from core.lazy import lazy_module
 from pydantic import BaseModel, Field
 
 from core.errors import ValidationFailed
 from tools.base import ToolContext, ToolResult, tool
 from tools.preview import df_preview, table_preview
 
+# heavy libraries load on first use, not at startup (SPEC §41.4)
+np = lazy_module("numpy")
+pd = lazy_module("pandas")
+_xl = lazy_module("openpyxl")
+_xs = lazy_module("openpyxl.styles")
+_xu = lazy_module("openpyxl.utils")
+
+
+def _header_fill():
+    return _xs.PatternFill("solid", fgColor="DCE6F1")
+
 EXCEL_EXT = {".xlsx", ".xlsm"}
 TABLE_EXT = EXCEL_EXT | {".csv", ".tsv"}
-HEADER_FILL = PatternFill("solid", fgColor="DCE6F1")
 
 
 # ---------------------------------------------------------------------------
@@ -28,7 +34,7 @@ HEADER_FILL = PatternFill("solid", fgColor="DCE6F1")
 def sheet_names(path: Path) -> list[str]:
     if path.suffix.lower() in (".csv", ".tsv"):
         return [path.stem]
-    wb = load_workbook(path, read_only=True)
+    wb = _xl.load_workbook(path, read_only=True)
     try:
         return list(wb.sheetnames)
     finally:
@@ -311,12 +317,12 @@ def _py(v: Any) -> Any:
 
 def _format_sheet(ws, df: pd.DataFrame, number_formats: dict[str, str] | None = None) -> None:
     for cell in ws[1]:
-        cell.font = Font(bold=True)
-        cell.fill = HEADER_FILL
-        cell.alignment = Alignment(vertical="center")
+        cell.font = _xs.Font(bold=True)
+        cell.fill = _header_fill()
+        cell.alignment = _xs.Alignment(vertical="center")
     ws.freeze_panes = "A2"
     for idx, col in enumerate(df.columns, start=1):
-        letter = get_column_letter(idx)
+        letter = _xu.get_column_letter(idx)
         fmt = (number_formats or {}).get(str(col))
         series = df[col]
         if not fmt:
@@ -361,7 +367,7 @@ def write_df(path: Path, df: pd.DataFrame, sheet: str, if_exists: str, op, numbe
     existed = path.exists()
     if existed and if_exists != "replace":
         op.backup(path, "modified")
-        wb = load_workbook(path)
+        wb = _xl.load_workbook(path)
         if sheet in wb.sheetnames:
             if if_exists == "replace_sheet":
                 idx = wb.sheetnames.index(sheet)
@@ -375,7 +381,7 @@ def write_df(path: Path, df: pd.DataFrame, sheet: str, if_exists: str, op, numbe
     else:
         if existed:
             op.backup(path, "overwritten")
-        wb = Workbook()
+        wb = _xl.Workbook()
         ws = wb.active
         ws.title = sheet
     ws.append([str(c) for c in df.columns])
@@ -427,7 +433,7 @@ def excel_inspect(ctx: ToolContext, a: InspectArgs) -> ToolResult:
     sheets = []
     has_formulas = False
     if p.suffix.lower() in EXCEL_EXT:
-        wb = load_workbook(p, read_only=True)
+        wb = _xl.load_workbook(p, read_only=True)
         try:
             for ws in wb.worksheets[:10]:
                 for row in ws.iter_rows(max_row=200):
@@ -462,7 +468,7 @@ def excel_read_range(ctx: ToolContext, a: ReadRangeArgs) -> ToolResult:
     """Read rows from a sheet (as a table with headers, or a raw cell range like A1:F50)."""
     p = ctx.path(a.path, must_exist=True)
     if a.range and p.suffix.lower() in EXCEL_EXT:
-        wb = load_workbook(p, read_only=True, data_only=True)
+        wb = _xl.load_workbook(p, read_only=True, data_only=True)
         try:
             ws = wb[a.sheet] if a.sheet else wb.worksheets[0]
             rows = [[_py(v) for v in r] for r in ws[a.range]] if ":" in a.range else [[ws[a.range].value]]
@@ -471,7 +477,7 @@ def excel_read_range(ctx: ToolContext, a: ReadRangeArgs) -> ToolResult:
             wb.close()
         rows = rows[:a.max_rows]
         return ToolResult(True, f"Read {len(rows)} row(s) from {a.range}", data={"rows": rows},
-                          preview=table_preview([get_column_letter(i + 1) for i in range(len(rows[0]) if rows else 0)],
+                          preview=table_preview([_xu.get_column_letter(i + 1) for i in range(len(rows[0]) if rows else 0)],
                                                 rows, str(p), a.sheet))
     df, name = read_df(p, a.sheet)
     shown = df.head(a.max_rows)
@@ -579,7 +585,7 @@ def excel_update_cells(ctx: ToolContext, a: UpdateCellsArgs) -> ToolResult:
     p = ctx.path(a.path, must_exist=True, for_write=True)
     if p.suffix.lower() != ".xlsx":
         return ToolResult(False, "Only .xlsx files can be edited in place")
-    wb = load_workbook(p)
+    wb = _xl.load_workbook(p)
     ws = wb[a.sheet] if a.sheet else wb.worksheets[0]
     skipped, changed = [], []
     for u in a.updates:

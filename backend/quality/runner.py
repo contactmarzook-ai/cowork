@@ -191,7 +191,7 @@ def run_task(agent, task: Task, root: Path) -> dict:
     tid = agent.create_thread(f"Quality: {task.title}")["thread_id"]
     answer, tools, error = "", [], None
     try:
-        events = _events(agent.stream_chat(tid, prompt, auto_tier2=True))
+        events = _events(agent.stream_chat(tid, prompt, auto_tier2=True, copy_first=False))
         for _ in range(MAX_ROUNDS):
             tools += [d.get("tool") for e, d in events if e == "tool.call"]
             final = [d.get("text", "") for e, d in events if e == "message.final"]
@@ -203,7 +203,10 @@ def run_task(agent, task: Task, root: Path) -> dict:
             appr = next((d for e, d in events if e == "approval.required"), None)
             review = next((d for e, d in events if e == "plan.review"), None)
             if appr:
-                events = _events(agent.stream_approve(tid, appr["approval_id"], "approve"))
+                # golden tasks run on scratch copies of their fixtures and check those files, so they edit in place
+                originals = {a["call_id"]: "original" for a in appr.get("actions") or []
+                             if a.get("file_choice") and a.get("call_id")}
+                events = _events(agent.stream_approve(tid, appr["approval_id"], "approve", file_choices=originals))
             elif review:
                 events = _events(agent.stream_plan_decision(tid, review["review_id"], "run"))
             else:

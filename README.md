@@ -27,8 +27,8 @@ What changed in each version: [release notes](docs/RELEASE_NOTES.md).
 
 | File | What it is |
 |---|---|
-| `StarDesk-Setup-1.4.0.exe` | Installer. Per-user, no admin rights needed. Installs to `%LOCALAPPDATA%\Programs\StarDesk` |
-| `StarDesk-Portable-1.4.0.zip` | Unzip and run `StarDesk.exe`, no install |
+| `StarDesk-Setup-2.9.0.exe` | Installer. Per-user, no admin rights needed. Installs to `%LOCALAPPDATA%\Programs\StarDesk` |
+| `StarDesk-Portable-2.9.0.zip` | Unzip and run `StarDesk.exe`, no install |
 | `SHA256SUMS.txt` | Checksums |
 
 Pushing a tag such as `v1.0.0` also publishes these files as a GitHub Release.
@@ -48,7 +48,7 @@ Pushing a tag such as `v1.0.0` also publishes these files as a GitHub Release.
 Put the installer and a model on a USB stick or network share:
 
 ```
-StarDesk-Setup-1.4.0.exe
+StarDesk-Setup-2.9.0.exe
 models\qwen2.5-3b-instruct-q4_k_m.gguf
 ```
 
@@ -198,6 +198,23 @@ choose how long the answer should be:
 From Teams, start a request with `web:`, `deep:` or `short:` (for example `web deep: latest SEBI circulars on mutual
 funds`).
 
+### Your original files stay safe, faster on 8 GB laptops (v2.9)
+
+- **Work on a copy.** Before Star Desk changes an Excel, Word or PDF file that already exists, the approval card
+  asks how: **Work on a copy** (the default) makes `Budget_StarDesk_Copy.xlsx` next to `Budget.xlsx` and edits only
+  the copy; **Modify original** edits the file itself (a backup is kept, so Undo still works). When it is done you
+  see "Completed on copy — your original file is untouched." Star Desk remembers your answer for that file in that
+  chat. Requests from Teams, schedules and watched folders always work on a copy.
+- **What your PC can do.** Click ⓘ in the header, in Settings → Local models or during setup. It shows your memory,
+  processor cores and graphics card, and what to expect: an 8 GB laptop handles Flows, Excel cleanup, digital PDFs,
+  Outlook drafts and saved desktop steps well but is slower on heavy scanned invoices and free web browsing; 16 GB
+  handles multi-step plans and contract comparisons; Cloud Mode with the privacy guard is best for messy scans and
+  unfamiliar web sites or apps.
+- **Faster.** The local model uses flash attention and a smaller memory cache, runs at lower priority so Excel and
+  Outlook stay responsive, reuses its work between messages, and starts faster. Answers stream smoothly.
+- **Licences.** PDFs are handled by PDFium and pypdf. `LICENSE.txt` and `THIRD_PARTY_NOTICES.md` are installed
+  next to `StarDesk.exe`.
+
 | Chat box options | Deep dive answer (dark) |
 |---|---|
 | ![](docs/screenshots/190-chat-options.png) | ![](docs/screenshots/191-deep-dive-dark.png) |
@@ -243,7 +260,7 @@ triggers, flows and ▶ Run of a skill. **Chats are never reported.**
 
 ### For IT: MSI, Group Policy, signed offline updates and a quality score (v2.4)
 
-- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.8.0.msi /qn`.
+- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.9.0.msi /qn`.
 - **Group Policy templates** (`deploy/policy/StarDesk.admx` + `.adml`). IT can:
   - lock online mode off, or allow only some providers;
   - push approved folders, and allow only those;
@@ -392,8 +409,8 @@ backend/            Python 3.11 sidecar
   core/             settings, paths, db, errors · skills.py (playbooks) · memory.py (workspace notes)
                     scheduler.py · hot_folders.py (v1.8 watch folders) · packs.py (v1.8 .stardesk-pack)
   quality/          v2.4 quality test set: tasks.py (53 tasks + fixtures) · runner.py (scoring, reports, model advice)
-  skills_builtin/   the 5 built-in skills (copied to %APPDATA%\StarDesk\skills on first start)
-  tests/            pytest suite (335 tests) + fake llama-server
+  skills_builtin/   the 6 built-in skills (copied to %APPDATA%\StarDesk\skills on first start)
+  tests/            pytest suite (499 tests) + fake llama-server
   backend.spec      PyInstaller --onedir spec
 frontend/           Electron + React + TypeScript + Tailwind (Vite)
   electron/         main process (spawns the backend), preload bridge
@@ -414,7 +431,7 @@ resources/bin/      llama-server.exe + DLLs (downloaded at build time)
 cd backend
 python3.11 -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest -q                                            # 481 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API, live Office, MCP, skills, memory, scheduler, batch, RAG, Brand Kit…)
+pytest -q                                            # 499 tests (sandbox, undo, Excel, Word, PPT, zip, OCR, HITL, API, live Office, MCP, skills, memory, scheduler, batch, RAG, Brand Kit…)
 python main.py --self-test                           # checks OCR, Excel, PDF, Word, PowerPoint, zip and imports
 COWORK_DEV=1 python main.py --port 8765              # mock LLM if no llama-server is present
 
@@ -461,7 +478,7 @@ For real local inference in dev, put `llama-server(.exe)` and its DLLs in `resou
 On Windows with Python 3.11 and Node 20+:
 
 ```powershell
-.\scripts\build_windows.ps1                 # → release\StarDesk-Setup-1.4.0.exe + release\win-unpacked\
+.\scripts\build_windows.ps1                 # → release\StarDesk-Setup-2.9.0.exe + release\win-unpacked\
 .\scripts\build_windows.ps1 -Variant vulkan # GPU (Vulkan) build of llama.cpp
 .\scripts\build_windows.ps1 -BundleModel D:\models\qwen2.5-3b-instruct-q4_k_m.gguf
 ```

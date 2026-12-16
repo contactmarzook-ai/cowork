@@ -1,7 +1,8 @@
 """PDF & offline OCR engine (SPEC §6.4).
 
-Digital text comes from PyMuPDF; tables from pdfplumber. Pages with (almost) no text layer
-are rendered at 200–300 DPI and OCR'd with RapidOCR (ONNX models bundled in the wheel).
+Digital text, rendering and scan detection come from pypdfium2 (tools.pdfkit), merge/split from pypdf, tables
+from pdfplumber. Pages with (almost) no text layer are rendered at 200–300 DPI and OCR'd with RapidOCR (ONNX
+models bundled in the wheel).
 """
 from __future__ import annotations
 
@@ -12,19 +13,18 @@ import threading
 from pathlib import Path
 from typing import Any, Literal, Optional
 
-import numpy as np
-import pymupdf
 from pydantic import BaseModel, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from core import lowram
 from core.errors import ValidationFailed
+from tools import pdfkit
 from tools.base import ToolContext, ToolResult, tool
 from tools.preview import pdf_thumbnails, table_preview, text_preview
 
 log = logging.getLogger(__name__)
 
-IMAGE_EXT = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
+IMAGE_EXT = pdfkit.IMAGE_EXT
 
 # ---------------------------------------------------------------------------
 # OCR engine
@@ -55,7 +55,7 @@ def release_ocr() -> bool:
 lowram.register("ocr", release_ocr)
 
 
-def ocr_array(img: np.ndarray) -> list[tuple[list, str, float]]:
+def ocr_array(img) -> list[tuple[list, str, float]]:
     engine = get_ocr()
     with _ocr_lock:  # onnxruntime session is thread-safe, but keep memory predictable
         result, _ = engine(img)
@@ -103,17 +103,16 @@ def lines_to_text(lines: list[list[tuple[float, float, str]]]) -> str:
     return "\n".join(out)
 
 
-def ocr_pixmap(pix: pymupdf.Pixmap) -> list[tuple[list, str, float]]:
-    if pix.alpha:
-        pix = pymupdf.Pixmap(pix, 0)
-    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
-    if pix.n == 1:
-        img = np.stack([img[:, :, 0]] * 3, axis=-1)
-    return ocr_array(np.ascontiguousarray(img[:, :, :3]))
+def ocr_page(page, dpi: int) -> list[tuple[list, str, float]]:
+    """Render one pypdfium2 page and OCR it."""
+    import numpy as np
+
+    return ocr_array(np.ascontiguousarray(np.asarray(pdfkit.render(page, dpi))))
 
 
 def ocr_image_file(path: Path) -> list[list[tuple[list, str, float]]]:
     """OCR every frame of an image file (multi-page TIFF supported)."""
+    import numpy as np
     from PIL import Image, ImageSequence
 
     pages = []
@@ -152,9 +151,8 @@ def parse_pages(spec: str | None, count: int) -> list[int]:
     return out
 
 
-def page_needs_ocr(page: pymupdf.Page, min_chars: int) -> bool:
-    text = page.get_text()
-    return len(re.sub(r"\s", "", text)) < min_chars
+def page_needs_ocr(page, min_chars: int) -> bool:
+    return pdfkit.looks_scanned(page, min_chars)
 
 
 def _ocr_settings(ctx: ToolContext) -> tuple[int, int]:
@@ -165,20 +163,20 @@ def _ocr_settings(ctx: ToolContext) -> tuple[int, int]:
 def extract_pdf_pages(ctx: ToolContext, path: Path, pages: list[int], ocr: str) -> list[dict]:
     dpi, min_chars = _ocr_settings(ctx)
     out = []
-    with pymupdf.open(path) as doc:
-        if doc.needs_pass:
-            raise ValidationFailed(f"{path.name} is password-protected")
+    with pdfkit.open_pdf(path) as doc:
         for n, i in enumerate(pages):
             ctx.check_cancel()
             page = doc[i]
-            text = page.get_text()
-            source = "digital"
-            if ocr == "force" or (ocr == "auto" and page_needs_ocr(page, min_chars)):
-                ctx.progress(f"OCR page {i + 1} of {doc.page_count}", (n + 1) / len(pages))
-                items = ocr_pixmap(page.get_pixmap(dpi=dpi))
-                ocr_text = lines_to_text(group_lines(items))
-                if ocr == "force" or len(ocr_text.strip()) > len(text.strip()):
-                    text, source = ocr_text, "ocr"
+            try:
+                text = pdfkit.page_text(page)
+                source = "digital"
+                if ocr == "force" or (ocr == "auto" and page_needs_ocr(page, min_chars)):
+                    ctx.progress(f"OCR page {i + 1} of {len(doc)}", (n + 1) / len(pages))
+                    ocr_text = lines_to_text(group_lines(ocr_page(page, dpi)))
+                    if ocr == "force" or len(ocr_text.strip()) > len(text.strip()):
+                        text, source = ocr_text, "ocr"
+            finally:
+                page.close()
             out.append({"page": i + 1, "source": source, "text": text.strip()})
     return out
 
@@ -208,8 +206,7 @@ def pdf_extract_text(ctx: ToolContext, a: ExtractTextArgs) -> ToolResult:
                  for i, items in enumerate(frames)]
         total_pages = len(frames)
     elif ext == ".pdf":
-        with pymupdf.open(p) as doc:
-            total_pages = doc.page_count
+        total_pages = pdfkit.page_count(p)
         idx = parse_pages(a.pages, total_pages)
         pages = extract_pdf_pages(ctx, p, idx, a.ocr)
     else:
@@ -263,12 +260,18 @@ def pdf_extract_tables(ctx: ToolContext, a: ExtractTablesArgs) -> ToolResult:
         import pdfplumber
 
         dpi, min_chars = _ocr_settings(ctx)
-        with pdfplumber.open(p) as pdf, pymupdf.open(p) as doc:
+        with pdfplumber.open(p) as pdf, pdfkit.open_pdf(p) as doc:
             for i in parse_pages(a.pages, len(pdf.pages)):
                 ctx.check_cancel()
-                if page_needs_ocr(doc[i], min_chars):
+                page = doc[i]
+                try:
+                    scanned = page_needs_ocr(page, min_chars)
+                    items = ocr_page(page, dpi) if scanned else None
+                finally:
+                    page.close()
+                if scanned:
                     ctx.progress(f"OCR page {i + 1}", None)
-                    rows = _ocr_table(ocr_pixmap(doc[i].get_pixmap(dpi=dpi)))
+                    rows = _ocr_table(items)
                     if rows:
                         tables.append({"page": i + 1, "source": "ocr", "rows": rows})
                 else:
@@ -299,16 +302,16 @@ def _new_output_tier(ctx: ToolContext, path: str) -> tuple[int, str]:
     return (3, "overwrite") if ctx.path(path).exists() else (2, "create")
 
 
-def _write_pdf(ctx: ToolContext, op, dest: Path, doc: pymupdf.Document) -> None:
+def _write_pdf(ctx: ToolContext, op, dest: Path, writer) -> int:
+    """Save a pypdf writer with undo (backup an overwritten file, record a new one). Returns the page count."""
     existed = dest.exists()
     if existed:
         op.backup(dest, "overwritten")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(dest.name + ".tmp")
-    doc.save(tmp, garbage=3, deflate=True)
-    os.replace(tmp, dest)
+    pages = pdfkit.save_writer(writer, dest)
     if not existed:
         op.created(dest)
+    return pages
 
 
 @tool("pdf_merge", tier=2, risk="create", group="pdf", classify=lambda c, a: _new_output_tier(c, a.output_path),
@@ -318,19 +321,9 @@ def pdf_merge(ctx: ToolContext, a: MergeArgs) -> ToolResult:
     dest = ctx.path(a.output_path, for_write=True)
     if dest.suffix.lower() != ".pdf":
         return ToolResult(False, "output_path must end with .pdf")
-    out = pymupdf.open()
-    for raw in a.paths:
-        src = ctx.path(raw, must_exist=True)
-        if src.suffix.lower() in IMAGE_EXT:
-            with pymupdf.open(src) as img:
-                out.insert_pdf(pymupdf.open("pdf", img.convert_to_pdf()))
-        else:
-            with pymupdf.open(src) as d:
-                out.insert_pdf(d)
+    out = pdfkit.merged_writer([ctx.path(raw, must_exist=True) for raw in a.paths])
     op = ctx.begin_op("pdf_merge", 3 if dest.exists() else 2, a.model_dump())
-    pages = out.page_count
-    _write_pdf(ctx, op, dest, out)
-    out.close()
+    pages = _write_pdf(ctx, op, dest, out)
     n, thumbs = pdf_thumbnails(dest)
     return ToolResult(True, f"Merged {len(a.paths)} files into {dest.name} ({pages} pages)", data={"path": str(dest)},
                       outputs=[str(dest)], preview={"kind": "pdf", "path": str(dest), "pages": n, "thumbnails": thumbs},
@@ -358,17 +351,17 @@ def pdf_split(ctx: ToolContext, a: SplitArgs) -> ToolResult:
     targets = _split_targets(ctx, a)
     op = ctx.begin_op("pdf_split", 2, a.model_dump())
     outs = []
-    with pymupdf.open(src) as doc:
-        for r, dest in zip(a.ranges, targets):
-            idx = parse_pages(r, doc.page_count)
-            if not idx:
-                continue
-            part = pymupdf.open()
-            for i in idx:
-                part.insert_pdf(doc, from_page=i, to_page=i)
-            _write_pdf(ctx, op, dest, part)
-            part.close()
-            outs.append(str(dest))
+    from pypdf import PdfReader
+
+    reader = PdfReader(str(src))
+    if reader.is_encrypted:
+        return ToolResult(False, f"{src.name} is password-protected")
+    for r, dest in zip(a.ranges, targets):
+        idx = parse_pages(r, len(reader.pages))
+        if not idx:
+            continue
+        _write_pdf(ctx, op, dest, pdfkit.split_writer(reader, idx))
+        outs.append(str(dest))
     return ToolResult(True, f"Created {len(outs)} PDF(s) from {src.name}", data={"files": outs}, outputs=outs,
                       op_id=op.commit(f"Split {src.name} into {len(outs)} files"))
 

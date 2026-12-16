@@ -25,7 +25,10 @@ for pkg in (
     "reportlab",
     "pdfplumber",
     "pdfminer",
-    "pymupdf",
+    "pypdfium2",  # v2.9 (SPEC §41.1): collect_all bundles pdfium.dll / libpdfium next to the package
+    "pypdfium2_raw",
+    "pypdfium2_cfg",
+    "pypdf",
     "openpyxl",
     "send2trash",
     "uiautomation",  # v2.7 desktop control (Windows only; skipped elsewhere)
@@ -56,6 +59,8 @@ for pkg in (
     except Exception as e:  # optional packages
         print(f"[backend.spec] skip {pkg}: {e}")
 
+# v2.9: pandas / numpy / openpyxl are imported lazily via core.lazy (a string import PyInstaller cannot see)
+hiddenimports += ["pandas", "numpy", "openpyxl.styles", "openpyxl.utils", "openpyxl.chart"]
 hiddenimports += collect_submodules("uvicorn")
 # v1.8 hot folders (SPEC §23.1): watchdog picks its observer (Windows ReadDirectoryChangesW) at runtime
 hiddenimports += collect_submodules("watchdog")

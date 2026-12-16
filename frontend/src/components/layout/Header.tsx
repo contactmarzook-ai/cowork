@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useApp } from '../../state/app';
 import { useUi } from '../../state/ui';
+import { CapabilityInfo } from '../common/CapabilityInfo';
 import { ThemeToggle } from './ThemeToggle';
 import { StarMark } from '../common/StarMark';
 import { RecordButton } from '../meeting/RecordButton';
@@ -62,6 +63,7 @@ export function Header() {
           <span>{label}</span>
           {llm?.model && state !== 'offline' && <span className="max-w-[220px] truncate text-slate-400">{llm.model}</span>}
         </button>
+        <CapabilityInfo align="right" />
         <ThemeToggle />
         <button className="btn-ghost !px-2" onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings">
           ⚙️

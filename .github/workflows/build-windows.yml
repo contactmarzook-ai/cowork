@@ -193,6 +193,10 @@ jobs:
         shell: pwsh
         run: |
           $ver = (Get-Content frontend/package.json | ConvertFrom-Json).version
+          # v2.9 (SPEC §41.2): licence + notices next to StarDesk.exe; PDFium bundled; no PyMuPDF
+          foreach ($f in 'LICENSE.txt', 'THIRD_PARTY_NOTICES.md') { if (-not (Test-Path "release/win-unpacked/$f")) { throw "$f missing from the app folder" } }
+          if (-not (Get-ChildItem release/win-unpacked/resources/backend -Recurse -Filter 'pdfium.dll')) { throw 'pdfium.dll missing from the backend' }
+          if (Get-ChildItem release/win-unpacked/resources/backend -Recurse -Directory -Filter 'pymupdf*') { throw 'PyMuPDF is still bundled' }
           Compress-Archive -Path release/win-unpacked/* -DestinationPath "release/StarDesk-Portable-$ver.zip"
           Get-ChildItem release -File | ForEach-Object { "{0}  {1:N0} MB  {2}" -f $_.Name, ($_.Length/1MB), (Get-FileHash $_.FullName).Hash } | Tee-Object release/SHA256SUMS.txt
 

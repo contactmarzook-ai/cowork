@@ -16,6 +16,9 @@ from security import secrets
 
 PROVIDERS = ("openai", "anthropic", "openrouter")
 
+# llama-server flags for 8 GB laptops (SPEC §41.4)
+SPEED_ARGS = ("-fa", "-ctk", "q8_0", "-ctv", "q8_0")
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "schema_version": 1,
     "onboarding_completed": False,
@@ -23,8 +26,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "workspaces": [],
     "llm": {
         "mode": "local",
-        "local": {"model_file": None, "ctx_size": 16384, "threads": 0, "gpu_layers": 0, "extra_args": [],
-                  "idle_unload_minutes": 5},
+        # v2.9 8 GB speed defaults: flash attention + 8-bit KV cache (about half the KV memory of f16, with no
+        # visible quality loss). llama_manager adapts them to the llama-server build (e.g. `-fa on`).
+        "local": {"model_file": None, "ctx_size": 16384, "threads": 0, "gpu_layers": 0,
+                  "extra_args": list(SPEED_ARGS), "extra_args_rev": 2, "idle_unload_minutes": 5},
         "cloud": {
             "provider": "openai",
             "models": {
@@ -211,6 +216,16 @@ def _check_connected(patch: dict) -> None:
                     raise ValidationFailed(f"connectors.{name}.{k} must be text without spaces")
 
 
+def _migrate(stored: dict) -> dict:
+    """v2.9: configs saved with the old empty llama-server extra_args get the speed defaults once."""
+    local = (stored.get("llm") or {}).get("local")
+    if isinstance(local, dict) and int(local.get("extra_args_rev") or 1) < 2:
+        if not local.get("extra_args"):
+            local["extra_args"] = list(SPEED_ARGS)
+        local["extra_args_rev"] = 2
+    return stored
+
+
 def _deep_merge(base: dict, patch: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in patch.items():
@@ -240,7 +255,7 @@ class Settings:
         if self.path.exists():
             try:
                 stored = json.loads(self.path.read_text(encoding="utf-8"))
-                return _deep_merge(DEFAULT_CONFIG, stored)
+                return _deep_merge(DEFAULT_CONFIG, _migrate(stored))
             except (OSError, json.JSONDecodeError):
                 backup = self.path.with_suffix(".corrupt.json")
                 try:

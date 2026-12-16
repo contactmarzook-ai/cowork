@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS outputs (
 CREATE TABLE IF NOT EXISTS pii_exempt (
   thread_id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (thread_id, value)
 );
+CREATE TABLE IF NOT EXISTS file_choices (
+  thread_id TEXT NOT NULL, path_key TEXT NOT NULL, path TEXT NOT NULL, choice TEXT NOT NULL, copy_path TEXT,
+  created_at TEXT, PRIMARY KEY (thread_id, path_key)
+);
 """
 
 # columns added after v1.0 (table, column, DDL) — applied with ALTER TABLE when missing
@@ -55,6 +59,7 @@ class Database:
         self.conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA synchronous=NORMAL")  # safe with WAL; far fewer fsyncs on every write
         self.conn.executescript(SCHEMA)
         for table, col, ddl in MIGRATIONS:
             cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}

@@ -118,12 +118,10 @@ def read_paras(ctx: ToolContext, path: Path) -> list[Para]:
     if ext == ".docx":
         return read_docx_paras(path)
     if ext == ".pdf":
-        import pymupdf
-
+        from tools import pdfkit
         from tools.pdf_ocr import extract_pdf_pages
 
-        with pymupdf.open(path) as d:
-            n = d.page_count
+        n = pdfkit.page_count(path)
         pages = extract_pdf_pages(ctx, path, list(range(n)), "auto")
         return _paras_from_lines(split_text_paras("\n\n".join(p["text"] for p in pages)))
     from tools.files import read_text_auto

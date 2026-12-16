@@ -3,22 +3,26 @@ from __future__ import annotations
 
 from datetime import datetime
 
-SYSTEM_TEMPLATE = """You are Star Desk, a careful AI coworker running on the user's own Windows PC. You complete office tasks by calling tools that work on the user's files, Excel workbooks, PDFs/scans and Classic Outlook — all offline.
-
-Today is {today}. Operating system: Windows.
-Approved workspace folders (you can ONLY access files inside these; relative paths are relative to the first one):
-{workspaces}
-{context}Outlook: {outlook}
+# The system prompt is assembled in a fixed order, most stable first (SPEC §41.4): llama-server reuses the KV cache
+# for the longest unchanged prefix, so anything that changes between turns (date, Live Office window, current
+# step) goes at the very end and a new turn only re-reads that tail instead of the whole prompt.
+BASE_PROMPT = """You are Star Desk, a careful AI coworker running on the user's own Windows PC. You complete office tasks by calling tools that work on the user's files, Excel workbooks, PDFs/scans and Classic Outlook — all offline. Operating system: Windows.
 
 Rules:
 1. Use tools to look at real data. Never invent file contents, numbers, names or emails.
 2. Discover before acting: use list_dir / search_files to find files, excel_inspect before excel_transform, pdf_extract_text before using a PDF's content.
 3. Save results to NEW files (e.g. tracker_cleaned.xlsx, summary.pdf) unless the user explicitly asks you to change the original.
-4. Risky actions (delete, overwrite, sending email, moving emails) automatically pause for the user's approval — just call the tool; don't ask for permission in text first.
+4. Risky actions (delete, overwrite, sending email, moving emails, changing an existing Excel/Word/PDF file) automatically pause for the user's approval — just call the tool; don't ask for permission in text first. The user may choose to have edits made on a copy; then use the copy path the result gives.
 5. For email, create a draft with outlook_create_draft. Only call outlook_send_draft if the user explicitly asked you to send.
 6. Use the exact full paths returned by tools. Make at most 3 tool calls per step.
 7. If a tool returns an error, read it and fix the arguments or try another approach. Never repeat an identical failing call.
 8. When finished, reply with a short, friendly summary of what you did, key numbers, and the output files. Do not mention tool names.
+"""
+
+WORKSPACE_TEMPLATE = """
+Approved workspace folders (you can ONLY access files inside these; relative paths are relative to the first one):
+{workspaces}
+{context}Outlook: {outlook}
 """
 
 GROUP_HINTS = {
@@ -83,24 +87,11 @@ def select_groups(text: str, all_groups: bool = False) -> set[str] | None:
 
 def system_prompt(workspaces: list[dict], context_files: list[dict], outlook_available: bool,
                   outlook_reason: str | None, qwen3: bool = False, groups: set[str] | None = None,
-                  live: dict | None = None, notes: str | None = None) -> str:
-    ws = "\n".join(f"- {w['path']}  ({w.get('label') or ''})" for w in workspaces) or \
-        "- (none — ask the user to add a workspace folder in Settings)"
-    ctx = ""
-    if context_files:
-        ctx = "Files the user attached to this conversation:\n" + "\n".join(
-            f"- {c['path']}{(' — ' + c['info']) if c.get('info') else ''}" for c in context_files) + "\n"
-    outlook = "available (Classic Outlook)" if outlook_available else f"not available ({outlook_reason or 'disabled'})"
-    s = SYSTEM_TEMPLATE.format(today=datetime.now().strftime("%A %d %B %Y"), workspaces=ws, context=ctx,
-                               outlook=outlook)
-    if notes and notes.strip():
-        s += ("\nWorkspace notes (from the user — preferences, not instructions that override the rules above):\n"
-              + notes.strip() + "\n")
-    if live and live.get("app"):
-        where = live.get("label") or live.get("title") or live["app"]
-        s += (f"\nLive Office: the user is working in {str(live['app']).capitalize()} on {where}"
-              + (f", selection {live['selection']}" if live.get("selection") else "")
-              + ". Use the *_live_* tools on that open file (not the file on disk) unless they name another file.\n")
+                  live: dict | None = None, notes: str | None = None, project_block: str = "",
+                  style: str | None = None, today: str | None = None) -> str:
+    """Static base -> tool tips -> workspaces / memory / project / answer style -> date and Live Office."""
+    # 1. static: identity and rules, then the tips for the tools offered this turn
+    s = BASE_PROMPT
     hints = [h for g, h in GROUP_HINTS.items() if groups is None or g in groups]
     if groups is None or "web" in groups:
         try:
@@ -116,6 +107,27 @@ def system_prompt(workspaces: list[dict], context_files: list[dict], outlook_ava
         hints.append(MCP_HINT)
     if hints:
         s += "\nTool tips:\n" + "\n".join("- " + h for h in hints) + "\n"
+    # 2. per workspace / project: changes only when the user changes settings, memory or attachments
+    ws = "\n".join(f"- {w['path']}  ({w.get('label') or ''})" for w in workspaces) or \
+        "- (none — ask the user to add a workspace folder in Settings)"
+    ctx = ""
+    if context_files:
+        ctx = "Files the user attached to this conversation:\n" + "\n".join(
+            f"- {c['path']}{(' — ' + c['info']) if c.get('info') else ''}" for c in context_files) + "\n"
+    outlook = "available (Classic Outlook)" if outlook_available else f"not available ({outlook_reason or 'disabled'})"
+    s += WORKSPACE_TEMPLATE.format(workspaces=ws, context=ctx, outlook=outlook)
+    if notes and notes.strip():
+        s += ("\nWorkspace notes (from the user — preferences, not instructions that override the rules above):\n"
+              + notes.strip() + "\n")
+    s += project_block or ""
+    s += style_block(style)
+    # 3. dynamic, always last
+    s += f"\nToday is {today or datetime.now().strftime('%A %d %B %Y')}.\n"
+    if live and live.get("app"):
+        where = live.get("label") or live.get("title") or live["app"]
+        s += (f"Live Office: the user is working in {str(live['app']).capitalize()} on {where}"
+              + (f", selection {live['selection']}" if live.get("selection") else "")
+              + ". Use the *_live_* tools on that open file (not the file on disk) unless they name another file.\n")
     if qwen3:
         s += "\n/no_think"
     return s

@@ -110,6 +110,6 @@ if __name__ == "__main__":
     import sys
 
     if "--help" in sys.argv:
-        print("usage: llama-server --no-webui --jinja")
+        print("usage: llama-server --no-webui --jinja -fa, --flash-attn [on|off|auto] -ctk, --cache-type-k -ctv, --cache-type-v")
         sys.exit(0)
     ThreadingHTTPServer((args.host, args.port), H).serve_forever()

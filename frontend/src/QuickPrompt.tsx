@@ -305,6 +305,12 @@ export function QuickPrompt() {
                   </div>
                 ) : null,
               )}
+              {approval.actions.some((a) => a.file_choice) && (
+                <div className="mt-0.5 text-emerald-700">
+                  🛡️ Works on a copy ({approval.actions.filter((a) => a.file_choice).map((a) => a.file_choice!.copy_name).join(', ')}) — your
+                  original stays untouched. Open the main window to change the original instead.
+                </div>
+              )}
               <div className="mt-1.5 flex gap-2">
                 <button className={approval.tier === 3 ? 'btn-danger !py-1' : 'btn-primary !py-1'} onClick={() => void decide('approve')}>
                   Approve

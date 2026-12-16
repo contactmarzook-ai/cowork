@@ -30,7 +30,8 @@ from typing_extensions import TypedDict
 
 from agent import planning
 from llm.router import parse_text_tool_calls, strip_think
-from tools.base import ToolContext, ToolResult, ToolSpec, available_specs, classify_call, execute_call, summarize_call
+from tools import copyfirst
+from tools.base import MODEL_RESULT_CHARS, ToolContext, ToolResult, ToolSpec, available_specs, classify_call, execute_call, summarize_call
 
 GATED = "tools_gated"
 AUTO = "tools_auto"
@@ -276,6 +277,10 @@ def build_graph(deps: AgentDeps, checkpointer):
                        additional_kwargs=kw)
         ctx = deps.make_ctx(None)
         pending = [classify_call(ctx, c["id"], c["name"], c["args"]).to_dict() for c in calls]
+        if pending and deps.extra.get("copy_first", True):  # copy-first for existing Office files (SPEC §41.3)
+            load = deps.extra.get("files")
+            pending = copyfirst.annotate(ctx, pending, load() if load else copyfirst.Memory.empty(),
+                                         bool(deps.extra.get("unattended")))
         if pending:
             _writer()({"type": "plan_add", "steps": [
                 {"id": p["id"], "title": summarize_call(p["name"], p["args"]), "tool": p["name"], "tier": p["tier"]}
@@ -287,7 +292,7 @@ def build_graph(deps: AgentDeps, checkpointer):
         if not pending:
             return "checker" if state.get("phase") == "steps" else END
         top = max(p["tier"] for p in pending)
-        if top >= 3 or (top == 2 and deps.gate_tier2):
+        if top >= 3 or (top == 2 and deps.gate_tier2) or any(p.get("file_choice") for p in pending):
             return GATED
         return AUTO
 
@@ -295,11 +300,21 @@ def build_graph(deps: AgentDeps, checkpointer):
         conf = (config or {}).get("configurable", {})
         approved = bool(conf.get("approved")) if gated else True
         overrides = conf.get("overrides") or {}
+        file_choices = conf.get("file_choices") or {}
+        remember = deps.extra.get("remember_file") or (lambda *_a: None)
         write = _writer()
         out: list[ToolMessage] = []
         for p in state.get("pending") or []:
             cid, name = p["id"], p["name"]
+            if p.get("file_choice"):  # no answer (older client) means the safe default: work on a copy
+                choice = file_choices.get(cid) if gated else None
+                p = copyfirst.apply_choice(p, "original" if choice == "original" else "copy")
+                if p.get("kept_original") and approved:
+                    remember(p["kept_original"]["original"], "original", None)
             args = overrides.get(cid, p["args"]) if gated else p["args"]
+            oc = p.get("on_copy")
+            if oc and args.get(oc["key"]) == oc["original"]:  # edited args still name the original
+                args = {**args, oc["key"]: oc["copy"]}
             write({"type": "tool.call", "call_id": cid, "tool": name, "tier": p["tier"], "args": args,
                    "summary": summarize_call(name, args)})
             if not approved:
@@ -309,9 +324,25 @@ def build_graph(deps: AgentDeps, checkpointer):
             elif p.get("error") and cid not in overrides:
                 res = ToolResult(False, p["error"])
             else:
-                res = execute_call(deps.make_ctx(cid), name, args)
-            write({"type": "tool.result", "call_id": cid, "tool": name, **res.to_event()})
-            out.append(ToolMessage(content=res.for_model(), tool_call_id=cid, name=name,
+                ctx = deps.make_ctx(cid)
+                res = None
+                if oc:
+                    try:
+                        copyfirst.ensure_copy(ctx, oc)
+                        remember(oc["original"], "copy", oc["copy"])
+                    except OSError as e:
+                        res = ToolResult(False, f"Could not make a working copy of {Path(oc['original']).name}: {e}")
+                        oc = None
+                if res is None:
+                    res = execute_call(ctx, name, args)
+                if oc and res.ok:
+                    res.summary += (f" — worked on a copy ({Path(oc['copy']).name}); "
+                                    f"the original {Path(oc['original']).name} is untouched.")
+            extra = {"on_copy": {"original": oc["original"], "copy": oc["copy"], "banner": copyfirst.DONE_BANNER}} \
+                if oc and res.ok else {}
+            write({"type": "tool.result", "call_id": cid, "tool": name, **res.to_event(), **extra})
+            out.append(ToolMessage(content=res.for_model(deps.extra.get("result_chars") or MODEL_RESULT_CHARS),
+                                   tool_call_id=cid, name=name,
                                    status="success" if res.ok else "error"))
         return {"messages": out, "pending": []}
 

@@ -596,6 +596,8 @@ export interface ApprovalAction {
   details: Record<string, unknown>;
   preview?: Preview | null;
   editable_fields?: string[];
+  /** set when the action would change an existing Excel/Word/PDF file (SPEC §41.3) */
+  file_choice?: { path: string; name: string; copy_path: string; copy_name: string; default: 'copy' | 'original' };
 }
 
 export interface ApprovalPayload {
@@ -947,6 +949,33 @@ export interface ModelRecommendation {
   fits: boolean;
   note: string;
   alternatives?: string[];
+  /** v2.9 hardware guide (SPEC §41.5) */
+  hardware?: HardwareInfo;
+  capability?: CapabilityGuide;
+}
+
+export interface HardwareInfo {
+  ram_gb: number;
+  physical_cores: number;
+  logical_cores: number;
+  gpu: { names: string[]; vulkan: boolean; llama_gpu_build: boolean };
+}
+
+export interface CapabilityProfile {
+  id: '8gb_cpu' | '16gb' | 'cloud' | string;
+  title: string;
+  good: string[];
+  slow: string[];
+  current: boolean;
+}
+
+export interface CapabilityGuide {
+  current: string;
+  mode: string;
+  gpu: boolean;
+  notes: string[];
+  profiles: CapabilityProfile[];
+  cloud_recommended_for: string[];
 }
 
 // v2.5 team reporting (SPEC §36)

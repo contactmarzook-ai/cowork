@@ -298,6 +298,8 @@ export const api = {
       decision: 'approve' | 'reject';
       edited_args?: Record<string, unknown>;
       comment?: string;
+      /** copy-first safety (SPEC §41.3): call_id -> copy (default) | original */
+      file_choices?: Record<string, 'copy' | 'original'>;
     },
     onEvent: (event: string, data: any) => void,
     signal?: AbortSignal,

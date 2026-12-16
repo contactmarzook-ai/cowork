@@ -123,10 +123,10 @@ def self_test() -> int:
         r = execute_call(ctx, "pdf_extract_tables", {"path": str(tmp / "r.pdf")})
         results["pdfplumber"] = "ok" if r.ok else r.summary
         # OCR: render the PDF to an image and read it back
-        import pymupdf
+        from tools import pdfkit
 
-        with pymupdf.open(tmp / "r.pdf") as d:
-            d[0].get_pixmap(dpi=150).save(str(tmp / "page.png"))
+        with pdfkit.open_pdf(tmp / "r.pdf") as d:
+            pdfkit.render(d[0], 150).save(str(tmp / "page.png"))
         r = execute_call(ctx, "pdf_extract_text", {"path": str(tmp / "page.png")})
         results["ocr"] = "ok" if r.ok and "1234" in (r.data or {}).get("text", "") else f"failed: {r.summary}"
         # Word: create → fill a template → read back

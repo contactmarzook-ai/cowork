@@ -17,7 +17,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 from agent import planning
 from agent.graph import GATED, REVIEW, AgentDeps, build_graph, select_tools
-from agent.prompts import ANSWER_STYLES, style_block, system_prompt
+from agent.prompts import ANSWER_STYLES, system_prompt
 from core.audit import AuditLog, error_code_for, target_paths
 from core.db import Database
 from core.observability import Metrics, RunRecorder
@@ -29,8 +29,9 @@ from llm.router import strip_think
 from security import pii_guard as pii
 from security.backup import BackupService, now_iso
 from security.sandbox import Sandbox
+from tools import copyfirst
 from tools import outlook as outlook_mod
-from tools.base import REGISTRY, Classified, ToolContext, available_specs, describe_call
+from tools.base import LOCAL_RESULT_CHARS, MODEL_RESULT_CHARS, REGISTRY, Classified, ToolContext, available_specs, describe_call
 
 log = logging.getLogger(__name__)
 HEARTBEAT_S = 15
@@ -49,6 +50,9 @@ class RunHandle:
     # SPEC §24: which pending calls the user approved / approved with edits (resumed runs), and the run recorder
     approved_ids: set = field(default_factory=set)
     edited_ids: set = field(default_factory=set)
+    # copy-first answers on the approval card: call_id -> "copy" | "original" (SPEC §41.3)
+    file_choices: dict = field(default_factory=dict)
+    copy_first: bool = True  # False only for the quality set, which edits scratch copies of its fixtures
     rec: RunRecorder | None = None
     # how the run ended, for run listeners (team reporting, SPEC §36): status, outputs, code, message
     outcome: dict = field(default_factory=dict)
@@ -94,6 +98,10 @@ class AgentService:
                  db: Database, checkpoint_path: Path):
         self.settings, self.sandbox, self.backup, self.llama, self.db = settings, sandbox, backup, llama, db
         self._cp_conn = sqlite3.connect(str(checkpoint_path), check_same_thread=False)
+        # WAL + NORMAL sync: checkpoints are written after every graph step; this keeps them off the disk's
+        # critical path on slow laptops without risking corruption (only the last step can be lost on power cut)
+        self._cp_conn.execute("PRAGMA journal_mode=WAL")
+        self._cp_conn.execute("PRAGMA synchronous=NORMAL")
         self.checkpointer = SqliteSaver(self._cp_conn)
         self.checkpointer.setup()
         self.active: dict[str, RunHandle] = {}
@@ -294,9 +302,34 @@ class AgentService:
                          gate_tier2=bool(self.settings.get("hitl.tier2_requires_approval"))
                          if gate_tier2 is None else gate_tier2,
                          is_cancelled=(lambda: handle.cancel.is_set()) if handle else (lambda: False),
-                         extra={"unattended": unattended},
+                         extra={"unattended": unattended, **self._file_memory(handle.thread_id if handle else None),
+                                "copy_first": handle.copy_first if handle else True,
+                                "result_chars": LOCAL_RESULT_CHARS if self.settings.get("llm.mode") == "local"
+                                else MODEL_RESULT_CHARS},
                          preview_mode=str(self.settings.get("agent.preview_plan", "risky")),
                          escalate=self._escalation(handle.thread_id if handle else None))
+
+    def _file_memory(self, tid: str | None) -> dict:
+        """Copy-first memory for a chat (SPEC §41.3): earlier copy/original answers and the files it created.
+        Read fresh at every model turn, so a file made earlier in the same run counts as Star Desk's own."""
+        if not tid:
+            return {}
+
+        def load() -> copyfirst.Memory:
+            mem = copyfirst.Memory.empty()
+            for r in self.db.query("SELECT path_key, choice, copy_path FROM file_choices WHERE thread_id=?", (tid,)):
+                mem.choices[r["path_key"]] = (r["choice"], r["copy_path"])
+            for r in self.db.query("SELECT f.path FROM op_files f JOIN operations o ON o.op_id=f.op_id "
+                                   "WHERE o.thread_id=? AND f.action='created' AND o.undone_at IS NULL", (tid,)):
+                mem.own.add(copyfirst.path_key(r["path"]))
+            return mem
+
+        def remember(original: str, choice: str, copy: str | None) -> None:
+            self.db.execute("INSERT OR REPLACE INTO file_choices(thread_id,path_key,path,choice,copy_path,created_at)"
+                            " VALUES (?,?,?,?,?,?)", (tid, copyfirst.path_key(original), original, choice, copy,
+                                                     now_iso()))
+
+        return {"files": load, "remember_file": remember}
 
     def _progress_cb(self, call_id):
         def cb(message: str, pct: float | None) -> None:
@@ -323,10 +356,9 @@ class AgentService:
 
                     info = f"Excel, sheets: {', '.join(sheet_names(p)[:8])}"
                 elif ext == ".pdf":
-                    import pymupdf
+                    from tools import pdfkit
 
-                    with pymupdf.open(p) as d:
-                        info = f"PDF, {d.page_count} page(s)"
+                    info = f"PDF, {pdfkit.page_count(p)} page(s)"
                 elif ext in (".docx", ".dotx"):
                     from tools.word import read_docx
 
@@ -419,14 +451,10 @@ class AgentService:
                 notes = self.memory.prompt_notes(self.settings.workspaces())
             except Exception:
                 log.exception("workspace notes unavailable")
-        s = system_prompt(self.settings.workspaces(), context, ok, reason, qwen3, groups, live, notes)
         project = self._project(tid)
-        if project is not None:
-            s = s.replace("\n/no_think", "") + self.projects.prompt_block(project) + ("\n/no_think" if qwen3 else "")
-        extra = style_block(style)
-        if extra:
-            s = s.replace("\n/no_think", "") + extra + ("\n/no_think" if qwen3 else "")
-        return s
+        block = self.projects.prompt_block(project) if project is not None else ""
+        return system_prompt(self.settings.workspaces(), context, ok, reason, qwen3, groups, live, notes,
+                             project_block=block, style=style)
 
     # ------------------------------------------------------------------
     # refreshable outputs (SPEC §23.4)
@@ -531,7 +559,12 @@ class AgentService:
         actions = []
         for p in (state.values or {}).get("pending", []):
             c = Classified(p["id"], p["name"], p["args"], p["tier"], p["risk"], p.get("error"))
-            actions.append(describe_call(ctx, c))
+            a = describe_call(ctx, c)
+            fc = p.get("file_choice")
+            if fc:  # copy-first card: "Work on a copy" (default) or "Modify original" (SPEC §41.3)
+                a["file_choice"] = {"path": fc["original"], "name": Path(fc["original"]).name,
+                                    "copy_path": fc["copy"], "copy_name": Path(fc["copy"]).name, "default": "copy"}
+            actions.append(a)
         tier = max((a["tier"] for a in actions), default=3)
         return {"approval_id": self._approval_id(state), "thread_id": tid, "tier": tier, "actions": actions}
 
@@ -614,7 +647,7 @@ class AgentService:
                     live_office_context: dict | None = None, display: str | None = None,
                     auto_tier2: bool = False, source: str | None = None,
                     pii_decision: str | None = None, _extra_kwargs: dict | None = None,
-                    checklist: list[str] | None = None, web: bool | None = None,
+                    checklist: list[str] | None = None, web: bool | None = None, copy_first: bool = True,
                     answer_style: str | None = None) -> Iterator[str]:
         """``display``: what the chat shows as the user's message (skills show '▶ <name>', SPEC §15.7).
         ``auto_tier2``: run Tier 2 without asking even if the setting says ask (scheduled runs, SPEC §20.1);
@@ -681,7 +714,7 @@ class AgentService:
             "plan_cancelled": False}
         return self._run(tid, graph_input, groups, context,
                          repair="The user sent a new message instead of answering this request.", live=live,
-                         gate_tier2=False if auto_tier2 else None, unattended=auto_tier2)
+                         gate_tier2=False if auto_tier2 else None, unattended=auto_tier2, copy_first=copy_first)
 
     def _plan_request(self, message: str, checklist: list[str] | None) -> dict | None:
         """Plan → do → check (SPEC §31.1): skills with 2+ steps use their own steps; chat messages are planned
@@ -699,7 +732,7 @@ class AgentService:
         return None
 
     def stream_approve(self, tid: str, approval_id: str, decision: str, edited_args: dict | None = None,
-                       comment: str | None = None) -> Iterator[str]:
+                       comment: str | None = None, file_choices: dict | None = None) -> Iterator[str]:
         self._check_idle(tid)
         graph = self._graph()
         config = self._config(tid)
@@ -712,10 +745,12 @@ class AgentService:
         if decision == "approve":
             ids = {p["id"] for p in pending}
             overrides = {k: v for k, v in (edited_args or {}).items() if k in ids and isinstance(v, dict)}
+            choices = {k: ("original" if v == "original" else "copy")
+                       for k, v in (file_choices or {}).items() if k in ids}
             groups, context = self._resume_scope(tid)
             return self._run(tid, None, groups, context, approved=True, overrides=overrides,
                              live=self._last_kwargs(tid).get("live_office"),
-                             approved_ids=ids - set(overrides), edited_ids=set(overrides))
+                             approved_ids=ids - set(overrides), edited_ids=set(overrides), file_choices=choices)
         if decision != "reject":
             raise ValidationFailed("decision must be 'approve' or 'reject'")
         note = "User rejected this action" + (f": {comment}" if comment else "") + \
@@ -739,9 +774,10 @@ class AgentService:
              approved: bool = False, overrides: dict | None = None, rejected: list[dict] | None = None,
              repair: str | None = None, live: dict | None = None, gate_tier2: bool | None = None,
              approved_ids: set | None = None, edited_ids: set | None = None,
-             unattended: bool | None = None) -> Iterator[str]:
+             unattended: bool | None = None, file_choices: dict | None = None,
+             copy_first: bool = True) -> Iterator[str]:
         handle = RunHandle("run_" + uuid.uuid4().hex[:10], tid, approved_ids=approved_ids or set(),
-                           edited_ids=edited_ids or set())
+                           edited_ids=edited_ids or set(), file_choices=file_choices or {}, copy_first=copy_first)
         with self._lock:
             if tid in self.active:
                 raise Conflict("This chat is still working.")
@@ -829,7 +865,7 @@ class AgentService:
         deps = self._deps(handle, groups, self._prompt(context, groups, live, tid, style), gate_tier2, guard,
                           unattended, style=style, blocked=blocked)
         graph = self._graph(deps)
-        config = self._config(tid, approved=approved, overrides=overrides)
+        config = self._config(tid, approved=approved, overrides=overrides, file_choices=handle.file_choices)
         if graph_input is not None and repair:
             self._repair(graph, self._config(tid), repair)
         before = len((graph.get_state(self._config(tid)).values or {}).get("messages", []))

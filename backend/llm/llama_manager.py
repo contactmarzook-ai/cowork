@@ -41,6 +41,52 @@ def find_binary() -> Path | None:
 
 
 GIB = 1024 ** 3
+CREATE_NO_WINDOW = 0x08000000
+BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+FA_FLAGS = ("-fa", "--flash-attn")
+FA_VALUES = ("on", "off", "auto")
+
+
+def adapt_args(extra: list[str], help_text: str) -> list[str]:
+    """Fit the speed flags (SPEC §41.4) to the llama-server build that is installed.
+
+    * ``-fa``: newer builds take a value (``-fa on|off|auto``), older ones a bare switch; a build without flash
+      attention drops it.
+    * ``-ctk`` / ``-ctv``: dropped when the build has no KV-cache types. A quantized V cache needs flash
+      attention, so ``-ctv`` goes too when ``-fa`` could not be kept.
+    Other arguments are passed through unchanged.
+    """
+    has_fa = "--flash-attn" in help_text
+    fa_value = has_fa and "[on|off|auto]" in help_text
+    has_ct = "--cache-type-k" in help_text
+    out: list[str] = []
+    fa_kept = False
+    i = 0
+    while i < len(extra):
+        a = extra[i]
+        nxt = extra[i + 1] if i + 1 < len(extra) else None
+        if a in FA_FLAGS:
+            given = nxt if nxt in FA_VALUES else None
+            if has_fa:
+                fa_kept = given != "off"
+                out += [a, given or "on"] if fa_value else ([a] if given in (None, "on", "auto") else [])
+            i += 2 if given else 1
+            continue
+        if a in ("-ctk", "--cache-type-k", "-ctv", "--cache-type-v") and nxt is not None:
+            if has_ct:
+                out += [a, nxt]
+            i += 2
+            continue
+        out.append(a)
+        i += 1
+    if not fa_kept:  # quantized V cache without flash attention fails to start on most builds
+        j = 0
+        while j < len(out) - 1:
+            if out[j] in ("-ctv", "--cache-type-v") and out[j + 1] not in ("f16", "f32", "bf16"):
+                del out[j:j + 2]
+            else:
+                j += 1
+    return out
 
 
 def helper_slots(settings: Settings, model: Path | None = None) -> int:
@@ -161,7 +207,9 @@ class LlamaManager:
             cmd = self._build_cmd(binary, model)
             log.info("Starting llama-server: %s", " ".join(cmd))
             self._log_fh = open(logs_dir() / "llama.log", "ab")
-            flags = 0x08000000 if IS_WINDOWS else 0  # CREATE_NO_WINDOW
+            # CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS: generation yields to Excel, Outlook and the UI,
+            # so the laptop stays responsive while the model thinks (it still uses every idle cycle)
+            flags = (CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS) if IS_WINDOWS else 0
             try:
                 self.proc = subprocess.Popen(cmd, stdout=self._log_fh, stderr=subprocess.STDOUT,
                                              stdin=subprocess.DEVNULL, cwd=str(binary.parent), creationflags=flags)
@@ -176,7 +224,7 @@ class LlamaManager:
     def _build_cmd(self, binary: Path, model: Path) -> list[str]:
         local = self.settings.get("llm.local", {})
         threads = int(local.get("threads") or 0) or auto_threads()
-        extra = [str(a) for a in (local.get("extra_args") or [])]
+        extra = adapt_args([str(a) for a in (local.get("extra_args") or [])], self._help(binary))
         user_np = next((extra[i + 1] for i, a in enumerate(extra[:-1]) if a in ("-np", "--parallel")), None)
         auto = user_np is None
         self.slots = helper_slots(self.settings, model) if auto else max(1, int(user_np) if user_np.isdigit() else 1)
@@ -204,7 +252,7 @@ class LlamaManager:
     def _help(self, binary: Path) -> str:
         if self._help_text is None:
             try:
-                flags = 0x08000000 if IS_WINDOWS else 0
+                flags = CREATE_NO_WINDOW if IS_WINDOWS else 0
                 out = subprocess.run([*self._launcher(binary), "--help"], capture_output=True, timeout=20, creationflags=flags)
                 self._help_text = (out.stdout + out.stderr).decode(errors="replace")
             except Exception:

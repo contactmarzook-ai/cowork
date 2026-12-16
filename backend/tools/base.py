@@ -18,7 +18,13 @@ from security.sandbox import Sandbox
 
 log = logging.getLogger(__name__)
 
-MODEL_RESULT_CHARS = 6000
+MODEL_RESULT_CHARS = 6000  # cloud models (and the default)
+# Local mode (SPEC §41.4): a tool result costs prompt-processing time on every later turn of a CPU-only 8 GB
+# laptop, so the model gets about 1,800 tokens of it. Tool results are JSON with numbers, about 3 characters a
+# token. The full data still reaches the Right Pane preview and Python tools; only the model's copy is cut.
+LOCAL_RESULT_TOKENS = 1800
+CHARS_PER_TOKEN = 3
+LOCAL_RESULT_CHARS = LOCAL_RESULT_TOKENS * CHARS_PER_TOKEN
 
 
 @dataclass

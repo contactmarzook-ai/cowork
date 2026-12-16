@@ -6,6 +6,8 @@ Vectors live in cowork.db; search is a cosine scan over the selected workspaces 
 """
 from __future__ import annotations
 
+from __future__ import annotations
+
 import logging
 import os
 import re
@@ -18,9 +20,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable
 
-import numpy as np
-
 from core import lowram
+from core.lazy import lazy_module
+
+np = lazy_module("numpy")  # loaded on first index/search, not at startup (SPEC §41.4)
 
 log = logging.getLogger(__name__)
 
@@ -197,12 +200,11 @@ def _parts(ref: str, text: str) -> list[tuple[str, str]]:
 
 
 def _pdf(path: Path) -> list[tuple[str, str]]:
-    import pymupdf
+    from tools import pdfkit
 
     out = []
-    with pymupdf.open(path) as doc:
-        for i, page in enumerate(doc):
-            out += _parts(f"page {i + 1}", page.get_text())
+    for i, text in enumerate(pdfkit.page_texts(path)):
+        out += _parts(f"page {i + 1}", text)
     return out
 
 

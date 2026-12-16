@@ -20,6 +20,23 @@ export interface PlanStep {
   status: 'pending' | 'running' | 'done' | 'failed' | 'skipped' | string;
 }
 
+export interface OnCopy {
+  original: string;
+  copy: string;
+  banner: string;
+}
+
+export const COPY_BANNER = 'Completed on copy — your original file is untouched.';
+
+/** Rebuilds the copy banner for a reloaded chat from the tool's stored summary. */
+export function onCopyFromSummary(summary: string): OnCopy | null {
+  const m = /worked on a copy \((.+?)\); the original (.+?) is untouched\./.exec(summary);
+  return m ? { copy: m[1], original: m[2], banner: COPY_BANNER } : null;
+}
+
+/** streamed text is applied to the chat at most once per this many ms (SPEC §41.4) */
+export const DELTA_BATCH_MS = 50;
+
 export type ChatItem =
   | { kind: 'user'; id: string; text: string; context?: string[] }
   | { kind: 'assistant'; id: string; text: string; outputs?: string[]; streaming?: boolean }
@@ -37,6 +54,8 @@ export type ChatItem =
       resultSummary?: string;
       preview?: Preview | null;
       op_id?: string | null;
+      /** copy-first safety (SPEC §41.3): the edit went to a copy, the original is untouched */
+      onCopy?: OnCopy | null;
     }
   | { kind: 'error'; id: string; message: string }
   | { kind: 'notice'; id: string; text: string };
@@ -102,7 +121,12 @@ interface ChatState {
     live?: LiveOfficeContext | null,
     piiDecision?: PiiDecision,
   ): Promise<void>;
-  decide(decision: 'approve' | 'reject', comment?: string, editedArgs?: Record<string, unknown>): Promise<void>;
+  decide(
+    decision: 'approve' | 'reject',
+    comment?: string,
+    editedArgs?: Record<string, unknown>,
+    fileChoices?: Record<string, 'copy' | 'original'>,
+  ): Promise<void>;
   resolvePii(decision: PiiDecision | 'cancel'): Promise<void>;
   decidePlan(decision: 'run' | 'cancel', steps?: { id: string; title: string }[]): Promise<void>;
   stop(): Promise<void>;
@@ -155,7 +179,12 @@ export function messagesToItems(messages: ThreadMessage[]): ChatItem[] {
           } catch {
             /* plain text */
           }
-          out[idx] = { ...it, status: rejected ? 'rejected' : ok ? 'ok' : 'failed', resultSummary: truncate(summary, 200) };
+          out[idx] = {
+            ...it,
+            status: rejected ? 'rejected' : ok ? 'ok' : 'failed',
+            resultSummary: truncate(summary, 200),
+            onCopy: ok ? onCopyFromSummary(summary) : null,
+          };
         }
       }
     }
@@ -169,6 +198,22 @@ function truncate(s: string | undefined, n: number): string {
 }
 
 export const useChat = create<ChatState>((set, get) => {
+  let deltaBuf = '';
+  let deltaTimer: ReturnType<typeof setTimeout> | null = null;
+  const flushDelta = () => {
+    if (deltaTimer !== null) clearTimeout(deltaTimer);
+    deltaTimer = null;
+    if (!deltaBuf) return;
+    const text = deltaBuf;
+    deltaBuf = '';
+    const items = get().items;
+    const last = items[items.length - 1];
+    if (last && last.kind === 'assistant' && last.streaming) {
+      set({ items: [...items.slice(0, -1), { ...last, text: last.text + text }] });
+    } else {
+      set({ items: [...items, { kind: 'assistant', id: nid(), text, streaming: true }] });
+    }
+  };
   const updateTool = (call_id: string, patch: Partial<Extract<ChatItem, { kind: 'tool' }>>) => {
     set({
       items: get().items.map((it) => (it.kind === 'tool' && it.call_id === call_id ? { ...it, ...patch } : it)),
@@ -185,6 +230,7 @@ export const useChat = create<ChatState>((set, get) => {
         set({ items: [...get().items, { kind: 'error', id: nid(), message: errMsg(e) }] });
       }
     } finally {
+      flushDelta();
       // close any still-streaming assistant bubble
       set({
         running: false,
@@ -353,7 +399,7 @@ export const useChat = create<ChatState>((set, get) => {
       );
     },
 
-    async decide(decision, comment, editedArgs) {
+    async decide(decision, comment, editedArgs, fileChoices) {
       const ap = get().approval;
       const tid = get().threadId ?? ap?.thread_id;
       if (!ap || !tid) return;
@@ -376,7 +422,14 @@ export const useChat = create<ChatState>((set, get) => {
       });
       await runStream((signal) =>
         api.approve(
-          { thread_id: tid, approval_id: ap.approval_id, decision, comment: comment || undefined, edited_args: editedArgs },
+          {
+            thread_id: tid,
+            approval_id: ap.approval_id,
+            decision,
+            comment: comment || undefined,
+            edited_args: editedArgs,
+            file_choices: fileChoices,
+          },
           get().handleEvent,
           signal,
         ),
@@ -453,6 +506,14 @@ export const useChat = create<ChatState>((set, get) => {
     },
 
     handleEvent(event, data) {
+      if (event === 'message.delta') {
+        // Batch streamed tokens (SPEC §41.4): one React update per 50 ms instead of one per token, so slow
+        // laptops render a smooth stream instead of stuttering under dozens of re-renders a second.
+        deltaBuf += data.text ?? '';
+        if (deltaTimer === null) deltaTimer = setTimeout(flushDelta, DELTA_BATCH_MS);
+        return;
+      }
+      flushDelta(); // any other event lands after the text that came before it
       const items = get().items;
       switch (event) {
         case 'run.started':
@@ -479,15 +540,6 @@ export const useChat = create<ChatState>((set, get) => {
         case 'step.updated':
           set({ plan: get().plan.map((s) => (s.id === data.step_id ? { ...s, status: data.status } : s)) });
           break;
-        case 'message.delta': {
-          const last = items[items.length - 1];
-          if (last && last.kind === 'assistant' && last.streaming) {
-            set({ items: [...items.slice(0, -1), { ...last, text: last.text + (data.text ?? '') }] });
-          } else {
-            set({ items: [...items, { kind: 'assistant', id: nid(), text: data.text ?? '', streaming: true }] });
-          }
-          break;
-        }
         case 'tool.call': {
           const existing = items.find((it) => it.kind === 'tool' && it.call_id === data.call_id);
           const closed = items.map((it) => (it.kind === 'assistant' && it.streaming ? { ...it, streaming: false } : it));
@@ -522,6 +574,7 @@ export const useChat = create<ChatState>((set, get) => {
             resultSummary: data.summary,
             preview: data.preview ?? null,
             op_id: data.op_id ?? null,
+            onCopy: data.on_copy ?? null,
             progress: undefined,
           });
           const ui = useUi.getState();

@@ -45,6 +45,8 @@ const SCRIPTS = [
   { re: /^(explain|how many) leave/i, steps: ['You get 24 days of paid leave a year.'] },
   { re: /demo ledger/i, steps: [['desktop_read_window', () => ({ window: 'Demo Ledger' })], ['desktop_type', () => ({ window: 'Demo Ledger', element: 5, text: 'Acme Traders' })], ['desktop_read_window', () => ({ window: 'Demo Ledger' })], 'Vendor is now Acme Traders.'] },
   { re: /pan of the vendor/i, steps: ['Noted.'] },
+  { re: /correct the north figure/i, steps: [['excel_update_cells', () => ({ path: path.join(WS, 'region-totals.xlsx'), updates: [{ cell: 'B2', value: 999 }] })], 'Updated the North total.'] },
+  { re: /correct the south figure/i, steps: [['excel_update_cells', () => ({ path: path.join(WS, 'region-totals.xlsx'), updates: [{ cell: 'B3', value: 777 }] })], 'Updated the South total.'] },
   { re: /slow request/i, steps: [{ delay: 15000, text: 'Too late.' }] },
 ];
 const chunk = (delta, fin = null) => 'data: ' + JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'harness', choices: [{ index: 0, delta, finish_reason: fin }] }) + '\n\n';
@@ -244,6 +246,47 @@ async function main() {
     ok(fs.existsSync(path.join(WS, 'region-totals.xlsx')), 'xlsx missing');
     await win.getByText('region-totals.xlsx').first().click();
     await see(/North/, 15000);
+  });
+
+  // ---------------- v2.9: copy-first file safety ----------------
+  const sha = (f) => require('crypto').createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+  await scenario('copy-first: editing an existing workbook defaults to a copy', async () => {
+    const orig = path.join(WS, 'region-totals.xlsx');
+    const before = sha(orig);
+    await ask('Correct the North figure in the regional workbook');
+    await win.getByTestId('file-choice').first().waitFor({ timeout: 30000 });
+    ok(await win.getByRole('radio', { name: /Work on a copy/ }).isChecked(), 'copy is not the default');
+    ok(sha(orig) === before, 'changed before approval');
+    await shot('copy-first-card');
+    await win.getByRole('button', { name: /^Approve/ }).click();
+    await win.getByTestId('copy-banner').first().waitFor({ timeout: 30000 });
+    await see(/Completed on copy — your original file is untouched\./);
+    ok(sha(orig) === before, 'the original was changed');
+    ok(fs.existsSync(path.join(WS, 'region-totals_StarDesk_Copy.xlsx')), 'no copy made');
+    await shot('copy-first-banner');
+  });
+
+  await scenario('copy-first: "Modify original" edits in place only when chosen', async () => {
+    const orig = path.join(WS, 'region-totals.xlsx');
+    const before = sha(orig);
+    await ask('Correct the South figure in the regional workbook');
+    await win.getByTestId('file-choice').first().waitFor({ timeout: 30000 });
+    await win.getByRole('radio', { name: /Modify original/ }).check();
+    await win.getByRole('button', { name: /^Approve/ }).click();
+    await see(/Updated the South total/);
+    ok(sha(orig) !== before, 'the original was not changed');
+    ok((await win.getByTestId('copy-banner').count()) === 0, 'copy banner shown for an in-place edit');
+  });
+
+  await scenario('hardware guide: ⓘ "What your PC can do" popover', async () => {
+    await win.getByRole('button', { name: 'What your PC can do' }).first().click();
+    await win.getByTestId('capability-guide').waitFor({ timeout: 15000 });
+    await see(/GB RAM/);
+    await see(/8 GB RAM \/ CPU — 3B model/);
+    await see(/Cloud Mode \+ Local PII Guard/);
+    ok((await win.getByText('This PC').count()) === 1, 'exactly one profile is marked as this PC');
+    await shot('hardware-guide');
+    await win.keyboard.press('Escape');
   });
 
   await scenario('python: sandboxed run + "Not what I wanted" button', async () => {

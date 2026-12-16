@@ -383,17 +383,21 @@ def test_brand_word_and_ppt_fallback_override_and_opt_out(ctx, workspace, brand_
 
 
 def test_brand_logo_on_pdf_and_missing_file_is_noted(ctx, workspace, brand_files):
-    import pymupdf
+    from tools import pdfkit
 
     ctx.settings.update({"brand": {"logo_path": str(brand_files / "logo.png")}})
     r = execute_call(ctx, "pdf_create_report", {"output_path": str(workspace / "r.pdf"), "title": "Report",
                                                 "content": "Body"})
     assert r.ok and r.data["brand"] == ["logo"]
-    with pymupdf.open(workspace / "r.pdf") as d:
-        imgs = d[0].get_images()
+    import pypdfium2.raw as raw
+
+    with pdfkit.open_pdf(workspace / "r.pdf") as d:
+        page = d[0]
+        imgs = list(page.get_objects(filter=(raw.FPDF_PAGEOBJ_IMAGE,)))
         assert len(imgs) == 1
-        rect = d[0].get_image_rects(imgs[0][0])[0]
-        assert rect.x0 > d[0].rect.width / 2 and rect.y0 < 100  # top-right
+        left, _bottom, _right, top = imgs[0].get_bounds()
+        w, h = page.get_size()
+        assert left > w / 2 and top > h - 100  # top-right (PDF y grows upwards)
     (brand_files / "logo.png").unlink()
     r = execute_call(ctx, "pdf_create_report", {"output_path": str(workspace / "r2.pdf"), "title": "Report",
                                                 "content": "Body"})

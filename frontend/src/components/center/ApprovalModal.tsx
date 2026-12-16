@@ -1,6 +1,46 @@
 import { useEffect, useRef, useState } from 'react';
 import { useChat } from '../../state/chat';
 import { PreviewView } from '../right/PreviewView';
+import type { ApprovalAction } from '../../api/types';
+
+type FileChoice = 'copy' | 'original';
+
+/** Copy-first safety (SPEC §41.3): work on `<name>_StarDesk_Copy.<ext>` (default) or change the original. */
+export function FileChoicePicker({
+  a,
+  value,
+  onChange,
+}: {
+  a: ApprovalAction;
+  value: FileChoice;
+  onChange: (v: FileChoice) => void;
+}) {
+  const fc = a.file_choice!;
+  const name = `fc-${a.call_id}`;
+  return (
+    <fieldset className="border-t border-slate-100 px-3 py-2" data-testid="file-choice">
+      <legend className="sr-only">How should {fc.name} be changed?</legend>
+      <p className="mb-1.5 text-xs font-semibold text-slate-700">{fc.name} already exists. How should Star Desk change it?</p>
+      <label className={`mb-1 flex cursor-pointer items-start gap-2 rounded-md border p-2 text-xs ${value === 'copy' ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200'}`}>
+        <input type="radio" name={name} className="mt-0.5" checked={value === 'copy'} onChange={() => onChange('copy')} />
+        <span>
+          <span className="font-semibold text-slate-800">Work on a copy</span>{' '}
+          <span className="rounded bg-emerald-600 px-1 py-px text-[10px] font-bold text-white">Recommended</span>
+          <span className="block text-slate-600">
+            Makes <span className="font-mono">{fc.copy_name}</span> in the same folder and edits only that. Your original stays exactly as it is.
+          </span>
+        </span>
+      </label>
+      <label className={`flex cursor-pointer items-start gap-2 rounded-md border p-2 text-xs ${value === 'original' ? 'border-amber-400 bg-amber-50' : 'border-slate-200'}`}>
+        <input type="radio" name={name} className="mt-0.5" checked={value === 'original'} onChange={() => onChange('original')} />
+        <span>
+          <span className="font-semibold text-slate-800">Modify original</span>
+          <span className="block text-slate-600">Edits {fc.name} in place. A backup is kept so you can undo it.</span>
+        </span>
+      </label>
+    </fieldset>
+  );
+}
 
 const RISK_LABEL: Record<string, string> = {
   delete: 'DELETE',
@@ -34,10 +74,12 @@ export function ApprovalModal() {
   const approval = useChat((s) => s.approval);
   const decide = useChat((s) => s.decide);
   const [comment, setComment] = useState('');
+  const [choices, setChoices] = useState<Record<string, FileChoice>>({});
   const rejectRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setComment('');
+    setChoices({});
     if (approval) setTimeout(() => rejectRef.current?.focus(), 0);
   }, [approval]);
 
@@ -94,6 +136,13 @@ export function ApprovalModal() {
                   <PreviewView p={a.preview} />
                 </div>
               )}
+              {a.file_choice && (
+                <FileChoicePicker
+                  a={a}
+                  value={choices[a.call_id] ?? a.file_choice.default ?? 'copy'}
+                  onChange={(v) => setChoices({ ...choices, [a.call_id]: v })}
+                />
+              )}
               {a.risk === 'send' && (
                 <div className="border-t border-slate-100 px-3 py-2 text-xs text-red-700">Sent email cannot be undone.</div>
               )}
@@ -116,7 +165,11 @@ export function ApprovalModal() {
           <button ref={rejectRef} className="btn-primary" onClick={() => void decide('reject', comment)}>
             Reject
           </button>
-          <button className={tier3 ? 'btn-secondary !border-red-300 !text-red-700' : 'btn-secondary'} onClick={() => void decide('approve', comment)}>
+          <button className={tier3 ? 'btn-secondary !border-red-300 !text-red-700' : 'btn-secondary'} onClick={() => {
+              const fc: Record<string, FileChoice> = {};
+              for (const a of approval.actions) if (a.file_choice) fc[a.call_id] = choices[a.call_id] ?? a.file_choice.default ?? 'copy';
+              void decide('approve', comment, undefined, Object.keys(fc).length ? fc : undefined);
+            }}>
             Approve{approval.actions.length > 1 ? ` all (${approval.actions.length})` : ''}
           </button>
         </div>

@@ -1,4 +1,5 @@
 import type { Settings } from '../../api/types';
+import { CapabilityInfo } from '../common/CapabilityInfo';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, errMsg, native } from '../../api/client';
 import { useApp } from '../../state/app';
@@ -342,6 +343,9 @@ export function SettingsDrawer() {
               </Section>
 
               <Section title="Local models">
+                <div className="mb-2 flex items-center gap-1.5 text-xs text-slate-600">
+                  What your PC can do <CapabilityInfo />
+                </div>
                 <ModelRecommendationLine />
                 <IdleUnload settings={settings} patch={patch} />
                 <ModelManager />

@@ -43,7 +43,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "2.8.0"
+VERSION = "2.9.0"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -394,6 +394,8 @@ class ApproveIn(BaseModel):
     decision: str
     edited_args: Optional[dict[str, Any]] = None
     comment: Optional[str] = None
+    # copy-first safety (SPEC §41.3): call_id -> "copy" (default) | "original"
+    file_choices: Optional[dict[str, str]] = None
 
 
 class PlanDecisionIn(BaseModel):
@@ -1135,7 +1137,8 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
 
     @app.post("/api/chat/approve")
     def chat_approve(body: ApproveIn):
-        gen = c.agent.stream_approve(body.thread_id, body.approval_id, body.decision, body.edited_args, body.comment)
+        gen = c.agent.stream_approve(body.thread_id, body.approval_id, body.decision, body.edited_args,
+                                     body.comment, body.file_choices)
         return StreamingResponse(gen, media_type="text/event-stream", headers=SSE_HEADERS)
 
     @app.post("/api/chat/plan-decision")
@@ -1619,9 +1622,15 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
 
     @app.get("/api/models/recommendation")
     def models_recommendation():
+        """Best model for this PC, plus the hardware and what to expect from it (SPEC §41.5)."""
+        from core import hardware
+        from llm.llama_manager import find_binary
         from quality import runner
 
-        return runner.recommend(runner.ram_gb())
+        hw = hardware.detect(find_binary())
+        rec = runner.recommend(hw["ram_gb"])
+        mode = str(c.settings.get("llm.mode") or "local")
+        return {**rec, "hardware": hw, "capability": hardware.capability(hw, mode)}
 
     # ---------------- schedules (SPEC §20.1) ----------------
     @app.get("/api/schedules")

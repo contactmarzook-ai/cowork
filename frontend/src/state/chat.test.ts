@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { messagesToItems, useChat } from './chat';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { COPY_BANNER, DELTA_BATCH_MS, messagesToItems, onCopyFromSummary, useChat } from './chat';
 import { useUi } from './ui';
 
 const ev = (e: string, d: any) => useChat.getState().handleEvent(e, d);
@@ -17,6 +17,25 @@ describe('chat event reducer', () => {
     const items = useChat.getState().items;
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ kind: 'assistant', text: 'Hello', streaming: false, outputs: ['C:\\w\\out.xlsx'] });
+  });
+
+  it('batches streamed tokens into one update per 50 ms', () => {
+    vi.useFakeTimers();
+    try {
+      let updates = 0;
+      const unsub = useChat.subscribe(() => updates++);
+      for (const t of ['a', 'b', 'c', 'd']) ev('message.delta', { text: t });
+      expect(useChat.getState().items).toHaveLength(0);
+      vi.advanceTimersByTime(DELTA_BATCH_MS);
+      expect(useChat.getState().items[0]).toMatchObject({ kind: 'assistant', text: 'abcd', streaming: true });
+      expect(updates).toBe(1);
+      ev('message.delta', { text: 'e' });
+      ev('tool.call', { call_id: 'c1', tool: 'list_dir', tier: 1, args: {}, summary: 'List' }); // flushes first
+      expect(useChat.getState().items.map((i: any) => i.text ?? i.tool)).toEqual(['abcde', 'list_dir']);
+      unsub();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('tracks plan steps', () => {
@@ -50,6 +69,17 @@ describe('chat event reducer', () => {
     const s = useChat.getState();
     expect(s.approval?.approval_id).toBe('ap1');
     expect(s.items.filter((i) => i.kind === 'tool').map((i: any) => i.status)).toEqual(['awaiting', 'awaiting']);
+  });
+
+  it('copy-first results carry the "Completed on copy" banner, also after reload', () => {
+    ev('tool.call', { call_id: 'c2', tool: 'excel_update_cells', tier: 2, args: {}, summary: 'Update' });
+    const on_copy = { original: 'C:\\w\\B.xlsx', copy: 'C:\\w\\B_StarDesk_Copy.xlsx', banner: COPY_BANNER };
+    ev('tool.result', { call_id: 'c2', ok: true, summary: 'Updated', on_copy });
+    expect(useChat.getState().items[0]).toMatchObject({ status: 'ok', onCopy: on_copy });
+    expect(COPY_BANNER).toBe('Completed on copy — your original file is untouched.');
+    const s = 'Updated 1 cell — worked on a copy (B_StarDesk_Copy.xlsx); the original B.xlsx is untouched.';
+    expect(onCopyFromSummary(s)).toEqual({ copy: 'B_StarDesk_Copy.xlsx', original: 'B.xlsx', banner: COPY_BANNER });
+    expect(onCopyFromSummary('Updated 1 cell')).toBeNull();
   });
 
   it('error events become error items', () => {
