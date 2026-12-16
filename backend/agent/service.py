@@ -37,6 +37,8 @@ from tools.base import LOCAL_RESULT_CHARS, MODEL_RESULT_CHARS, REGISTRY, Classif
 log = logging.getLogger(__name__)
 HEARTBEAT_S = 15
 UNATTENDED = ("schedule", "hot_folder", "email_trigger")  # nobody is watching: no whole-task preview pause
+# never on-screen control from these: nobody is at the PC to watch it or press Esc twice (SPEC §42.7)
+NO_VISUAL_SOURCES = UNATTENDED + ("teams_chat",)
 
 
 def sse(event: str, data: dict) -> str:
@@ -869,7 +871,7 @@ class AgentService:
         guard = self._guard(tid)
         opts = self._turn_opts(tid, graph_input)
         blocked = {"web"} if opts.get("web") is False else set()
-        if not opts.get("visual"):
+        if not opts.get("visual") or source in NO_VISUAL_SOURCES or not self.settings.get("visual.enabled", True):
             blocked |= set(visual.GROUPS)  # visual control only when the chat box's Visual toggle is on
         if blocked and groups is None:
             groups = {sp.group for sp in available_specs(None)} - blocked

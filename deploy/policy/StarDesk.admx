@@ -11,6 +11,7 @@
       <definition name="SUPPORTED_StarDesk24" displayName="$(string.SUPPORTED_StarDesk24)" />
       <definition name="SUPPORTED_StarDesk25" displayName="$(string.SUPPORTED_StarDesk25)" />
       <definition name="SUPPORTED_StarDesk27" displayName="$(string.SUPPORTED_StarDesk27)" />
+      <definition name="SUPPORTED_StarDesk2101" displayName="$(string.SUPPORTED_StarDesk2101)" />
     </definitions>
   </supportedOn>
   <categories>
@@ -201,6 +202,12 @@
     <policy name="TeamsChatRemoteApproval" class="Both" displayName="$(string.TeamsChatRemoteApproval)" explainText="$(string.TeamsChatRemoteApproval_Help)" key="Software\Policies\StarDesk" valueName="TeamsChatRemoteApproval">
       <parentCategory ref="StarDesk" />
       <supportedOn ref="SUPPORTED_StarDesk27" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowVisualMode" class="Both" displayName="$(string.AllowVisualMode)" explainText="$(string.AllowVisualMode_Help)" key="Software\Policies\StarDesk" valueName="AllowVisualMode">
+      <parentCategory ref="StarDesk" />
+      <supportedOn ref="SUPPORTED_StarDesk2101" />
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>

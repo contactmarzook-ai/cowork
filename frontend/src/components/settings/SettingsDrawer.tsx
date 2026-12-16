@@ -15,6 +15,7 @@ import { McpSettings } from './McpSettings';
 import { PrivacySettings } from './PrivacySettings';
 import { ConnectedSettings } from './ConnectedSettings';
 import { DesktopSettings, OnlineCodeHelp, TeamsChatSettings } from './V27Settings';
+import { VisualSettings } from './VisualSettings';
 import { RolePacks } from './RolePacks';
 import { AuditLogSettings } from './AuditLogSettings';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
@@ -492,6 +493,9 @@ export function SettingsDrawer() {
                 <OnlineCodeHelp settings={settings} patch={patch} />
               </Section>
 
+              <Section title="Visual mode">
+                <VisualSettings settings={settings} patch={patch} />
+              </Section>
               <Section title="Desktop apps">
                 <DesktopSettings settings={settings} patch={patch} />
               </Section>

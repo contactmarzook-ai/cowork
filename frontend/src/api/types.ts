@@ -296,6 +296,8 @@ export interface Settings {
   };
   /** v2.7 desktop app control (SPEC §38.3) */
   desktop?: { enabled: boolean; trusted_apps: string[]; blocked_apps: string[] };
+  /** v2.10 visual mode (SPEC §42) */
+  visual?: { enabled: boolean; slow_mo: number; browser_path: string };
   /** v2.7 chat from Teams (SPEC §38.4) */
   teams_chat?: TeamsChatSettings;
   dictation?: { language: string };

@@ -8,6 +8,7 @@ import { basename, fileIcon, TIER_CLASS, TIER_LABEL } from '../common/util';
 import { ChatOptionsBar } from './ChatOptionsBar';
 import { VisualBanner } from '../common/VisualBanner';
 import { useChatOptions } from '../../state/chatOptions';
+import { visualSettings } from '../../state/visualGuard';
 import { ApprovalModal } from './ApprovalModal';
 import { PiiReviewModal } from './PiiReviewModal';
 import { PlanReviewModal } from './PlanReviewModal';
@@ -311,7 +312,8 @@ export function ChatView() {
   const [text, setText] = useState('');
   const skills = useSkills((s) => s.skills);
   const openRun = useSkills((s) => s.openRun);
-  const visualOn = useChatOptions((s) => s.visual);
+  const visualAllowed = useApp((s) => visualSettings(s.settings).enabled);
+  const visualOn = useChatOptions((s) => s.visual) && visualAllowed;
   const suggested = running ? [] : matchSkills(text, skills);
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);

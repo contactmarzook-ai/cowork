@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { looksLikeRunCommand, requestOptions, useChatOptions } from './chatOptions';
 import { useFlows } from './flows';
+import { visualSettings } from './visualGuard';
 import { useApp } from './app';
 import { api, errMsg } from '../api/client';
 import type {
@@ -80,8 +81,8 @@ export interface PiiReview {
 
 /** The chat box options for the next request (SPEC §39). */
 export function currentOptions() {
-  const web = useApp.getState().settings?.web;
-  return requestOptions(useChatOptions.getState(), Boolean(web?.enabled));
+  const s = useApp.getState().settings;
+  return requestOptions(useChatOptions.getState(), Boolean(s?.web?.enabled), visualSettings(s).enabled);
 }
 
 export function piiNotice(items: PiiItem[]): string {

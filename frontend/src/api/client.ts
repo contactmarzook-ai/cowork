@@ -490,6 +490,7 @@ export const api = {
   /** v2.10: typed or dictated "run the <name> flow" → that saved flow (no model) */
   matchFlow: (text: string) => request<{ flow: FlowSummary | null }>('POST', '/api/flows/match', { text }),
   visualState: () => request<VisualState>('GET', '/api/visual/state'),
+  visualForgetSignins: () => request<{ ok: boolean }>('POST', '/api/visual/forget-signins', {}),
   visualAbort: () => request<{ stopped: number }>('POST', '/api/visual/abort', { reason: 'Stop pressed' }),
   runFlow: (
     id: string,

@@ -16,6 +16,8 @@ import {
 import { basename } from '../common/util';
 import { Spinner } from '../common/Spinner';
 import { VisualBanner } from '../common/VisualBanner';
+import { useApp } from '../../state/app';
+import { visualSettings } from '../../state/visualGuard';
 import { FlowApprovalModal } from './FlowApprovalModal';
 
 /** v2.10 (SPEC §42): Background (default) or Visual flow. */
@@ -284,6 +286,7 @@ function InputsEditor() {
 export function FlowEditor() {
   const draft = useFlows((s) => s.draft);
   const dirty = useFlows((s) => s.dirty);
+  const visualAllowed = useApp((s) => visualSettings(s.settings).enabled);
   const run = useFlows((s) => s.run);
   const edit = useFlows((s) => s.edit);
   const save = useFlows((s) => s.save);
@@ -349,7 +352,7 @@ export function FlowEditor() {
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <ModeToggle
                 visual={isVisual}
-                disabled={run.running}
+                disabled={run.running || (!visualAllowed && !isVisual)}
                 onChange={(v) => edit(v ? { mode: 'visual', visual: draft.visual ?? { slow_mo: 250 } } : { mode: 'background' })}
               />
               {isVisual && (
@@ -371,6 +374,11 @@ export function FlowEditor() {
               )}
             </div>
             {isVisual && <VisualBanner className="mt-2" />}
+            {isVisual && !visualAllowed && (
+              <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+                Visual mode is turned off (Settings → Visual mode, or your IT policy), so this flow cannot run.
+              </p>
+            )}
             <p className="mt-1.5 text-xs text-slate-500">
               {ai
                 ? '✨ This flow has an AI step — only that step uses the model; every other step runs exactly as saved.'

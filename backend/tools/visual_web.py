@@ -312,10 +312,20 @@ def shutdown() -> None:
         a.stop()
 
 
-def reset_profile() -> None:
-    """Settings → Visual → Forget sign-ins: delete the visual browser's profile."""
+def reset_profile() -> bool:
+    """Settings → Visual mode → Forget portal sign-ins: close the visual browser and delete its profile (cookies,
+    saved sign-ins). True when the profile is gone."""
+    kill()
     shutdown()
-    shutil.rmtree(data_dir() / "visual" / "browser-profile", ignore_errors=True)
+    prof = data_dir() / "visual" / "browser-profile"
+    for _ in range(5):  # Windows: the browser can hold files for a moment after it is closed
+        shutil.rmtree(prof, ignore_errors=True)
+        if not prof.exists():
+            return True
+        import time
+
+        time.sleep(0.4)
+    return not prof.exists()
 
 
 # ---------------------------------------------------------------------------

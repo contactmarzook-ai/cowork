@@ -27,8 +27,8 @@ What changed in each version: [release notes](docs/RELEASE_NOTES.md).
 
 | File | What it is |
 |---|---|
-| `StarDesk-Setup-2.10.0.exe` | Installer. Per-user, no admin rights needed. Installs to `%LOCALAPPDATA%\Programs\StarDesk` |
-| `StarDesk-Portable-2.10.0.zip` | Unzip and run `StarDesk.exe`, no install |
+| `StarDesk-Setup-2.10.1.exe` | Installer. Per-user, no admin rights needed. Installs to `%LOCALAPPDATA%\Programs\StarDesk` |
+| `StarDesk-Portable-2.10.1.zip` | Unzip and run `StarDesk.exe`, no install |
 | `SHA256SUMS.txt` | Checksums |
 
 Pushing a tag such as `v1.0.0` also publishes these files as a GitHub Release.
@@ -48,7 +48,7 @@ Pushing a tag such as `v1.0.0` also publishes these files as a GitHub Release.
 Put the installer and a model on a USB stick or network share:
 
 ```
-StarDesk-Setup-2.10.0.exe
+StarDesk-Setup-2.10.1.exe
 models\qwen2.5-3b-instruct-q4_k_m.gguf
 ```
 
@@ -234,6 +234,10 @@ funds`).
   types passwords: sign in yourself in the window it opens. Desktop apps also need Settings → Desktop apps.
 - **What to expect.** Visual mode is slower than Background flows on 8 GB PCs and may pause on unexpected pop-ups;
   it is best for repeatable tasks saved as a flow.
+- **Settings → Visual mode (v2.10.1).** Switch Visual mode off, pick the slow motion and the browser, or forget the
+  portal sign-ins. What you typed in a Visual flow becomes an input you can change on the next run. During web runs
+  the badge also has a **Stop** button. Visual mode never runs from schedules, watched folders, email triggers or
+  Teams. IT can lock it off with the `AllowVisualMode` policy.
 
 ### Chat from Teams, drive desktop apps, regulator web sources, online code help (v2.7)
 
@@ -276,7 +280,7 @@ triggers, flows and ▶ Run of a skill. **Chats are never reported.**
 
 ### For IT: MSI, Group Policy, signed offline updates and a quality score (v2.4)
 
-- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.10.0.msi /qn`.
+- **Per-machine MSI** for Intune, Configuration Manager or Group Policy software installation: `msiexec /i StarDesk-2.10.1.msi /qn`.
 - **Group Policy templates** (`deploy/policy/StarDesk.admx` + `.adml`). IT can:
   - lock online mode off, or allow only some providers;
   - push approved folders, and allow only those;
@@ -494,7 +498,7 @@ For real local inference in dev, put `llama-server(.exe)` and its DLLs in `resou
 On Windows with Python 3.11 and Node 20+:
 
 ```powershell
-.\scripts\build_windows.ps1                 # → release\StarDesk-Setup-2.10.0.exe + release\win-unpacked\
+.\scripts\build_windows.ps1                 # → release\StarDesk-Setup-2.10.1.exe + release\win-unpacked\
 .\scripts\build_windows.ps1 -Variant vulkan # GPU (Vulkan) build of llama.cpp
 .\scripts\build_windows.ps1 -BundleModel D:\models\qwen2.5-3b-instruct-q4_k_m.gguf
 ```

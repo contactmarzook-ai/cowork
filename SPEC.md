@@ -1,6 +1,6 @@
 # Star Desk (formerly Cowork Desktop) — Technical Specification
 
-**Status:** **v2.10.0 as built** (§42) — v1.0 core · v1.1–v1.3 MCP, Live Office (§15–§18) · Star Desk rename (§19) · v1.4–v2.9 (§20–§41) · **Owner:** product/engineering · **Last updated:** 2026-12-16
+**Status:** **v2.10.1 as built** (§42) — v1.0 core · v1.1–v1.3 MCP, Live Office (§15–§18) · Star Desk rename (§19) · v1.4–v2.9 (§20–§41) · **Owner:** product/engineering · **Last updated:** 2026-12-16
 
 This document is the contract for every build phase. If code and SPEC disagree, fix one of them in the same change. Each section ends with explicit **Decisions** so later phases don't have to reopen them.
 
@@ -2249,3 +2249,26 @@ screen pixels), and once it works it is locked into a Flow that replays with no 
 - Electron polls the state every second. While active: a click-through, always-on-top badge "Star Desk is
   controlling the mouse — press Esc twice to stop." (static data: page, no script) and a global **Escape** hotkey;
   two presses within 600 ms POST the abort. Esc is released as soon as no visual run is active.
+
+### 42.7 v2.10.1 hardening
+Owner's request: `docs/roadmap/v2.10.1.md`. Version 2.10.1. No new features; feature freeze afterwards.
+- **Settings → Visual mode** (`VisualSettings.tsx`): Allow Visual mode (`visual.enabled`), default slow motion
+  (`visual.slow_mo`: 0 / 250 / 500 / 1000 ms), browser path (`visual.browser_path`), Forget portal sign-ins
+  (`POST /api/visual/forget-signins`: 409 while a visual run is active; kills the visual browser and deletes
+  `<data>/visual/browser-profile`). With Visual off, the chat pill opens Settings, the flow editor cannot switch a
+  flow to Visual, and Visual flows refuse to run.
+- **Group Policy** `AllowVisualMode` (dword, ADMX `SUPPORTED_StarDesk2101`): 0 locks `visual.enabled` off. 1 or not
+  configured: users choose. Visual desktop tools need both `visual.enabled` and `desktop.enabled`.
+- **Badge Stop.** The badge page has a Stop link to `https://stardesk.invalid/visual-stop` (no script); Electron
+  refuses that navigation in `will-navigate` and posts the abort. Clickable only while no active session has kind
+  `desktop` (`badgeClickable`); during desktop runs the badge ignores the mouse so a glide-click under it reaches the
+  app. The badge page is reloaded only when it changes.
+- **Typed text → inputs.** `parameterize_text` (visual flows from a chat): each `browser_type` / `app_type` text
+  becomes `{{input.<field>}}` (name from the field label: `Vendor name` → `vendor_name`, de-duplicated), default = what
+  was typed, label = the field label.
+- **Never unattended.** `NO_VISUAL_SOURCES` = schedule, hot_folder, email_trigger, teams_chat: the visual groups are
+  blocked for those runs even with `visual: true`. `FlowRunner.stream(..., source=)`: a Visual flow (or a
+  highlight-only run) starts only for `source="user"` (dry runs excepted), and only while `visual.enabled`.
+- **Tests.** `backend/tests/test_v2101.py`; `frontend/src/state/v2101.test.ts`; e2e harness scenarios "visual: pill +
+  banner, run on screen, save as Visual flow, highlight dry run, replay by text" and "visual off: visual tools not
+  offered"; the settings scenario checks the Visual mode section.

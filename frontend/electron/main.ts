@@ -18,7 +18,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { VISUAL_POLL_MS, badgeUrl, createDoublePress } from '../src/state/visualGuard';
+import { STOP_URL, VISUAL_POLL_MS, badgeClickable, badgeUrl, createDoublePress } from '../src/state/visualGuard';
 
 type BackendStatus = 'starting' | 'ready' | 'crashed' | 'stopped';
 
@@ -691,14 +691,15 @@ function updatePillPolling(): void {
 // Esc hotkey is armed: two presses within 600 ms abort every visual run at once (the backend cancels the chat or
 // flow run and closes the visual browser). Esc is only taken over while visual control is active. Playwright and
 // the desktop runner never press Esc at the OS level, so a run cannot stop itself by accident.
-const BADGE_W = 520;
+const BADGE_W = 600;
 const BADGE_H = 52;
 let visualBadge: BrowserWindow | null = null;
+let badgeShown = ''; // the badge page now loaded (avoid reloading it every poll)
 let visualArmed = false;
 let visualPolling = false;
 const escPressed = createDoublePress();
 
-function showVisualBadge(text: string): void {
+function showVisualBadge(text: string, clickable: boolean): void {
   if (!visualBadge) {
     const d = screen.getPrimaryDisplay().workArea;
     const win = new BrowserWindow({
@@ -719,20 +720,32 @@ function showVisualBadge(text: string): void {
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, javascript: false },
     });
     win.setAlwaysOnTop(true, 'screen-saver');
-    win.setIgnoreMouseEvents(true); // clicks go through to the app underneath
+    // the badge's Stop link: no script runs in the badge, so its click arrives as a navigation we refuse and act on
+    win.webContents.on('will-navigate', (e, url) => {
+      e.preventDefault();
+      if (url.startsWith(STOP_URL)) void abortVisual();
+    });
     lockDown(win);
     win.on('closed', () => {
       visualBadge = null;
+      badgeShown = '';
     });
     visualBadge = win;
   }
-  void visualBadge.loadURL(badgeUrl(text));
+  // desktop runs: clicks go through to the app underneath (see badgeClickable)
+  visualBadge.setIgnoreMouseEvents(!clickable);
+  const url = badgeUrl(text, false, clickable);
+  if (url !== badgeShown) {
+    badgeShown = url;
+    void visualBadge.loadURL(url);
+  }
   if (!visualBadge.isVisible()) visualBadge.showInactive();
 }
 
 async function abortVisual(): Promise<void> {
   log('visual control: Esc pressed twice — stopping');
-  void visualBadge?.loadURL(badgeUrl('', true));
+  badgeShown = badgeUrl('', true);
+  void visualBadge?.loadURL(badgeShown);
   try {
     await backendFetch('/api/visual/abort', { method: 'POST', body: JSON.stringify({ reason: 'Esc pressed twice' }) });
   } catch (err) {
@@ -758,13 +771,14 @@ async function pollVisual(): Promise<void> {
   visualPolling = true;
   try {
     const r = await backendFetch('/api/visual/state', { signal: AbortSignal.timeout(2000) });
-    const st = (await r.json()) as { active?: boolean; badge?: string };
+    const st = (await r.json()) as { active?: boolean; badge?: string; sessions?: { kinds?: string[] }[] };
     if (st.active) {
       armVisual(true);
-      showVisualBadge(st.badge || 'Star Desk is controlling the mouse — press Esc twice to stop.');
+      showVisualBadge(st.badge || 'Star Desk is controlling the mouse — press Esc twice to stop.', badgeClickable(st.sessions));
     } else {
       armVisual(false);
       visualBadge?.hide();
+      badgeShown = '';
     }
   } catch {
     /* backend busy — next tick */

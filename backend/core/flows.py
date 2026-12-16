@@ -302,6 +302,40 @@ def parameterize(steps: list[dict]) -> tuple[list[dict], list[dict]]:
     return inputs, out
 
 
+TYPED_TEXT_TOOLS = ("browser_type", "app_type")  # visual steps whose typed text becomes a flow input (SPEC §42.7)
+
+
+def _input_name(label: str, taken: set[str]) -> str:
+    words = re.findall(r"[a-z0-9]+", (label or "").lower())[:4]
+    base = "_".join(words) or "text"
+    if not base[0].isalpha():
+        base = "f_" + base
+    base = base[:32]
+    name, n = base, 2
+    while name in taken:
+        name, n = f"{base}_{n}", n + 1
+    return name
+
+
+def parameterize_text(steps: list[dict], inputs: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Visual flows: the text typed into each field becomes a flow input named after the field (``Vendor name`` →
+    ``{{input.vendor_name}}``), with what was typed as its default, so the next run can type something else.
+    Passwords never get here (the visual tools refuse password fields). Returns ``(inputs, steps)``."""
+    taken = {i["name"] for i in inputs}
+    out_inputs, out_steps = list(inputs), []
+    for st in steps:
+        args = dict(st.get("args") or {})
+        text = args.get("text")
+        if st.get("tool") in TYPED_TEXT_TOOLS and isinstance(text, str) and text and "{{" not in text:
+            label = str(args.get("label") or args.get("name") or args.get("automation_id") or "")
+            name = _input_name(label, taken)
+            taken.add(name)
+            out_inputs.append({"name": name, "type": "text", "default": text, "label": (label or name)[:80]})
+            args["text"] = f"{{{{input.{name}}}}}"
+        out_steps.append({**st, "args": args})
+    return out_inputs, out_steps
+
+
 def steps_from_messages(messages: list) -> list[dict]:
     """Tool calls that succeeded in a chat, in order, as flow steps (``messages`` = LangChain messages).
 

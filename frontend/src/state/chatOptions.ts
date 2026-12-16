@@ -49,8 +49,9 @@ export const useChatOptions = create<ChatOptions>((set) => ({
 export function requestOptions(
   o: { web: boolean; style: AnswerStyle; visual?: boolean },
   webAvailable: boolean,
+  visualAvailable = true,
 ): { web: boolean; answer_style: AnswerStyle; visual?: true } {
-  return { web: o.web && webAvailable, answer_style: o.style, ...(o.visual ? { visual: true as const } : {}) };
+  return { web: o.web && webAvailable, answer_style: o.style, ...(o.visual && visualAvailable ? { visual: true as const } : {}) };
 }
 
 /** "run the Vendor upload flow", "replay GST filing" — worth asking the backend whether a saved flow matches. */

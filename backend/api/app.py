@@ -45,7 +45,7 @@ from tools.files import entry, is_hidden, onedrive_locations
 from tools.preview import build_preview
 
 log = logging.getLogger(__name__)
-VERSION = "2.10.0"
+VERSION = "2.10.1"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
@@ -1312,7 +1312,7 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
 
     @app.post("/api/flows/from-thread/{tid}")
     def flows_from_thread(tid: str, body: FlowFromThreadIn | None = None):
-        from core.flows import parameterize, steps_from_messages
+        from core.flows import parameterize, parameterize_text, steps_from_messages
 
         row = c.db.one("SELECT title FROM threads WHERE thread_id=?", (tid,))
         if not row:
@@ -1325,6 +1325,8 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
         inputs, steps = parameterize(steps)
         has_visual = any(is_visual_tool(s["tool"], lambda n: REGISTRY[n].group) for s in steps)
         mode = (body.mode if body and body.mode else None) or ("visual" if has_visual else "background")
+        if mode == "visual":
+            inputs, steps = parameterize_text(steps, inputs)
         flow = {"name": name, "description": "Saved from a chat", "inputs": inputs, "steps": steps,
                 "source_thread": tid, "mode": mode}
         if mode == "visual":
@@ -1359,6 +1361,17 @@ def create_app(container: Container | None = None, token: str | None = None) -> 
     def visual_state():
         """Polled by the Electron shell: show the badge and arm double-Esc while a visual run is active."""
         return {**visual.state(), "banner": visual.BANNER_TEXT}
+
+    @app.post("/api/visual/forget-signins")
+    def visual_forget_signins():
+        """Settings → Visual mode → Forget portal sign-ins: delete the visual browser's profile (cookies, logins)."""
+        from tools import visual_web
+
+        if visual.state()["active"]:
+            raise Conflict("A visual run is in progress. Stop it first (press Esc twice), then try again.")
+        if not visual_web.reset_profile():
+            raise Conflict("Some sign-in files are still in use. Close any Star Desk browser window and try again.")
+        return {"ok": True}
 
     @app.post("/api/visual/abort")
     def visual_abort(body: dict | None = None):

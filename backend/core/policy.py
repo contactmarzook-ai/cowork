@@ -35,6 +35,8 @@ POLICIES: dict[str, str] = {
     # v2.7 (SPEC §38)
     "AllowWebInLocalMode": "dword", "AllowOnlineCodeHelp": "dword", "AllowDesktopControl": "dword",
     "AllowTeamsChat": "dword", "TeamsChatRemoteApproval": "dword",
+    # v2.10.1 (SPEC §42.7)
+    "AllowVisualMode": "dword",
 }
 SECRET_VALUES = ("GoogleClientSecret", "TeamsWebhookUrl")  # never returned by GET /api/policy
 
@@ -257,6 +259,8 @@ def parse(raw: dict, source: str | None = None) -> Policy:
         vals["code_runner.online_help"] = "off"
     if flag("AllowDesktopControl") is False:
         vals["desktop.enabled"] = False
+    if flag("AllowVisualMode") is False:
+        vals["visual.enabled"] = False
     if flag("AllowTeamsChat") is False:
         vals["teams_chat.enabled"] = False
     if flag("TeamsChatRemoteApproval") is False:

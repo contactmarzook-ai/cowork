@@ -62,6 +62,7 @@ computer value wins. Star Desk reads the policy when it starts.
 | Desktop app control (`AllowDesktopControl`) | 0/1 | 0: the assistant cannot read or drive other apps' windows. |
 | Chat from Teams (`AllowTeamsChat`) | 0/1 | 0: Teams chat is off. Also off when `AllowConnectedFeatures` is 0. See section 6. |
 | Approve from Teams (`TeamsChatRemoteApproval`) | 0/1 | 0: actions asked for from Teams must be approved on the PC. |
+| Visual mode (`AllowVisualMode`, 2.10.1) | 0/1 | 0: the Visual toggle and Visual flows are off and locked; no visible browser, no mouse control. |
 
 A policy can only **restrict or pre-set** a setting. It never switches an online feature on (the one exception is
 `TeamReporting`, which sends to your own channel), so `1` on an

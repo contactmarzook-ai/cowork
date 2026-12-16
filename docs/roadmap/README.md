@@ -27,5 +27,8 @@ each in its own work session. The next session is scheduled only after the previ
 | Screenshots of every page, light and dark (last) | [screenshots.md](screenshots.md) | done |
 | v2.7 Teams chat, desktop app control, regulator web scraping, online code help | [v2.7.md](v2.7.md) | done (a8eb174) |
 | v2.8 Web toggle and Short / Normal / Deep dive answers | [v2.8.md](v2.8.md) | done (f6a7700) |
+| v2.9 Licensing (PyMuPDF → pypdfium2), 8 GB speed, copy-first file safety, hardware guide | [v2.9.md](v2.9.md) | done (cae447e) |
+| v2.10 Prompt / voice-driven Visual Flows (Playwright, pywinauto, double-Esc) | [v2.10.md](v2.10.md) | done (b2b3594) |
+| v2.10.1 Visual hardening: settings, policy, badge Stop, typed inputs, no unattended visual runs, e2e (feature freeze after this) | [v2.10.1.md](v2.10.1.md) | done (this release) |
 
 When a version ships, its row becomes `done (<commit>)`.

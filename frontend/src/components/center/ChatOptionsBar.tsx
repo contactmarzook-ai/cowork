@@ -2,12 +2,15 @@
 import { useApp } from '../../state/app';
 import { ANSWER_STYLES, useChatOptions } from '../../state/chatOptions';
 import { useUi } from '../../state/ui';
+import { visualSettings } from '../../state/visualGuard';
 
 export function ChatOptionsBar() {
   const { web, style, setWeb, setStyle, visual, setVisual } = useChatOptions();
   const webReady = useApp((s) => Boolean(s.settings?.web?.enabled));
   const openSettings = useUi((s) => s.setSettingsOpen);
   const on = web && webReady;
+  const visualAllowed = useApp((s) => visualSettings(s.settings).enabled);
+  const vOn = visual && visualAllowed;
   return (
     <span className="inline-flex shrink-0 items-center gap-2">
       <button
@@ -29,18 +32,20 @@ export function ChatOptionsBar() {
       </button>
       <button
         className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 ${
-          visual ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 text-slate-500 hover:bg-slate-50'
+          vOn ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 text-slate-500 hover:bg-slate-50'
         }`}
-        aria-pressed={visual}
+        aria-pressed={vOn}
         aria-label="Visual mode"
         title={
-          visual
-            ? 'Visual on: the assistant may open a visible browser or click in desktop apps for this message (press Esc twice to stop)'
-            : 'Background (default): the assistant works through files and Office in the background, without moving your mouse'
+          !visualAllowed
+            ? 'Visual mode is turned off — see Settings → Visual mode (or your IT policy)'
+            : vOn
+              ? 'Visual on: the assistant may open a visible browser or click in desktop apps for this message (press Esc twice to stop)'
+              : 'Background (default): the assistant works through files and Office in the background, without moving your mouse'
         }
-        onClick={() => setVisual(!visual)}
+        onClick={() => (visualAllowed ? setVisual(!visual) : openSettings(true))}
       >
-        🖱️ {visual ? 'Visual on' : 'Visual off'}
+        🖱️ {vOn ? 'Visual on' : 'Visual off'}
       </button>
       <span role="radiogroup" aria-label="Answer length" className="inline-flex overflow-hidden rounded-full border border-slate-200">
         {ANSWER_STYLES.map((s) => (

@@ -76,8 +76,18 @@ class FlowRunner:
 
     # ---- running -------------------------------------------------------
     def stream(self, fid: str, inputs: dict | None = None, dry_run: bool = False,
-               highlight_only: bool = False) -> tuple[str, Iterator[str]]:
+               highlight_only: bool = False, source: str = "user") -> tuple[str, Iterator[str]]:
+        """``source``: who started the run — ``user`` (the flow editor, ▶ or "run the … flow" in the chat box) or an
+        unattended starter (schedule, hot_folder, email_trigger, teams_chat). Visual flows run only for ``user``:
+        nobody else is at the PC to watch the mouse or press Esc twice (SPEC §42.7)."""
         flow = self.store.get(fid)
+        if flow.get("mode") == "visual" or highlight_only:
+            if not self.settings.get("visual.enabled", True):
+                raise ValidationFailed("Visual mode is turned off (Settings → Visual mode, or your IT policy), "
+                                       "so Visual flows cannot run.")
+            if source != "user" and not dry_run:
+                raise ValidationFailed("Visual flows control the screen, so they only run when started by you at "
+                                       "this PC — not from schedules, watched folders, email triggers or Teams.")
         values = self._inputs(flow, inputs or {})
         run = FlowRun("flow_" + uuid.uuid4().hex[:10], fid)
         if flow.get("mode") == "visual" or highlight_only:

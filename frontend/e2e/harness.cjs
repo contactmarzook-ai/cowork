@@ -45,6 +45,7 @@ const SCRIPTS = [
   { re: /^(explain|how many) leave/i, steps: ['You get 24 days of paid leave a year.'] },
   { re: /demo ledger/i, steps: [['desktop_read_window', () => ({ window: 'Demo Ledger' })], ['desktop_type', () => ({ window: 'Demo Ledger', element: 5, text: 'Acme Traders' })], ['desktop_read_window', () => ({ window: 'Demo Ledger' })], 'Vendor is now Acme Traders.'] },
   { re: /pan of the vendor/i, steps: ['Noted.'] },
+  { re: /visual ledger entry/i, steps: [['app_read_window', () => ({ window: 'Demo Ledger' })], ['app_type', () => ({ window: 'Demo Ledger', element: 5, text: 'Zed Exports' })], ['app_type', () => ({ window: 'Demo Ledger', element: 6, text: '5,000' })], ['app_click', () => ({ window: 'Demo Ledger', element: 8 })], 'Saved the Zed Exports invoice on screen.'] },
   { re: /correct the north figure/i, steps: [['excel_update_cells', () => ({ path: path.join(WS, 'region-totals.xlsx'), updates: [{ cell: 'B2', value: 999 }] })], 'Updated the North total.'] },
   { re: /correct the south figure/i, steps: [['excel_update_cells', () => ({ path: path.join(WS, 'region-totals.xlsx'), updates: [{ cell: 'B3', value: 777 }] })], 'Updated the South total.'] },
   { re: /slow request/i, steps: [{ delay: 15000, text: 'Too late.' }] },
@@ -355,6 +356,66 @@ async function main() {
     ok(!toolMsgs(from).some((t) => /Password.*=/.test(t)), 'a password field value was read');
   });
 
+  // ---------------- v2.10: Visual flows ----------------
+  await scenario('visual: pill + banner, run on screen, save as Visual flow, highlight dry run, replay by text', async () => {
+    const name = 'Visual ledger entry for Zed Exports';
+    const pill = win.getByRole('button', { name: 'Visual mode' });
+    await pill.click();
+    ok((await pill.getAttribute('aria-pressed')) === 'true', 'Visual pill did not turn on');
+    await win.getByRole('note', { name: 'About Visual mode' }).waitFor({ timeout: 5000 });
+    await see(/Press Esc twice anytime to stop/);
+    const from = since();
+    await ask(name);
+    await see(/Saved the Zed Exports invoice on screen/);
+    const offered = (requests[from].tools || []).map((t) => t.function?.name);
+    ok(offered.includes('app_click') && offered.includes('browser_open'), 'visual tools not offered with Visual on');
+    // the last model request carries the whole turn: its tool messages are the four visual steps, once each
+    const outs = (requests[requests.length - 1].messages || []).filter((m) => m.role === 'tool').map((m) => String(m.content)).slice(-4);
+    const bad = outs.filter((t) => !t.includes('"ok": true'));
+    ok(outs.length === 4 && bad.length === 0, 'visual steps failed: ' + bad.map((t) => t.slice(0, 160)).join(' | '));
+    ok(outs.some((t) => t.includes('locked_args') && t.includes('"automation_id": "save"')), 'no locked selector');
+    ok((await api('GET', '/api/visual/state')).body.active === false, 'badge still active after the run');
+    // save → Visual flow with the typed text as inputs
+    await win.getByRole('button', { name: /Save as flow/ }).click();
+    await win.getByRole('radio', { name: /Visual/ }).first().waitFor({ timeout: 10000 });
+    ok((await win.getByRole('radio', { name: /🖱️ Visual/ }).getAttribute('aria-checked')) === 'true', 'flow not saved as Visual');
+    await win.getByLabel('Flow editor').getByRole('note', { name: 'About Visual mode' }).waitFor({ timeout: 5000 });
+    const flows = (await api('GET', '/api/flows')).body.items;
+    const fl = flows.find((f) => f.name === name);
+    ok(fl && fl.mode === 'visual', 'flow list: ' + JSON.stringify(flows).slice(0, 200));
+    const full = (await api('GET', `/api/flows/${fl.id}`)).body;
+    ok(full.inputs.some((i) => i.default === 'Zed Exports') && JSON.stringify(full.steps).includes('{{input.'), 'typed text did not become an input');
+    ok(!JSON.stringify(full.steps).includes('"element"'), 'element numbers saved instead of selectors');
+    // highlight-only dry run: no model, nothing clicked
+    const before = since();
+    await win.getByRole('button', { name: /Highlight-only dry run/ }).click();
+    await win.getByLabel('Run result').getByText(/Highlight-only dry run: 4 step\(s\) shown/).waitFor({ timeout: 30000 });
+    // back to the chat, then "run the … flow" typed in the chat box replays it with no model
+    await win.getByRole('button', { name: '← Chat' }).click();
+    await box().fill(`Run the ${name} flow`);
+    await box().press('Enter');
+    await win.getByLabel('Run result').getByText(/Flow finished: 4 step\(s\) ran/).waitFor({ timeout: 30000 });
+    await see(/No AI was used/);
+    ok(since() === before, `the model was called ${since() - before} time(s) during dry run / replay`);
+    await win.getByRole('button', { name: '← Chat' }).click();
+    await pill.click();
+    ok((await pill.getAttribute('aria-pressed')) === 'false', 'Visual pill did not turn off');
+  });
+
+  await scenario('visual off: visual tools not offered', async () => {
+    const pill = win.getByRole('button', { name: 'Visual mode' });
+    if ((await pill.getAttribute('aria-pressed')) === 'true') {
+      await win.getByRole('button', { name: '← Chat' }).click({ timeout: 2000 }).catch(() => {});
+      await pill.click();
+      throw new Error('the Visual pill was still on (the previous scenario stopped early)');
+    }
+    const from = since();
+    await ask('What does the budget file say?');
+    await see(/Q3 total/);
+    const offered = (requests[from].tools || []).map((t) => t.function?.name);
+    ok(!offered.some((n) => /^(app_|browser_)/.test(n)), 'visual tools offered with Visual off: ' + offered.filter((n) => /^(app_|browser_)/.test(n)));
+  });
+
   await scenario('privacy guard: PAN is masked before it leaves the PC', async () => {
     ok((await api('PATCH', '/api/settings', { pii: { mode: 'warn' } })).status === 200, 'pii on');
     const from = since();
@@ -380,7 +441,10 @@ async function main() {
     await win.getByLabel('Settings', { exact: true }).click();
     await sleep(800);
     const heads = await win.evaluate(() => [...document.querySelectorAll('h2,h3')].map((h) => h.textContent.trim()));
-    for (const h of ['Connected (online)', 'Teams chat', 'Team reporting', 'Code runner', 'Desktop apps', 'Audit Log', 'Diagnostics & Repair']) ok(heads.includes(h), 'missing section ' + h);
+    for (const h of ['Connected (online)', 'Teams chat', 'Team reporting', 'Code runner', 'Visual mode', 'Desktop apps', 'Audit Log', 'Diagnostics & Repair']) ok(heads.includes(h), 'missing section ' + h);
+    await win.getByLabel('Allow Visual mode').scrollIntoViewIfNeeded();
+    ok(await win.getByLabel('Allow Visual mode').isChecked(), 'Visual mode not allowed by default');
+    await win.getByRole('button', { name: 'Forget portal sign-ins' }).waitFor({ timeout: 3000 });
     await win.getByLabel('Web scraping options').scrollIntoViewIfNeeded();
     await win.getByLabel('Online code help').first().scrollIntoViewIfNeeded();
     await win.getByLabel('Let the assistant drive desktop apps').scrollIntoViewIfNeeded();

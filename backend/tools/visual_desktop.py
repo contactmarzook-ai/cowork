@@ -366,8 +366,15 @@ def set_runner(r: DesktopRunner | None) -> None:
         _runner = r
 
 
+def _visual_on(settings: Any = None) -> bool:
+    from core import online
+
+    s = settings if settings is not None else online.SETTINGS
+    return s is not None and bool(s.get("visual.enabled", True))
+
+
 def _available() -> bool:
-    if not desktop._on():
+    if not desktop._on() or not _visual_on():
         return False
     if IS_WINDOWS and os.environ.get("COWORK_DEMO_DESKTOP") != "1":
         try:
@@ -405,6 +412,8 @@ def _window(ctx: ToolContext, ref: str, app: Optional[str] = None) -> desktop.Wi
 def _prepare(ctx: ToolContext, window: str, app: Optional[str] = None) -> desktop.Win:
     if not desktop._on(ctx.settings):
         raise VisualDesktopError("Desktop control is off (Settings → Desktop apps)")
+    if not _visual_on(ctx.settings):
+        raise VisualDesktopError("Visual mode is off (Settings → Visual mode, or your IT policy)")
     w = _window(ctx, window, app)
     fg = runner().call(runner().provider.foreground_app)
     if fg and fg.lower() in desktop.blocked_apps(ctx.settings):
